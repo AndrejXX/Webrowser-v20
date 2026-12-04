@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
+  <title>Home — Web Browser v20</title>
+  <style>
+    :root {
+      --bg: #16181c;
+      --card: #1f2228;
+      --btn: #282c34;
+      --text: #d4d8dc;
+      --accent: #34d399;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, Roboto, sans-serif;
+    }
+    .hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 18px 8px 18px;
+    }
+    .brand {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--btn);
+      color: var(--accent);
+    }
+    .dial-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      padding: 10px 16px 8px 16px;
+    }
+    .dial-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-decoration: none;
+      color: var(--text);
+      padding: 10px 6px;
+      border-radius: 14px;
+      background: var(--card);
+    }
+    .dial-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 18px;
+      color: #ffffff;
+      background: #2563eb;
+      margin-bottom: 6px;
+    }
+    .dial-label {
+      font-size: 11px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <div class="brand">Web Browser v20</div>
+    <div id="__hud_adblock_badge" class="badge">AdBlock ON</div>
+  </div>
+  <div id="speed-dial" class="dial-grid">
+    <a class="dial-item" href="https://www.google.com"><div class="dial-icon" style="background:#4285f4;">G</div><div class="dial-label">Google</div></a>
+    <a class="dial-item" href="https://www.youtube.com"><div class="dial-icon" style="background:#ef4444;">Y</div><div class="dial-label">YouTube</div></a>
+    <a class="dial-item" href="https://www.index.hr"><div class="dial-icon" style="background:#dc2626;">I</div><div class="dial-label">Index.hr</div></a>
+    <a class="dial-item" href="https://www.bug.hr"><div class="dial-icon" style="background:#0284c7;">B</div><div class="dial-label">Bug.hr</div></a>
+  </div>
+  <script>
+    window.__hudSetUiTheme = function(dark) {
+      if (dark === false) {
+        document.documentElement.style.setProperty('--bg', '#f8fafc');
+        document.documentElement.style.setProperty('--card', '#ffffff');
+        document.documentElement.style.setProperty('--btn', '#e2e8f0');
+        document.documentElement.style.setProperty('--text', '#0f172a');
+      } else {
+        document.documentElement.style.setProperty('--bg', '#16181c');
+        document.documentElement.style.setProperty('--card', '#1f2228');
+        document.documentElement.style.setProperty('--btn', '#282c34');
+        document.documentElement.style.setProperty('--text', '#d4d8dc');
+      }
+    };
+    window.__hudSetDarkStyle = function(styleName) {
+      if (styleName === 'black') {
+        document.documentElement.style.setProperty('--bg', '#000000');
+        document.documentElement.style.setProperty('--card', '#0e1013');
+      } else {
+        document.documentElement.style.setProperty('--bg', '#16181c');
+        document.documentElement.style.setProperty('--card', '#1f2228');
+      }
+    };
+    window.__hudSetAdblockBadge = function(enabled) {
+      var b = document.getElementById('__hud_adblock_badge');
+      if (b) b.textContent = enabled ? 'AdBlock ON' : 'AdBlock OFF';
+    };
+  </script>
+</body>
+</html>
