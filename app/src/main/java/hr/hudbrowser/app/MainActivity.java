@@ -91,6 +91,8 @@ import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -1557,6 +1559,19 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         ));
 
         setContentView(outerRoot);
+
+        ViewCompat.setOnApplyWindowInsetsListener(outerRoot, (v, windowInsets) -> {
+            Insets sysBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+            Insets imeBars = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+            if (isFullScreenMode) {
+                rootLayout.setPadding(0, 0, 0, Math.max(0, imeBars.bottom));
+            } else {
+                int bottomPad = Math.max(sysBars.bottom, imeBars.bottom);
+                rootLayout.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomPad);
+            }
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(outerRoot);
     }
 
     private void initToolbarWidgets() {
@@ -2260,18 +2275,45 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         JSONArray dials = getSpeedDialArray();
         int total = dials.length();
-        if (total == 0) {
-            quickDialGridContainer.setVisibility(View.GONE);
-            return;
-        }
+
+        LinearLayout sdHdrRow = new LinearLayout(this);
+        sdHdrRow.setOrientation(LinearLayout.HORIZONTAL);
+        sdHdrRow.setGravity(Gravity.CENTER_VERTICAL);
+        sdHdrRow.setPadding(dp(6), dp(2), dp(6), dp(6));
 
         TextView sdHdr = new TextView(this);
         sdHdr.setText("SPEED DIAL");
         sdHdr.setTextColor(cMuted());
         sdHdr.setTypeface(Typeface.DEFAULT_BOLD);
         sdHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-        sdHdr.setPadding(dp(6), dp(2), dp(6), dp(6));
-        quickDialGridContainer.addView(sdHdr);
+        sdHdrRow.addView(sdHdr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView sdEditBtn = makeBarButton("✎ Uredi", 10.5f, cMint());
+        sdEditBtn.setPadding(dp(8), dp(2), dp(8), dp(2));
+        sdEditBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+        sdEditBtn.setOnClickListener(v -> {
+            dismissUrlOverlayPanel();
+            showSpeedDialManagerDialog();
+        });
+        sdHdrRow.addView(sdEditBtn);
+
+        TextView sdAddBtn = makeBarButton("+ Dodaj", 10.5f, cText());
+        sdAddBtn.setPadding(dp(8), dp(2), dp(8), dp(2));
+        sdAddBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+        sdAddBtn.setOnClickListener(v -> {
+            dismissUrlOverlayPanel();
+            showSpeedDialEditorDialog(-1);
+        });
+        LinearLayout.LayoutParams addBtnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        addBtnLp.setMargins(dp(6), 0, 0, 0);
+        sdHdrRow.addView(sdAddBtn, addBtnLp);
+
+        quickDialGridContainer.addView(sdHdrRow);
+
+        if (total == 0) {
+            quickDialGridContainer.setVisibility(View.VISIBLE);
+            return;
+        }
 
         int cols = 4;
         for (int rowStart = 0; rowStart < total; rowStart += cols) {
@@ -2296,13 +2338,16 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     row.addView(spacer, sLp);
                     continue;
                 }
+                final int dialIdx = idx;
                 final String title = item.optString("title", "");
                 final String url = item.optString("url", "");
                 final String host = extractHost(url);
+                final String customIcon = item.optString("icon", "").trim();
                 final String customHex = item.optString("color", "").trim();
                 boolean hasCustomColor = customHex.matches("^#[0-9a-fA-F]{6}$");
                 final int brandColor = hasCustomColor ? Color.parseColor(customHex) : getDialBrandColor(host, title);
-                final String letter = (!TextUtils.isEmpty(title) ? title : (!TextUtils.isEmpty(host) ? host : "?"))
+                final String letter = !TextUtils.isEmpty(customIcon) ? customIcon
+                        : (!TextUtils.isEmpty(title) ? title : (!TextUtils.isEmpty(host) ? host : "?"))
                         .trim().substring(0, 1).toUpperCase(Locale.ROOT);
 
                 LinearLayout tile = new LinearLayout(this);
@@ -2317,8 +2362,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     dismissUrlOverlayPanel();
                     navigateCurrentTab(url);
                 });
+                tile.setOnLongClickListener(v -> {
+                    dismissUrlOverlayPanel();
+                    showSpeedDialEditorDialog(dialIdx);
+                    return true;
+                });
 
-                // Generic letter icon matching home.html (44dp rounded square, 12dp radius, solid brand/custom color, white bold letter)
                 FrameLayout avatarBox = new FrameLayout(this);
                 avatarBox.setBackground(pillBg(brandColor, Color.argb(26, 255, 255, 255), 1, 12));
 
@@ -2326,7 +2375,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 tvLetter.setText(letter);
                 tvLetter.setTextColor(Color.WHITE);
                 tvLetter.setTypeface(Typeface.DEFAULT_BOLD);
-                tvLetter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+                tvLetter.setTextSize(TypedValue.COMPLEX_UNIT_SP, letter.length() > 2 ? 13f : 18f);
                 tvLetter.setGravity(Gravity.CENTER);
                 avatarBox.addView(tvLetter, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -2580,6 +2629,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             if (wic != null) {
                 wic.show(WindowInsetsCompat.Type.systemBars());
             }
+        }
+        if (outerRoot != null) {
+            ViewCompat.requestApplyInsets(outerRoot);
         }
         syncBottomBarVisibility();
     }
@@ -7898,6 +7950,67 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         importBackupLauncher.launch(intent);
     }
 
+    private JSONObject collectCookiesForBackup() {
+        JSONObject cookiesObj = new JSONObject();
+        try {
+            Set<String> hosts = new HashSet<>();
+            for (BrowserTab t : tabs) {
+                String h = extractHost(t.url);
+                if (!TextUtils.isEmpty(h)) hosts.add(h);
+            }
+            JSONArray[] sources = new JSONArray[]{
+                    getBookmarksArray(), getSpeedDialArray(), getHistoryArray(),
+                    getPasswordsArray(), getStylusStylesArray()
+            };
+            for (JSONArray arr : sources) {
+                if (arr == null) continue;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String h = o.optString("host", "");
+                    if (TextUtils.isEmpty(h)) h = extractHost(o.optString("url", ""));
+                    if (!TextUtils.isEmpty(h)) hosts.add(h.toLowerCase(Locale.ROOT).replaceFirst("^www\\.", ""));
+                }
+            }
+            CookieManager cm = CookieManager.getInstance();
+            for (String h : hosts) {
+                String[] origins = new String[]{"https://" + h, "https://www." + h, "http://" + h};
+                for (String orig : origins) {
+                    String ck = cm.getCookie(orig);
+                    if (!TextUtils.isEmpty(ck)) {
+                        cookiesObj.put(orig, ck);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return cookiesObj;
+    }
+
+    private int restoreCookiesFromBackup(JSONObject cookiesObj) {
+        if (cookiesObj == null) return 0;
+        int restoredOrigins = 0;
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            cm.setAcceptCookie(true);
+            Iterator<String> keys = cookiesObj.keys();
+            while (keys.hasNext()) {
+                String origin = keys.next();
+                String rawCookies = cookiesObj.optString(origin, "");
+                if (TextUtils.isEmpty(origin) || TextUtils.isEmpty(rawCookies)) continue;
+                String[] parts = rawCookies.split(";");
+                for (String part : parts) {
+                    String kv = part.trim();
+                    if (!TextUtils.isEmpty(kv) && kv.contains("=")) {
+                        cm.setCookie(origin, kv + "; Path=/");
+                    }
+                }
+                restoredOrigins++;
+            }
+            cm.flush();
+        } catch (Exception ignored) {}
+        return restoredOrigins;
+    }
+
     private void writeBackupToUri(Uri uri) {
         try {
             JSONObject backup = new JSONObject();
@@ -7989,6 +8102,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 }
             }
             backup.put("siteDarkOverrides", siteDarkMap);
+            backup.put("stylerSiteSchemes", getStylerSchemesForMode(0));
+            backup.put("stylerBrowserSchemes", getStylerSchemesForMode(1));
+            backup.put("stylerRssSchemes", getStylerSchemesForMode(2));
+
+            JSONObject cookiesMap = collectCookiesForBackup();
+            backup.put("cookies", cookiesMap);
 
             try (OutputStream os = getContentResolver().openOutputStream(uri)) {
                 if (os != null) {
@@ -7998,7 +8117,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
 
             Toast.makeText(this,
-                    "Backup saved (" + passwords.length() + " passwords, " + bookmarks.length() + " bookmarks, " + history.length() + " history)",
+                    "Backup saved (" + passwords.length() + " passwords, " + bookmarks.length() + " bookmarks, "
+                            + speedDial.length() + " speed dial, " + cookiesMap.length() + " cookie domains)",
                     Toast.LENGTH_LONG).show();
         } catch (Exception e) {
             Toast.makeText(this, "Backup export error: " + e.getMessage(), Toast.LENGTH_LONG).show();
@@ -8080,7 +8200,20 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
 
             if (data.has("speedDial")) {
-                cachedSpeedDialArray = null; prefs.edit().putString("speed_dial_v1", data.getJSONArray("speedDial").toString()).apply();
+                saveSpeedDialArray(data.getJSONArray("speedDial"));
+            }
+            if (data.has("stylerSiteSchemes")) {
+                saveStylerSchemesForMode(0, data.getJSONArray("stylerSiteSchemes"));
+            }
+            if (data.has("stylerBrowserSchemes")) {
+                saveStylerSchemesForMode(1, data.getJSONArray("stylerBrowserSchemes"));
+            }
+            if (data.has("stylerRssSchemes")) {
+                saveStylerSchemesForMode(2, data.getJSONArray("stylerRssSchemes"));
+            }
+            int ckCount = 0;
+            if (data.has("cookies")) {
+                ckCount = restoreCookiesFromBackup(data.getJSONObject("cookies"));
             }
 
             if (data.has("userFilterRules")) {
@@ -8217,7 +8350,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
 
             Toast.makeText(this,
-                    "Backup imported (" + pCount + " passwords, " + bCount + " new bookmarks, " + hCount + " history)",
+                    "Backup imported (" + pCount + " passwords, " + bCount + " bookmarks, " + ckCount + " cookie domains)",
                     Toast.LENGTH_LONG).show();
         } catch (Exception e) {
             Toast.makeText(this, "Invalid or encrypted file (supported: JSON, HTML bookmarks, CSV passwords)", Toast.LENGTH_LONG).show();
@@ -10838,10 +10971,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             case "add_speed_dial":
                 addMinimalTopAction(parent, icon, label, v -> {
                     dialog.dismiss();
-                    if (hasHost) {
-                        addSpeedDialEntry(TextUtils.isEmpty(tab.title) ? host : tab.title, tab.url);
-                        Toast.makeText(this, "Added to Speed Dial", Toast.LENGTH_SHORT).show();
-                    }
+                    returnToMenuOnClose = false;
+                    showSpeedDialEditorDialog(-1);
                 });
                 break;
             case "site_dark":
@@ -12111,6 +12242,20 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     // =========================================================================
     // SPEED DIAL & BUILT-IN ADBLOCK ASSET HELPERS
     // =========================================================================
+    private void notifyHomeSpeedDialUpdated() {
+        cachedSpeedDialArray = null;
+        runOnUiThread(() -> {
+            for (BrowserTab t : tabs) {
+                if (t != null && t.webView != null && BUILTIN_HOME_URL.equals(t.url)) {
+                    t.webView.evaluateJavascript("if(window.__hudRenderSpeedDial){window.__hudRenderSpeedDial();}", null);
+                }
+            }
+            if (urlOverlayPanel != null && urlOverlayPanel.getVisibility() == View.VISIBLE) {
+                populateQuickDialOverlayGrid();
+            }
+        });
+    }
+
     private JSONArray getSpeedDialArray() {
         if (cachedSpeedDialArray != null) return cachedSpeedDialArray;
         String raw = prefs.getString("speed_dial_v1", "");
@@ -12122,34 +12267,50 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
         JSONArray defaults = new JSONArray();
         String[][] items = {
-                {"Google", "https://www.google.com"},
-                {"YouTube", "https://m.youtube.com"},
-                {"Translate", "https://translate.google.com"},
-                {"Index", "https://www.index.hr"},
-                {"Jutarnji", "https://www.jutarnji.hr"},
-                {"Njuškalo", "https://www.njuskalo.hr"},
-                {"GitHub", "https://github.com"},
-                {"Wikipedia", "https://en.wikipedia.org"}
+                {"Google", "https://www.google.com", "G", "#4285f4"},
+                {"YouTube", "https://m.youtube.com", "▶", "#ef4444"},
+                {"Translate", "https://translate.google.com", "Aあ", "#1a73e8"},
+                {"Index", "https://www.index.hr", "I", "#d92121"},
+                {"Jutarnji", "https://www.jutarnji.hr", "J", "#0284c7"},
+                {"Njuškalo", "https://www.njuskalo.hr", "N", "#eab308"},
+                {"GitHub", "https://github.com", "GH", "#6366f1"},
+                {"Wikipedia", "https://en.wikipedia.org", "W", "#0d9488"}
         };
         for (String[] it : items) {
             try {
                 JSONObject o = new JSONObject();
                 o.put("title", it[0]);
                 o.put("url", it[1]);
+                o.put("icon", it[2]);
+                o.put("color", it[3]);
                 defaults.put(o);
             } catch (Exception ignored) {}
         }
+        cachedSpeedDialArray = defaults;
+        prefs.edit().putString("speed_dial_v1", defaults.toString()).apply();
         return defaults;
     }
 
+    private void saveSpeedDialArray(JSONArray arr) {
+        cachedSpeedDialArray = arr;
+        prefs.edit().putString("speed_dial_v1", arr.toString()).apply();
+        notifyHomeSpeedDialUpdated();
+    }
+
     private void addSpeedDialEntry(String title, String url) {
+        addSpeedDialEntryFull(title, url, "", "");
+    }
+
+    private void addSpeedDialEntryFull(String title, String url, String icon, String colorHex) {
         JSONArray arr = getSpeedDialArray();
         try {
             JSONObject obj = new JSONObject();
             obj.put("title", title);
             obj.put("url", url);
+            if (!TextUtils.isEmpty(icon)) obj.put("icon", icon.trim());
+            if (!TextUtils.isEmpty(colorHex)) obj.put("color", colorHex.trim());
             arr.put(obj);
-            cachedSpeedDialArray = null; prefs.edit().putString("speed_dial_v1", arr.toString()).apply();
+            saveSpeedDialArray(arr);
         } catch (Exception ignored) {}
     }
 
@@ -12167,9 +12328,48 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 break;
             }
         }
-        if (updated) {
-            cachedSpeedDialArray = null; prefs.edit().putString("speed_dial_v1", arr.toString()).apply();
+        if (updated) saveSpeedDialArray(arr);
+    }
+
+    private void updateSpeedDialByIndex(int index, String newTitle, String newUrl, String newIcon, String newColorHex) {
+        JSONArray arr = getSpeedDialArray();
+        if (index < 0 || index >= arr.length()) return;
+        JSONObject o = arr.optJSONObject(index);
+        if (o == null) return;
+        try {
+            o.put("title", newTitle);
+            o.put("url", newUrl);
+            o.put("icon", newIcon == null ? "" : newIcon.trim());
+            o.put("color", newColorHex == null ? "" : newColorHex.trim());
+            saveSpeedDialArray(arr);
+        } catch (Exception ignored) {}
+    }
+
+    private void moveSpeedDialByIndex(int index, int delta) {
+        JSONArray arr = getSpeedDialArray();
+        int target = index + delta;
+        if (index < 0 || index >= arr.length() || target < 0 || target >= arr.length()) return;
+        try {
+            JSONArray next = new JSONArray();
+            List<JSONObject> list = new ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null) list.add(o);
+            }
+            JSONObject item = list.remove(index);
+            list.add(target, item);
+            for (JSONObject o : list) next.put(o);
+            saveSpeedDialArray(next);
+        } catch (Exception ignored) {}
+    }
+
+    private void removeSpeedDialByIndex(int index) {
+        JSONArray arr = getSpeedDialArray();
+        JSONArray next = new JSONArray();
+        for (int i = 0; i < arr.length(); i++) {
+            if (i != index && arr.optJSONObject(i) != null) next.put(arr.optJSONObject(i));
         }
+        saveSpeedDialArray(next);
     }
 
     private void removeSpeedDialEntry(String url) {
@@ -12179,7 +12379,365 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             JSONObject o = arr.optJSONObject(i);
             if (o != null && !url.equals(o.optString("url"))) next.put(o);
         }
-        cachedSpeedDialArray = null; prefs.edit().putString("speed_dial_v1", next.toString()).apply();
+        saveSpeedDialArray(next);
+    }
+
+    private void showSpeedDialEditorDialog(final int editIndex) {
+        final JSONArray arr = getSpeedDialArray();
+        final boolean isEdit = (editIndex >= 0 && editIndex < arr.length());
+        JSONObject existing = isEdit ? arr.optJSONObject(editIndex) : null;
+
+        BrowserTab curTab = getCurrentTab();
+        String defaultTitle = existing != null ? existing.optString("title", "")
+                : (curTab != null && !BUILTIN_HOME_URL.equals(curTab.url) ? (TextUtils.isEmpty(curTab.title) ? extractHost(curTab.url) : curTab.title) : "");
+        String defaultUrl = existing != null ? existing.optString("url", "")
+                : (curTab != null && !BUILTIN_HOME_URL.equals(curTab.url) ? curTab.url : "https://");
+        String defaultHost = extractHost(defaultUrl);
+        String defaultIcon = existing != null ? existing.optString("icon", "") : "";
+        String defaultColor = existing != null ? existing.optString("color", "") : "";
+        if (TextUtils.isEmpty(defaultColor) || !defaultColor.matches("^#[0-9a-fA-F]{6}$")) {
+            defaultColor = toHexColor(getDialBrandColor(defaultHost, defaultTitle));
+        }
+
+        final String[] selColor = { defaultColor };
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+        LinearLayout hdrRow = new LinearLayout(this);
+        hdrRow.setOrientation(LinearLayout.HORIZONTAL);
+        hdrRow.setGravity(Gravity.CENTER_VERTICAL);
+        hdrRow.setPadding(0, 0, 0, dp(8));
+
+        TextView hdr = new TextView(this);
+        hdr.setText(isEdit ? ("UREDI PREČAC (#" + (editIndex + 1) + ")") : "+ NOVI SPEED DIAL PREČAC");
+        hdr.setTextColor(cMint());
+        hdr.setTypeface(Typeface.DEFAULT_BOLD);
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        hdrRow.addView(hdr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        TextView btnManageAll = makeBarButton("Svi prečaci (" + arr.length() + ")", 11f, cSecondary());
+        btnManageAll.setPadding(dp(9), dp(4), dp(9), dp(4));
+        btnManageAll.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
+        btnManageAll.setOnClickListener(v -> {
+            dialog.dismiss();
+            showSpeedDialManagerDialog();
+        });
+        hdrRow.addView(btnManageAll);
+        box.addView(hdrRow);
+
+        LinearLayout prevWrap = new LinearLayout(this);
+        prevWrap.setOrientation(LinearLayout.VERTICAL);
+        prevWrap.setGravity(Gravity.CENTER_HORIZONTAL);
+        prevWrap.setPadding(0, dp(4), 0, dp(10));
+
+        final FrameLayout prevBadge = new FrameLayout(this);
+        final TextView prevIconTxt = new TextView(this);
+        prevIconTxt.setTextColor(Color.WHITE);
+        prevIconTxt.setTypeface(Typeface.DEFAULT_BOLD);
+        prevIconTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        prevIconTxt.setGravity(Gravity.CENTER);
+        prevBadge.addView(prevIconTxt, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        prevWrap.addView(prevBadge, new LinearLayout.LayoutParams(dp(52), dp(52)));
+
+        final TextView prevTitleTxt = new TextView(this);
+        prevTitleTxt.setTextColor(cText());
+        prevTitleTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        prevTitleTxt.setPadding(0, dp(5), 0, 0);
+        prevWrap.addView(prevTitleTxt);
+        box.addView(prevWrap);
+
+        final EditText etTitle = styledDialogInput("Naziv prečaca (npr. Index, Vijesti...)", defaultTitle, false);
+        final EditText etUrl = styledDialogInput("URL adresa (npr. https://www.index.hr)", defaultUrl, false);
+        final EditText etIcon = styledDialogInput("Ikona (slovo, kratica ili emoji — prazno = 1. slovo)", defaultIcon, false);
+
+        final Runnable refreshPreview = () -> {
+            String tStr = etTitle.getText() != null ? etTitle.getText().toString().trim() : "";
+            String uStr = etUrl.getText() != null ? etUrl.getText().toString().trim() : "";
+            String iStr = etIcon.getText() != null ? etIcon.getText().toString().trim() : "";
+            String hStr = extractHost(normalizeInputToUrl(uStr));
+            String fallbackCh = (!TextUtils.isEmpty(tStr) ? tStr : (!TextUtils.isEmpty(hStr) ? hStr : "?"))
+                    .trim().substring(0, 1).toUpperCase(Locale.ROOT);
+            prevIconTxt.setText(!TextUtils.isEmpty(iStr) ? iStr : fallbackCh);
+            prevTitleTxt.setText(!TextUtils.isEmpty(tStr) ? tStr : (!TextUtils.isEmpty(hStr) ? hStr : "Prečac"));
+            int bgCol = parseHexColorSafe(selColor[0], Color.parseColor("#2563eb"));
+            prevBadge.setBackground(pillBg(bgCol, Color.argb(45, 255, 255, 255), 1, 14));
+        };
+
+        TextWatcher tw = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { refreshPreview.run(); }
+        };
+        etTitle.addTextChangedListener(tw);
+        etUrl.addTextChangedListener(tw);
+        etIcon.addTextChangedListener(tw);
+
+        box.addView(etTitle, marginBottom(dp(7)));
+        box.addView(etUrl, marginBottom(dp(7)));
+        box.addView(etIcon, marginBottom(dp(6)));
+
+        String[] quickSymbols = new String[]{"🌐", "📰", "▶", "🛒", "💬", "📧", "⭐", "🎵", "📊", "⚙", "🏠", "🔍"};
+        LinearLayout symRow = new LinearLayout(this);
+        symRow.setOrientation(LinearLayout.HORIZONTAL);
+        symRow.setGravity(Gravity.CENTER_VERTICAL);
+        for (final String sym : quickSymbols) {
+            TextView sb = makeBarButton(sym, 13f, cText());
+            sb.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+            sb.setOnClickListener(v -> {
+                etIcon.setText(sym);
+                refreshPreview.run();
+            });
+            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, dp(30), 1f);
+            sLp.setMargins(dp(1), 0, dp(1), 0);
+            symRow.addView(sb, sLp);
+        }
+        box.addView(symRow, marginBottom(dp(8)));
+
+        addColorWithCubeRow(box, "Boja ikone", selColor, refreshPreview);
+
+        String[] quickColors = new String[]{"#2563eb", "#ef4444", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4", "#334155", "#000000"};
+        LinearLayout colRow = new LinearLayout(this);
+        colRow.setOrientation(LinearLayout.HORIZONTAL);
+        colRow.setGravity(Gravity.CENTER_VERTICAL);
+        for (final String hex : quickColors) {
+            View sw = new View(this);
+            sw.setBackground(pillBg(Color.parseColor(hex), cBorder(), 1, 8));
+            sw.setClickable(true);
+            sw.setOnClickListener(v -> {
+                selColor[0] = hex;
+                refreshPreview.run();
+            });
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(26), 1f);
+            cLp.setMargins(dp(2), 0, dp(2), 0);
+            colRow.addView(sw, cLp);
+        }
+        box.addView(colRow, marginBottom(dp(10)));
+
+        refreshPreview.run();
+
+        if (isEdit) {
+            LinearLayout editTools = new LinearLayout(this);
+            editTools.setOrientation(LinearLayout.HORIZONTAL);
+            editTools.setPadding(0, 0, 0, dp(8));
+
+            Button btnLeft = makePillActionButton("← Lijevo", cSurfaceAlt(), cText());
+            btnLeft.setOnClickListener(v -> {
+                if (editIndex > 0) {
+                    moveSpeedDialByIndex(editIndex, -1);
+                    dialog.dismiss();
+                    showSpeedDialEditorDialog(editIndex - 1);
+                }
+            });
+            LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+            lLp.setMargins(0, 0, dp(5), 0);
+            editTools.addView(btnLeft, lLp);
+
+            Button btnRight = makePillActionButton("Desno →", cSurfaceAlt(), cText());
+            btnRight.setOnClickListener(v -> {
+                if (editIndex < arr.length() - 1) {
+                    moveSpeedDialByIndex(editIndex, 1);
+                    dialog.dismiss();
+                    showSpeedDialEditorDialog(editIndex + 1);
+                }
+            });
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+            rLp.setMargins(0, 0, dp(5), 0);
+            editTools.addView(btnRight, rLp);
+
+            Button btnDel = makePillActionButton("Obriši", cDanger(), Color.WHITE);
+            btnDel.setOnClickListener(v -> {
+                removeSpeedDialByIndex(editIndex);
+                dialog.dismiss();
+                Toast.makeText(this, "Prečac obrisan", Toast.LENGTH_SHORT).show();
+            });
+            editTools.addView(btnDel, new LinearLayout.LayoutParams(0, dp(34), 1f));
+            box.addView(editTools);
+        }
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button btnCancel = makePillActionButton("Odustani", cSurfaceAlt(), cText());
+        btnCancel.setOnClickListener(v -> closeSubDialogToMenuIfNeeded(dialog));
+        LinearLayout.LayoutParams caLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        caLp.setMargins(0, 0, dp(6), 0);
+        footer.addView(btnCancel, caLp);
+
+        Button btnSave = makePillActionButton("✓ Spremi", cMint(), Color.BLACK);
+        btnSave.setOnClickListener(v -> {
+            String rawU = etUrl.getText() != null ? etUrl.getText().toString().trim() : "";
+            if (TextUtils.isEmpty(rawU) || "https://".equals(rawU)) {
+                Toast.makeText(this, "Unesi URL adresu", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String normU = normalizeInputToUrl(rawU);
+            String tVal = etTitle.getText() != null ? etTitle.getText().toString().trim() : "";
+            if (TextUtils.isEmpty(tVal)) tVal = extractHost(normU);
+            String iVal = etIcon.getText() != null ? etIcon.getText().toString().trim() : "";
+            String cVal = selColor[0];
+
+            if (isEdit) {
+                updateSpeedDialByIndex(editIndex, tVal, normU, iVal, cVal);
+                Toast.makeText(this, "✓ Prečac ažuriran", Toast.LENGTH_SHORT).show();
+            } else {
+                addSpeedDialEntryFull(tVal, normU, iVal, cVal);
+                Toast.makeText(this, "✓ Dodano u Speed Dial", Toast.LENGTH_SHORT).show();
+            }
+            closeSubDialogToMenuIfNeeded(dialog);
+        });
+        footer.addView(btnSave, new LinearLayout.LayoutParams(0, dp(38), 1f));
+        box.addView(footer);
+
+        attachReturnToMenuOnCancel(dialog);
+        dialog.show();
+        styleBottomSheetDialog(dialog);
+    }
+
+    private void showSpeedDialManagerDialog() {
+        JSONArray arr = getSpeedDialArray();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+        TextView hdr = new TextView(this);
+        hdr.setText("SPEED DIAL PREČACI (" + arr.length() + ")");
+        hdr.setTextColor(cMint());
+        hdr.setTypeface(Typeface.DEFAULT_BOLD);
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        hdr.setPadding(0, 0, 0, dp(8));
+        box.addView(hdr);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        for (int i = 0; i < arr.length(); i++) {
+            final int idx = i;
+            JSONObject item = arr.optJSONObject(i);
+            if (item == null) continue;
+            final String t = item.optString("title", "");
+            final String u = item.optString("url", "");
+            final String h = extractHost(u);
+            final String customIcon = item.optString("icon", "").trim();
+            final String customHex = item.optString("color", "").trim();
+            int bgCol = customHex.matches("^#[0-9a-fA-F]{6}$") ? Color.parseColor(customHex) : getDialBrandColor(h, t);
+            String glyph = !TextUtils.isEmpty(customIcon) ? customIcon
+                    : (!TextUtils.isEmpty(t) ? t : (!TextUtils.isEmpty(h) ? h : "?")).substring(0, 1).toUpperCase(Locale.ROOT);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8), dp(7), dp(6), dp(7));
+            row.setBackground(pillBg(cBg(), cBorder(), 1, 11));
+
+            TextView badge = makeBarButton(glyph, 13f, Color.WHITE);
+            badge.setBackground(pillBg(bgCol, Color.argb(40, 255, 255, 255), 1, 9));
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            bLp.setMargins(0, 0, dp(9), 0);
+            row.addView(badge, bLp);
+
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            TextView tvT = new TextView(this);
+            tvT.setText(TextUtils.isEmpty(t) ? h : t);
+            tvT.setTextColor(cText());
+            tvT.setTypeface(Typeface.DEFAULT_BOLD);
+            tvT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            tvT.setSingleLine(true);
+
+            TextView tvU = new TextView(this);
+            tvU.setText(u);
+            tvU.setTextColor(cMuted());
+            tvU.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            tvU.setSingleLine(true);
+            tvU.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(tvT);
+            info.addView(tvU);
+            row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView btnUp = makeBarButton("↑", 13f, cSecondary());
+            btnUp.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
+            btnUp.setOnClickListener(v -> {
+                if (idx > 0) {
+                    moveSpeedDialByIndex(idx, -1);
+                    dialog.dismiss();
+                    showSpeedDialManagerDialog();
+                }
+            });
+            LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(dp(26), dp(28));
+            uLp.setMargins(dp(3), 0, dp(2), 0);
+            row.addView(btnUp, uLp);
+
+            TextView btnDown = makeBarButton("↓", 13f, cSecondary());
+            btnDown.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
+            btnDown.setOnClickListener(v -> {
+                if (idx < arr.length() - 1) {
+                    moveSpeedDialByIndex(idx, 1);
+                    dialog.dismiss();
+                    showSpeedDialManagerDialog();
+                }
+            });
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(26), dp(28));
+            dLp.setMargins(0, 0, dp(3), 0);
+            row.addView(btnDown, dLp);
+
+            TextView btnEdit = makeBarButton("✎", 13f, cMint());
+            btnEdit.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
+            btnEdit.setOnClickListener(v -> {
+                dialog.dismiss();
+                showSpeedDialEditorDialog(idx);
+            });
+            LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+            eLp.setMargins(0, 0, dp(3), 0);
+            row.addView(btnEdit, eLp);
+
+            TextView btnDel = makeBarButton("×", 16f, cDanger());
+            btnDel.setOnClickListener(v -> {
+                removeSpeedDialByIndex(idx);
+                dialog.dismiss();
+                showSpeedDialManagerDialog();
+            });
+            row.addView(btnDel, new LinearLayout.LayoutParams(dp(28), dp(28)));
+
+            row.setOnClickListener(v -> {
+                dialog.dismiss();
+                showSpeedDialEditorDialog(idx);
+            });
+            list.addView(row, marginBottom(dp(5)));
+        }
+
+        scroll.addView(list);
+        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300)));
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setPadding(0, dp(10), 0, 0);
+
+        Button btnAdd = makePillActionButton("+ Novi prečac", cMint(), Color.BLACK);
+        btnAdd.setOnClickListener(v -> {
+            dialog.dismiss();
+            showSpeedDialEditorDialog(-1);
+        });
+        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        aLp.setMargins(0, 0, dp(6), 0);
+        footer.addView(btnAdd, aLp);
+
+        Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
+        btnClose.setOnClickListener(v -> closeSubDialogToMenuIfNeeded(dialog));
+        footer.addView(btnClose, new LinearLayout.LayoutParams(0, dp(38), 1f));
+
+        box.addView(footer);
+        attachReturnToMenuOnCancel(dialog);
+        dialog.show();
+        styleBottomSheetDialog(dialog);
     }
 
     private void loadBuiltinAdblockList() {
@@ -12613,6 +13171,22 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         @JavascriptInterface
         public void removeSpeedDial(String url) {
             removeSpeedDialEntry(url);
+        }
+
+        @JavascriptInterface
+        public void openSpeedDialEditor(final int index) {
+            runOnUiThread(() -> {
+                returnToMenuOnClose = false;
+                showSpeedDialEditorDialog(index);
+            });
+        }
+
+        @JavascriptInterface
+        public void openSpeedDialManager() {
+            runOnUiThread(() -> {
+                returnToMenuOnClose = false;
+                showSpeedDialManagerDialog();
+            });
         }
 
         @JavascriptInterface
@@ -13275,74 +13849,53 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private void showRssCssEditorDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(bottomSheetBg());
-        box.setPadding(dp(14), dp(14), dp(14), dp(14));
+        showStylerDialogWithMode(2);
+    }
 
-        TextView hdr = new TextView(this);
-        hdr.setText("RSS LAYOUT CSS EDITOR");
-        hdr.setTextColor(cMint());
-        hdr.setTypeface(Typeface.DEFAULT_BOLD);
-        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        hdr.setPadding(0, 0, 0, dp(4));
-        box.addView(hdr);
-
-        TextView sub = new TextView(this);
-        sub.setText("Klase: #__hud_home_news_wrap, .hud-news-header, .hud-news-item, .hud-news-source, .hud-news-title, .hud-news-thumb");
-        sub.setTextColor(cMuted());
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        sub.setPadding(0, 0, 0, dp(8));
-        box.addView(sub);
-
-        EditText etCss = new EditText(this);
-        etCss.setTypeface(Typeface.MONOSPACE);
-        etCss.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        etCss.setTextColor(cText());
-        etCss.setBackground(pillBg(cBg(), cBorder(), 1, 12));
-        etCss.setPadding(dp(10), dp(10), dp(10), dp(10));
-        etCss.setGravity(Gravity.TOP | Gravity.START);
-        etCss.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        String existingCss = getHomeNewsCustomCss();
-        etCss.setText(TextUtils.isEmpty(existingCss) ? DEFAULT_HOME_NEWS_CUSTOM_CSS : existingCss);
-
-        int editorH = (int) (getResources().getDisplayMetrics().heightPixels * 0.44f);
-        box.addView(etCss, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, editorH));
-
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
-
-        LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(LinearLayout.HORIZONTAL);
-        footer.setPadding(0, dp(10), 0, 0);
-
-        Button btnReset = makePillActionButton("Reset", cSurfaceAlt(), cDanger());
-        btnReset.setOnClickListener(v -> {
-            etCss.setText(DEFAULT_HOME_NEWS_CUSTOM_CSS);
-            saveHomeNewsCustomCss("");
-            Toast.makeText(this, "CSS vraćen na zadano", Toast.LENGTH_SHORT).show();
-        });
-        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, dp(38), 0.9f);
-        rLp.setMargins(0, 0, dp(6), 0);
-        footer.addView(btnReset, rLp);
-
-        Button btnCancel = makePillActionButton("Odustani", cSurfaceAlt(), cText());
-        btnCancel.setOnClickListener(v -> closeSubDialogToMenuIfNeeded(dialog));
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        cLp.setMargins(0, 0, dp(6), 0);
-        footer.addView(btnCancel, cLp);
-
-        Button btnSave = makePillActionButton("Spremi CSS", cPrimary(), cOnPrimary());
-        btnSave.setOnClickListener(v -> {
-            saveHomeNewsCustomCss(etCss.getText() != null ? etCss.getText().toString() : "");
-            Toast.makeText(this, "✓ RSS CSS spremljen i primijenjen", Toast.LENGTH_SHORT).show();
-            closeSubDialogToMenuIfNeeded(dialog);
-        });
-        footer.addView(btnSave, new LinearLayout.LayoutParams(0, dp(38), 1.2f));
-
-        box.addView(footer);
-        attachReturnToMenuOnCancel(dialog);
-        dialog.show();
-        styleBottomSheetDialog(dialog);
+    private String buildRssCssFromColors(String bgHex, String cardHex, String textHex, String accentHex, String btnHex) {
+        String bg = TextUtils.isEmpty(bgHex) ? "transparent" : bgHex.trim();
+        String card = TextUtils.isEmpty(cardHex) ? "transparent" : cardHex.trim();
+        String text = TextUtils.isEmpty(textHex) ? "#d4d8dc" : textHex.trim();
+        String accent = TextUtils.isEmpty(accentHex) ? "#34d399" : accentHex.trim();
+        String btn = TextUtils.isEmpty(btnHex) ? "#282c34" : btnHex.trim();
+        return "/* Custom RSS Feed Style */\n" +
+                "#__hud_home_news_wrap, .hud-news-wrap {\n" +
+                "  margin: 18px 16px 40px 16px;\n" +
+                "  padding: 12px;\n" +
+                "  border-radius: 14px;\n" +
+                "  background-color: " + bg + " !important;\n" +
+                "  color: " + text + " !important;\n" +
+                "}\n" +
+                ".hud-news-header {\n" +
+                "  border-bottom: 1px solid " + btn + " !important;\n" +
+                "}\n" +
+                ".hud-news-item {\n" +
+                "  padding: 11px 8px;\n" +
+                "  margin-bottom: 6px;\n" +
+                "  border-radius: 10px;\n" +
+                "  background-color: " + card + " !important;\n" +
+                "  border-bottom: 1px solid " + btn + " !important;\n" +
+                "}\n" +
+                ".hud-news-source {\n" +
+                "  font-size: 10.5px;\n" +
+                "  color: " + accent + " !important;\n" +
+                "}\n" +
+                ".hud-news-title {\n" +
+                "  font-size: 13.5px;\n" +
+                "  font-weight: 600;\n" +
+                "  line-height: 1.38;\n" +
+                "  color: " + text + " !important;\n" +
+                "}\n" +
+                ".hud-news-pill-btn, .hud-news-more-btn {\n" +
+                "  background-color: " + btn + " !important;\n" +
+                "  color: " + text + " !important;\n" +
+                "  border-color: " + accent + " !important;\n" +
+                "}\n" +
+                ".hud-news-thumb {\n" +
+                "  width: 72px;\n" +
+                "  height: 50px;\n" +
+                "  border-radius: 8px;\n" +
+                "}\n";
     }
 
     private void openVoiceTimerTab() {
@@ -14038,8 +14591,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         return o;
     }
 
-    private JSONArray getStylerSchemes(boolean isBrowserMode) {
-        String key = isBrowserMode ? "styler_browser_schemes_v1" : "styler_site_schemes_v1";
+    private JSONArray getStylerSchemesForMode(int mode) {
+        String key = (mode == 1) ? "styler_browser_schemes_v1" : ((mode == 2) ? "styler_rss_schemes_v1" : "styler_site_schemes_v1");
         if (prefs.contains(key)) {
             try {
                 return new JSONArray(prefs.getString(key, "[]"));
@@ -14050,9 +14603,17 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         return def;
     }
 
-    private void saveStylerSchemes(boolean isBrowserMode, JSONArray arr) {
-        String key = isBrowserMode ? "styler_browser_schemes_v1" : "styler_site_schemes_v1";
+    private void saveStylerSchemesForMode(int mode, JSONArray arr) {
+        String key = (mode == 1) ? "styler_browser_schemes_v1" : ((mode == 2) ? "styler_rss_schemes_v1" : "styler_site_schemes_v1");
         prefs.edit().putString(key, arr.toString()).apply();
+    }
+
+    private JSONArray getStylerSchemes(boolean isBrowserMode) {
+        return getStylerSchemesForMode(isBrowserMode ? 1 : 0);
+    }
+
+    private void saveStylerSchemes(boolean isBrowserMode, JSONArray arr) {
+        saveStylerSchemesForMode(isBrowserMode ? 1 : 0, arr);
     }
 
     private void applyBrowserUiScheme(String schemeId) {
@@ -14611,6 +15172,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private void showStylerDialog() {
+        BrowserTab tab = getCurrentTab();
+        boolean isHome = (tab != null && BUILTIN_HOME_URL.equals(tab.url));
+        String h = tab != null ? getEffectiveHostForTab(tab) : "";
+        showStylerDialogWithMode(!TextUtils.isEmpty(h) ? 0 : (isHome ? 2 : 1));
+    }
+
+    private void showStylerDialogWithMode(int initialMode) {
         final BrowserTab tab = getCurrentTab();
         final String initialHost = tab != null ? getEffectiveHostForTab(tab) : "";
         final boolean hasInitialHost = !TextUtils.isEmpty(initialHost);
@@ -14644,29 +15212,39 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         topBar.addView(btnCloseX, new LinearLayout.LayoutParams(dp(32), dp(30)));
         sheet.addView(topBar);
 
-        // Mode Switcher Tabs: [ Site CSS (domain) ]  |  [ Browser UI ]
+        // 3 Mode Switcher Tabs: [ Site CSS ] | [ Browser UI ] | [ RSS Feed ]
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
         modeRow.setPadding(0, 0, 0, dp(8));
 
-        final TextView tabSiteBtn = makeBarButton("Site CSS" + (hasInitialHost ? (" (" + initialHost + ")") : ""), 12f, cText());
+        final TextView tabSiteBtn = makeBarButton("Site CSS" + (hasInitialHost ? (" (" + initialHost + ")") : ""), 11.5f, cText());
         tabSiteBtn.setSingleLine(true);
         tabSiteBtn.setEllipsize(TextUtils.TruncateAt.END);
         tabSiteBtn.setFocusable(false);
 
-        final TextView tabBrowserBtn = makeBarButton("Browser UI", 12f, cMuted());
+        final TextView tabBrowserBtn = makeBarButton("Browser UI", 11.5f, cMuted());
         tabBrowserBtn.setSingleLine(true);
         tabBrowserBtn.setEllipsize(TextUtils.TruncateAt.END);
         tabBrowserBtn.setFocusable(false);
 
-        LinearLayout.LayoutParams m1Lp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        m1Lp.setMargins(0, 0, dp(6), 0);
+        final TextView tabRssBtn = makeBarButton("RSS Feed", 11.5f, cMuted());
+        tabRssBtn.setSingleLine(true);
+        tabRssBtn.setEllipsize(TextUtils.TruncateAt.END);
+        tabRssBtn.setFocusable(false);
+
+        LinearLayout.LayoutParams m1Lp = new LinearLayout.LayoutParams(0, dp(36), 1.15f);
+        m1Lp.setMargins(0, 0, dp(4), 0);
         modeRow.addView(tabSiteBtn, m1Lp);
-        modeRow.addView(tabBrowserBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
+
+        LinearLayout.LayoutParams m2Lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        m2Lp.setMargins(0, 0, dp(4), 0);
+        modeRow.addView(tabBrowserBtn, m2Lp);
+
+        modeRow.addView(tabRssBtn, new LinearLayout.LayoutParams(0, dp(36), 0.95f));
         sheet.addView(modeRow);
 
-        // Mutable editor state
-        final boolean[] isBrowserMode = { !hasInitialHost };
+        // activeMode: 0 = Site CSS, 1 = Browser UI, 2 = RSS Feed
+        final int[] activeMode = { initialMode };
         final String[] targetDomain = { initialHost };
         final String[] editingSchemeId = { "dark_grey" };
         final String[] editingSchemeName = { "Dark Grey" };
@@ -14677,51 +15255,67 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         final String[] curBtn = { "#282c34" };
         final String[] curRawCss = { "" };
 
-        if (hasInitialHost) {
-            JSONObject existingSite = findStylerEntryForHost(initialHost);
-            if (existingSite != null) {
-                editingSchemeId[0] = existingSite.optString("schemeId", "custom");
-                editingSchemeName[0] = existingSite.optString("name", "Custom");
-                curBg[0] = existingSite.optString("bg", "#16181c");
-                curCard[0] = existingSite.optString("card", "#1f2228");
-                curText[0] = existingSite.optString("text", "#d4d8dc");
-                curAccent[0] = existingSite.optString("accent", "#34d399");
-                curBtn[0] = existingSite.optString("btn", "#282c34");
-                curRawCss[0] = existingSite.optString("css", "");
-            } else {
-                JSONArray siteSchemes = getStylerSchemes(false);
-                for (int si = 0; si < siteSchemes.length(); si++) {
-                    JSONObject so = siteSchemes.optJSONObject(si);
-                    if (so != null && "dark_grey".equals(so.optString("id"))) {
-                        editingSchemeId[0] = "dark_grey";
+        final Runnable loadModeInitialState = () -> {
+            if (activeMode[0] == 0) {
+                JSONObject existingSite = findStylerEntryForHost(targetDomain[0]);
+                if (existingSite != null) {
+                    editingSchemeId[0] = existingSite.optString("schemeId", "custom");
+                    editingSchemeName[0] = existingSite.optString("name", "Custom");
+                    curBg[0] = existingSite.optString("bg", "#16181c");
+                    curCard[0] = existingSite.optString("card", "#1f2228");
+                    curText[0] = existingSite.optString("text", "#d4d8dc");
+                    curAccent[0] = existingSite.optString("accent", "#34d399");
+                    curBtn[0] = existingSite.optString("btn", "#282c34");
+                    curRawCss[0] = existingSite.optString("css", "");
+                } else {
+                    JSONArray siteSchemes = getStylerSchemesForMode(0);
+                    if (siteSchemes.length() > 0 && siteSchemes.optJSONObject(0) != null) {
+                        JSONObject so = siteSchemes.optJSONObject(0);
+                        for (int si = 0; si < siteSchemes.length(); si++) {
+                            JSONObject cand = siteSchemes.optJSONObject(si);
+                            if (cand != null && "dark_grey".equals(cand.optString("id"))) { so = cand; break; }
+                        }
+                        editingSchemeId[0] = so.optString("id", "dark_grey");
                         editingSchemeName[0] = so.optString("name", "Dark Grey");
                         curBg[0] = so.optString("bg", "#16181c");
                         curCard[0] = so.optString("card", "#1f2228");
                         curText[0] = so.optString("text", "#d4d8dc");
                         curAccent[0] = so.optString("accent", "#34d399");
                         curBtn[0] = so.optString("btn", "#282c34");
+                    }
+                    curRawCss[0] = "";
+                }
+            } else if (activeMode[0] == 1) {
+                editingSchemeId[0] = browserSchemeId;
+                curBg[0] = toHexColor(browserBgColor);
+                curCard[0] = toHexColor(browserCardColor);
+                curText[0] = toHexColor(browserTextColor);
+                curAccent[0] = toHexColor(browserAccentColor);
+                curBtn[0] = toHexColor(browserBtnColor);
+                editingSchemeName[0] = "Browser Theme";
+                JSONArray bSchemes = getStylerSchemesForMode(1);
+                for (int bi = 0; bi < bSchemes.length(); bi++) {
+                    JSONObject bo = bSchemes.optJSONObject(bi);
+                    if (bo != null && browserSchemeId.equals(bo.optString("id"))) {
+                        editingSchemeName[0] = bo.optString("name", "Browser Theme");
                         break;
                     }
                 }
+            } else {
+                editingSchemeId[0] = prefs.getString("rss_styler_scheme_id", "dark_grey");
+                editingSchemeName[0] = prefs.getString("rss_styler_scheme_name", "Dark Grey");
+                curBg[0] = prefs.getString("rss_styler_bg", "#16181c");
+                curCard[0] = prefs.getString("rss_styler_card", "#1f2228");
+                curText[0] = prefs.getString("rss_styler_text", "#d4d8dc");
+                curAccent[0] = prefs.getString("rss_styler_accent", "#34d399");
+                curBtn[0] = prefs.getString("rss_styler_btn", "#282c34");
+                String savedRssCss = getHomeNewsCustomCss();
+                curRawCss[0] = TextUtils.isEmpty(savedRssCss) ? DEFAULT_HOME_NEWS_CUSTOM_CSS : savedRssCss;
             }
-        } else {
-            editingSchemeId[0] = browserSchemeId;
-            curBg[0] = toHexColor(browserBgColor);
-            curCard[0] = toHexColor(browserCardColor);
-            curText[0] = toHexColor(browserTextColor);
-            curAccent[0] = toHexColor(browserAccentColor);
-            curBtn[0] = toHexColor(browserBtnColor);
-            JSONArray bSchemesInit = getStylerSchemes(true);
-            for (int bi = 0; bi < bSchemesInit.length(); bi++) {
-                JSONObject bo = bSchemesInit.optJSONObject(bi);
-                if (bo != null && browserSchemeId.equals(bo.optString("id"))) {
-                    editingSchemeName[0] = bo.optString("name", "Browser Theme");
-                    break;
-                }
-            }
-        }
+        };
+        loadModeInitialState.run();
 
-        // REAL-TIME MINI VISUAL PREVIEW CARD (always visible at top!)
+        // REAL-TIME MINI VISUAL PREVIEW CARD
         final LinearLayout previewFrame = new LinearLayout(this);
         previewFrame.setOrientation(LinearLayout.VERTICAL);
         previewFrame.setPadding(dp(10), dp(8), dp(10), dp(8));
@@ -14789,12 +15383,18 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             previewCard.setBackground(pillBg(cardC, bdrC, 1, 10));
             previewBtn.setBackground(pillBg(btnC, accC, 1, 9));
 
-            if (isBrowserMode[0]) {
+            if (activeMode[0] == 1) {
                 previewHostTxt.setText("Browser UI  •  " + editingSchemeName[0]);
                 previewTitle.setText("Address Bar, Menus & Tabs");
                 previewBody.setText("Preview of browser background, cards, text & active accents.");
                 previewLink.setText("🛡 Active Shield");
                 previewBtn.setText("URL Bar Pill");
+            } else if (activeMode[0] == 2) {
+                previewHostTxt.setText("📰 VIJESTI (Home RSS)  •  " + editingSchemeName[0]);
+                previewTitle.setText("Naslov članka u RSS feedu na Home stranici");
+                previewBody.setText("Vizualni pregled pozadine kartica, izvora, naslova i gumbi.");
+                previewLink.setText("Index.hr  •  12 min");
+                previewBtn.setText("+ Izvori");
             } else {
                 String dLabel = TextUtils.isEmpty(targetDomain[0]) ? "select-domain.com" : targetDomain[0];
                 previewHostTxt.setText("🔒 " + dLabel + "  •  " + editingSchemeName[0]);
@@ -14811,7 +15411,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             previewBtn.setTextColor(textC);
         };
 
-        // Main ScrollView for Schemes Grid, Color Cubes Customizer, and Bottom Modified Sites List
         final ScrollView scroll = new ScrollView(this);
         final LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -14829,18 +15428,20 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             btnCloseX.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
 
             tabSiteBtn.setText("Site CSS" + (!TextUtils.isEmpty(targetDomain[0]) ? (" (" + targetDomain[0] + ")") : ""));
-            tabSiteBtn.setTextColor(!isBrowserMode[0] ? cMint() : cMuted());
-            tabSiteBtn.setBackground(pillBg(cSurfaceAlt(), !isBrowserMode[0] ? cMint() : cBorder(), 1, 10));
+            tabSiteBtn.setTextColor(activeMode[0] == 0 ? cMint() : cMuted());
+            tabSiteBtn.setBackground(pillBg(cSurfaceAlt(), activeMode[0] == 0 ? cMint() : cBorder(), 1, 10));
 
-            tabBrowserBtn.setTextColor(isBrowserMode[0] ? cMint() : cMuted());
-            tabBrowserBtn.setBackground(pillBg(cSurfaceAlt(), isBrowserMode[0] ? cMint() : cBorder(), 1, 10));
+            tabBrowserBtn.setTextColor(activeMode[0] == 1 ? cMint() : cMuted());
+            tabBrowserBtn.setBackground(pillBg(cSurfaceAlt(), activeMode[0] == 1 ? cMint() : cBorder(), 1, 10));
+
+            tabRssBtn.setTextColor(activeMode[0] == 2 ? cMint() : cMuted());
+            tabRssBtn.setBackground(pillBg(cSurfaceAlt(), activeMode[0] == 2 ? cMint() : cBorder(), 1, 10));
 
             previewFrame.setVisibility(View.VISIBLE);
             updateMiniVisual.run();
             content.removeAllViews();
 
-            // Target domain input in Site CSS mode when on Home or wanting to pick domain
-            if (!isBrowserMode[0]) {
+            if (activeMode[0] == 0) {
                 LinearLayout domRow = new LinearLayout(this);
                 domRow.setOrientation(LinearLayout.HORIZONTAL);
                 domRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -14849,7 +15450,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                     @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
                     @Override public void afterTextChanged(Editable s) {
-                        targetDomain[0] = s != null ? s.toString().trim().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "") : "";
+                        targetDomain[0] = s != null ? s.toString().trim().toLowerCase(Locale.ROOT).replaceFirst("^www\.", "") : "";
                         updateMiniVisual.run();
                     }
                 });
@@ -14857,9 +15458,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 content.addView(domRow, marginBottom(dp(8)));
             }
 
-            // Section 1: Color Schemes Grid (6 defaults + custom schemes, all editable & renameable!)
-            addMinimalSectionLabel(content, isBrowserMode[0] ? "BROWSER COLOR SCHEMES" : "SITE COLOR SCHEMES");
-            final JSONArray schemes = getStylerSchemes(isBrowserMode[0]);
+            // Section 1: Color Schemes Grid (all existing & custom schemes can be applied, edited, renamed, or deleted!)
+            String secTitle = (activeMode[0] == 1) ? "BROWSER COLOR SCHEMES"
+                    : ((activeMode[0] == 2) ? "RSS FEED COLOR SCHEMES" : "SITE COLOR SCHEMES");
+            addMinimalSectionLabel(content, secTitle);
+
+            final JSONArray schemes = getStylerSchemesForMode(activeMode[0]);
             int cols = 3;
             for (int rStart = 0; rStart < schemes.length(); rStart += cols) {
                 LinearLayout row = new LinearLayout(this);
@@ -14874,7 +15478,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         row.addView(sp, sLp);
                         continue;
                     }
-                    final int schemeIdx = idx;
                     final JSONObject sc = schemes.optJSONObject(idx);
                     if (sc == null) continue;
                     final String scId = sc.optString("id", "");
@@ -14884,7 +15487,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     final String sText = sc.optString("text", "#d4d8dc");
                     final String sAcc = sc.optString("accent", "#34d399");
                     final String sBtn = sc.optString("btn", "#282c34");
-                    final boolean isBuiltIn = sc.optBoolean("builtIn", true);
                     boolean isSel = scId.equals(editingSchemeId[0]);
 
                     LinearLayout tile = new LinearLayout(this);
@@ -14895,20 +15497,27 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     tile.setClickable(true);
                     tile.setFocusable(true);
 
-                    // Top action strip inside scheme card: Rename (✎) on left, swatch in middle, Delete (×) on right for custom themes
                     LinearLayout cardTop = new LinearLayout(this);
                     cardTop.setOrientation(LinearLayout.HORIZONTAL);
                     cardTop.setGravity(Gravity.CENTER_VERTICAL);
 
-                    TextView btnRenameSc = makeBarButton("✎", 10f, cMint());
-                    btnRenameSc.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
-                    btnRenameSc.setOnClickListener(v -> showRenameStylerSchemeDialog(isBrowserMode[0], scId, scName, newName -> {
-                        if (scId.equals(editingSchemeId[0])) {
-                            editingSchemeName[0] = newName;
+                    TextView btnEditSc = makeBarButton("✎", 10f, cMint());
+                    btnEditSc.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
+                    btnEditSc.setOnClickListener(v -> {
+                        editingSchemeId[0] = scId;
+                        editingSchemeName[0] = scName;
+                        curBg[0] = sBg;
+                        curCard[0] = sCard;
+                        curText[0] = sText;
+                        curAccent[0] = sAcc;
+                        curBtn[0] = sBtn;
+                        if (activeMode[0] == 2) {
+                            curRawCss[0] = buildRssCssFromColors(sBg, sCard, sText, sAcc, sBtn);
                         }
+                        Toast.makeText(this, "Uređivanje sheme: " + scName, Toast.LENGTH_SHORT).show();
                         rebuildContent[0].run();
-                    }));
-                    cardTop.addView(btnRenameSc, new LinearLayout.LayoutParams(dp(20), dp(20)));
+                    });
+                    cardTop.addView(btnEditSc, new LinearLayout.LayoutParams(dp(20), dp(20)));
 
                     LinearLayout swatchHolder = new LinearLayout(this);
                     swatchHolder.setGravity(Gravity.CENTER);
@@ -14924,11 +15533,16 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     TextView btnDelSc = makeBarButton("×", 12f, cDanger());
                     btnDelSc.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
                     btnDelSc.setOnClickListener(v -> {
-                        deleteCustomStylerScheme(isBrowserMode[0], scId);
+                        JSONArray curList = getStylerSchemesForMode(activeMode[0]);
+                        JSONArray nextList = new JSONArray();
+                        for (int k = 0; k < curList.length(); k++) {
+                            JSONObject item = curList.optJSONObject(k);
+                            if (item != null && !scId.equals(item.optString("id"))) nextList.put(item);
+                        }
+                        saveStylerSchemesForMode(activeMode[0], nextList);
                         if (scId.equals(editingSchemeId[0])) {
-                            JSONArray rem = getStylerSchemes(isBrowserMode[0]);
-                            if (rem.length() > 0 && rem.optJSONObject(0) != null) {
-                                JSONObject first = rem.optJSONObject(0);
+                            if (nextList.length() > 0 && nextList.optJSONObject(0) != null) {
+                                JSONObject first = nextList.optJSONObject(0);
                                 editingSchemeId[0] = first.optString("id", "custom");
                                 editingSchemeName[0] = first.optString("name", "Custom");
                                 curBg[0] = first.optString("bg", "#16181c");
@@ -14941,7 +15555,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                                 editingSchemeName[0] = "Custom";
                             }
                         }
-                        Toast.makeText(this, "Deleted preset: " + scName, Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Obrisana shema: " + scName, Toast.LENGTH_SHORT).show();
                         rebuildContent[0].run();
                     });
                     cardTop.addView(btnDelSc, new LinearLayout.LayoutParams(dp(20), dp(20)));
@@ -14967,14 +15581,27 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         curAccent[0] = sAcc;
                         curBtn[0] = sBtn;
 
-                        if (isBrowserMode[0]) {
+                        if (activeMode[0] == 1) {
                             applyBrowserUiColors(scId, sBg, sCard, sText, sAcc, sBtn);
                             Toast.makeText(this, "✓ Browser theme: " + scName, Toast.LENGTH_SHORT).show();
+                        } else if (activeMode[0] == 2) {
+                            curRawCss[0] = buildRssCssFromColors(sBg, sCard, sText, sAcc, sBtn);
+                            prefs.edit()
+                                    .putString("rss_styler_scheme_id", scId)
+                                    .putString("rss_styler_scheme_name", scName)
+                                    .putString("rss_styler_bg", sBg)
+                                    .putString("rss_styler_card", sCard)
+                                    .putString("rss_styler_text", sText)
+                                    .putString("rss_styler_accent", sAcc)
+                                    .putString("rss_styler_btn", sBtn)
+                                    .apply();
+                            saveHomeNewsCustomCss(curRawCss[0]);
+                            Toast.makeText(this, "✓ RSS shema primijenjena: " + scName, Toast.LENGTH_SHORT).show();
                         } else if (!TextUtils.isEmpty(targetDomain[0])) {
                             upsertDomainStylerEntry(targetDomain[0], scId, scName, sBg, sCard, sText, sAcc, sBtn, null, true);
-                            Toast.makeText(this, "✓ Applied \"" + scName + "\" to " + targetDomain[0], Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "✓ Applied "" + scName + "" to " + targetDomain[0], Toast.LENGTH_SHORT).show();
                         } else {
-                            Toast.makeText(this, "Enter target domain above first", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "Unesi ciljanu domenu iznad", Toast.LENGTH_SHORT).show();
                         }
                         rebuildContent[0].run();
                     });
@@ -14986,7 +15613,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 content.addView(row);
             }
 
-            if (!isBrowserMode[0]) {
+            if (activeMode[0] == 0) {
                 LinearLayout origCssRow = new LinearLayout(this);
                 origCssRow.setOrientation(LinearLayout.HORIZONTAL);
                 origCssRow.setPadding(0, dp(4), 0, dp(6));
@@ -15021,14 +15648,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 content.addView(origCssRow);
             }
 
-            // Section 2: Edit / Rename Scheme & Custom Colors with Live Color Cubes ("kockice")
-            addMinimalSectionLabel(content, "CUSTOMIZE & RENAME PRESET");
+            // Section 2: Edit Existing Scheme OR Create New Scheme
+            addMinimalSectionLabel(content, "UREDI POSTOJEĆU ILI DODAJ NOVU SHEMU");
 
             LinearLayout nameRow = new LinearLayout(this);
             nameRow.setOrientation(LinearLayout.HORIZONTAL);
             nameRow.setGravity(Gravity.CENTER_VERTICAL);
 
-            final EditText etSchemeName = styledDialogInput("Scheme name", editingSchemeName[0], false);
+            final EditText etSchemeName = styledDialogInput("Naziv sheme", editingSchemeName[0], false);
             etSchemeName.addTextChangedListener(new TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -15040,22 +15667,31 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             });
             nameRow.addView(etSchemeName, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
-            Button btnNewCustom = makePillActionButton("+ New", cSurfaceAlt(), cMint());
+            Button btnNewCustom = makePillActionButton("+ Nova", cSurfaceAlt(), cMint());
             btnNewCustom.setOnClickListener(v -> {
                 editingSchemeId[0] = "custom_" + System.currentTimeMillis();
-                editingSchemeName[0] = "Custom Preset";
-                curRawCss[0] = "";
+                editingSchemeName[0] = "Nova Shema";
+                if (activeMode[0] == 2) {
+                    curRawCss[0] = buildRssCssFromColors(curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
+                } else {
+                    curRawCss[0] = "";
+                }
+                Toast.makeText(this, "Pripremljena nova shema — uredi boje i spremi", Toast.LENGTH_SHORT).show();
                 rebuildContent[0].run();
             });
             LinearLayout.LayoutParams ncLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
             ncLp.setMargins(dp(5), 0, 0, 0);
             nameRow.addView(btnNewCustom, ncLp);
 
-            Button btnRestoreDefaults = makePillActionButton("↺ Defaults", cSurfaceAlt(), cSecondary());
+            Button btnRestoreDefaults = makePillActionButton("↺ Zadano", cSurfaceAlt(), cSecondary());
             btnRestoreDefaults.setOnClickListener(v -> {
                 JSONArray defArr = buildDefaultColorSchemesArray();
-                saveStylerSchemes(isBrowserMode[0], defArr);
-                Toast.makeText(this, "↺ Restored factory presets", Toast.LENGTH_SHORT).show();
+                saveStylerSchemesForMode(activeMode[0], defArr);
+                if (activeMode[0] == 2) {
+                    curRawCss[0] = DEFAULT_HOME_NEWS_CUSTOM_CSS;
+                    saveHomeNewsCustomCss("");
+                }
+                Toast.makeText(this, "↺ Vraćene zadane sheme", Toast.LENGTH_SHORT).show();
                 rebuildContent[0].run();
             });
             LinearLayout.LayoutParams rdAllLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
@@ -15064,19 +15700,28 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
             content.addView(nameRow, marginBottom(dp(8)));
 
-            // 5 Color Inputs, each with its Live Color Preview Cube ("kockica")
-            addColorWithCubeRow(content, "Background", curBg, updateMiniVisual);
-            addColorWithCubeRow(content, "Cards / Bars", curCard, updateMiniVisual);
-            addColorWithCubeRow(content, "Text", curText, updateMiniVisual);
-            addColorWithCubeRow(content, "Links / Accent", curAccent, updateMiniVisual);
-            addColorWithCubeRow(content, "Buttons", curBtn, updateMiniVisual);
+            // 5 Color Inputs, each with its Live Color Preview Cube
+            final Runnable onColorCubeChanged = () -> {
+                updateMiniVisual.run();
+                if (activeMode[0] == 2) {
+                    curRawCss[0] = buildRssCssFromColors(curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
+                }
+            };
+            addColorWithCubeRow(content, "Background (Pozadina)", curBg, onColorCubeChanged);
+            addColorWithCubeRow(content, "Cards / Items (Kartice)", curCard, onColorCubeChanged);
+            addColorWithCubeRow(content, "Text (Tekst)", curText, onColorCubeChanged);
+            addColorWithCubeRow(content, "Links / Source (Naglasak)", curAccent, onColorCubeChanged);
+            addColorWithCubeRow(content, "Buttons / Borders (Gumbi)", curBtn, onColorCubeChanged);
 
-            if (!isBrowserMode[0]) {
-                addMinimalSectionLabel(content, "ORIGINAL / CUSTOM CSS CODE (EDITABLE)");
-                final EditText etRawCss = styledDialogInput("/* Original or custom CSS rules... */", curRawCss[0], false);
+            if (activeMode[0] == 0 || activeMode[0] == 2) {
+                String cssLabel = (activeMode[0] == 2)
+                        ? "RSS MANUAL CSS CODE (klase: #__hud_home_news_wrap, .hud-news-item, .hud-news-source, .hud-news-title)"
+                        : "ORIGINAL / CUSTOM CSS CODE (EDITABLE)";
+                addMinimalSectionLabel(content, cssLabel);
+                final EditText etRawCss = styledDialogInput("/* CSS pravila... */", curRawCss[0], false);
                 etRawCss.setSingleLine(false);
-                etRawCss.setMinLines(3);
-                etRawCss.setMaxLines(7);
+                etRawCss.setMinLines(4);
+                etRawCss.setMaxLines(9);
                 etRawCss.setGravity(Gravity.TOP | Gravity.START);
                 etRawCss.setTypeface(Typeface.MONOSPACE);
                 etRawCss.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
@@ -15091,68 +15736,29 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 content.addView(etRawCss, marginBottom(dp(6)));
             }
 
-            // Save Scheme & Apply Buttons
+            // Save Scheme (Update Existing or Save New) & Apply Buttons
             LinearLayout actionBtns = new LinearLayout(this);
             actionBtns.setOrientation(LinearLayout.HORIZONTAL);
             actionBtns.setPadding(0, dp(6), 0, dp(8));
 
-            boolean isExistingInList = false;
-            JSONArray chkArr = getStylerSchemes(isBrowserMode[0]);
-            for (int ci = 0; ci < chkArr.length(); ci++) {
-                JSONObject co = chkArr.optJSONObject(ci);
-                if (co != null && editingSchemeId[0].equals(co.optString("id"))) {
-                    isExistingInList = true;
-                    break;
-                }
-            }
-            if (isExistingInList) {
-                Button btnDelCurrentScheme = makePillActionButton("Delete", cDanger(), Color.WHITE);
-                btnDelCurrentScheme.setOnClickListener(v -> {
-                    String delName = editingSchemeName[0];
-                    deleteCustomStylerScheme(isBrowserMode[0], editingSchemeId[0]);
-                    JSONArray rem = getStylerSchemes(isBrowserMode[0]);
-                    if (rem.length() > 0 && rem.optJSONObject(0) != null) {
-                        JSONObject first = rem.optJSONObject(0);
-                        editingSchemeId[0] = first.optString("id", "custom");
-                        editingSchemeName[0] = first.optString("name", "Custom");
-                        curBg[0] = first.optString("bg", "#16181c");
-                        curCard[0] = first.optString("card", "#1f2228");
-                        curText[0] = first.optString("text", "#d4d8dc");
-                        curAccent[0] = first.optString("accent", "#34d399");
-                        curBtn[0] = first.optString("btn", "#282c34");
-                    } else {
-                        editingSchemeId[0] = "custom_" + System.currentTimeMillis();
-                        editingSchemeName[0] = "Custom";
-                    }
-                    Toast.makeText(this, "Deleted preset: " + delName, Toast.LENGTH_SHORT).show();
-                    rebuildContent[0].run();
-                });
-                LinearLayout.LayoutParams dsLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
-                dsLp.setMargins(0, 0, dp(6), 0);
-                actionBtns.addView(btnDelCurrentScheme, dsLp);
-            }
-
-            Button btnSaveScheme = makePillActionButton("Save Scheme", cSurfaceAlt(), cText());
+            Button btnSaveScheme = makePillActionButton("💾 Spremi shemu", cSurfaceAlt(), cText());
             btnSaveScheme.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 14));
             btnSaveScheme.setOnClickListener(v -> {
                 String nm = TextUtils.isEmpty(editingSchemeName[0]) ? "Custom Scheme" : editingSchemeName[0];
-                JSONArray listArr = getStylerSchemes(isBrowserMode[0]);
+                JSONArray listArr = getStylerSchemesForMode(activeMode[0]);
                 JSONArray nextArr = new JSONArray();
                 boolean replaced = false;
-                boolean wasBuiltIn = false;
                 for (int k = 0; k < listArr.length(); k++) {
                     JSONObject item = listArr.optJSONObject(k);
                     if (item == null) continue;
                     if (editingSchemeId[0].equals(item.optString("id"))) {
                         try {
-                            wasBuiltIn = item.optBoolean("builtIn", true);
                             item.put("name", nm);
                             item.put("bg", curBg[0]);
                             item.put("card", curCard[0]);
                             item.put("text", curText[0]);
                             item.put("accent", curAccent[0]);
                             item.put("btn", curBtn[0]);
-                            item.put("builtIn", wasBuiltIn);
                             nextArr.put(item);
                             replaced = true;
                         } catch (Exception ignored) {}
@@ -15167,11 +15773,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         nextArr.put(makeSchemeJson(newId, nm, curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0], false));
                     } catch (Exception ignored) {}
                 }
-                saveStylerSchemes(isBrowserMode[0], nextArr);
-                // If the edited profile is currently active on Browser UI or on modified sites, sync immediately!
-                if (isBrowserMode[0] && editingSchemeId[0].equals(browserSchemeId)) {
+                saveStylerSchemesForMode(activeMode[0], nextArr);
+
+                if (activeMode[0] == 1 && editingSchemeId[0].equals(browserSchemeId)) {
                     applyBrowserUiColors(editingSchemeId[0], curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
-                } else if (!isBrowserMode[0]) {
+                } else if (activeMode[0] == 0) {
                     JSONArray siteStyles = getStylusStylesArray();
                     for (int si = 0; si < siteStyles.length(); si++) {
                         JSONObject so = siteStyles.optJSONObject(si);
@@ -15186,22 +15792,22 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                             );
                         }
                     }
+                } else if (activeMode[0] == 2 && editingSchemeId[0].equals(prefs.getString("rss_styler_scheme_id", ""))) {
+                    saveHomeNewsCustomCss(curRawCss[0]);
                 }
-                Toast.makeText(this, "✓ Saved profile: " + nm, Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "✓ Spremljena shema: " + nm, Toast.LENGTH_SHORT).show();
                 rebuildContent[0].run();
             });
             LinearLayout.LayoutParams ssLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
             ssLp.setMargins(0, 0, dp(6), 0);
             actionBtns.addView(btnSaveScheme, ssLp);
 
-            Button btnApplyNow = makePillActionButton(
-                    isBrowserMode[0] ? "✓ Apply to Browser" : "✓ Apply to Domain",
-                    cMint(), Color.BLACK
-            );
+            String applyLbl = (activeMode[0] == 1) ? "✓ Apply Browser"
+                    : ((activeMode[0] == 2) ? "✓ Apply RSS CSS" : "✓ Apply Domain");
+            Button btnApplyNow = makePillActionButton(applyLbl, cMint(), Color.BLACK);
             btnApplyNow.setOnClickListener(v -> {
                 String nm = TextUtils.isEmpty(editingSchemeName[0]) ? "Custom" : editingSchemeName[0];
-                // Persist edited colors into the selected default or custom scheme as well
-                JSONArray listArr = getStylerSchemes(isBrowserMode[0]);
+                JSONArray listArr = getStylerSchemesForMode(activeMode[0]);
                 boolean updatedExisting = false;
                 for (int k = 0; k < listArr.length(); k++) {
                     JSONObject item = listArr.optJSONObject(k);
@@ -15219,25 +15825,37 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     }
                 }
                 if (updatedExisting) {
-                    saveStylerSchemes(isBrowserMode[0], listArr);
+                    saveStylerSchemesForMode(activeMode[0], listArr);
                 }
-                if (isBrowserMode[0]) {
+                if (activeMode[0] == 1) {
                     applyBrowserUiColors(editingSchemeId[0], curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
-                    Toast.makeText(this, "✓ Applied to Browser UI", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "✓ Primijenjeno na Browser UI", Toast.LENGTH_SHORT).show();
+                } else if (activeMode[0] == 2) {
+                    prefs.edit()
+                            .putString("rss_styler_scheme_id", editingSchemeId[0])
+                            .putString("rss_styler_scheme_name", nm)
+                            .putString("rss_styler_bg", curBg[0])
+                            .putString("rss_styler_card", curCard[0])
+                            .putString("rss_styler_text", curText[0])
+                            .putString("rss_styler_accent", curAccent[0])
+                            .putString("rss_styler_btn", curBtn[0])
+                            .apply();
+                    saveHomeNewsCustomCss(curRawCss[0]);
+                    Toast.makeText(this, "✓ Primijenjen RSS CSS na Home", Toast.LENGTH_SHORT).show();
                 } else {
                     if (TextUtils.isEmpty(targetDomain[0])) {
-                        Toast.makeText(this, "Enter target domain first", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Unesi ciljanu domenu iznad", Toast.LENGTH_SHORT).show();
                         return;
                     }
                     upsertDomainStylerEntry(targetDomain[0], editingSchemeId[0], nm, curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0], curRawCss[0], true);
-                    Toast.makeText(this, "✓ Applied to " + targetDomain[0], Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "✓ Primijenjeno na " + targetDomain[0], Toast.LENGTH_SHORT).show();
                 }
                 rebuildContent[0].run();
             });
             actionBtns.addView(btnApplyNow, new LinearLayout.LayoutParams(0, dp(38), 1f));
             content.addView(actionBtns);
 
-            if (isBrowserMode[0]) {
+            if (activeMode[0] != 0) {
                 scroll.post(() -> scroll.scrollTo(0, savedScrollY));
                 return;
             }
@@ -15322,7 +15940,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     sRow.addView(delBtn, new LinearLayout.LayoutParams(dp(30), dp(30)));
 
                     sRow.setOnClickListener(v -> {
-                        isBrowserMode[0] = false;
+                        activeMode[0] = 0;
                         targetDomain[0] = dHost;
                         editingSchemeId[0] = stObj.optString("schemeId", "custom");
                         editingSchemeName[0] = dName;
@@ -15344,40 +15962,23 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         };
 
         tabSiteBtn.setOnClickListener(v -> {
-            if (!isBrowserMode[0]) return;
-            isBrowserMode[0] = false;
-            JSONObject existing = findStylerEntryForHost(targetDomain[0]);
-            if (existing != null) {
-                editingSchemeId[0] = existing.optString("schemeId", "custom");
-                editingSchemeName[0] = existing.optString("name", "Custom");
-                curBg[0] = existing.optString("bg", "#16181c");
-                curCard[0] = existing.optString("card", "#1f2228");
-                curText[0] = existing.optString("text", "#d4d8dc");
-                curAccent[0] = existing.optString("accent", "#34d399");
-                curBtn[0] = existing.optString("btn", "#282c34");
-                curRawCss[0] = existing.optString("css", "");
-            }
+            if (activeMode[0] == 0) return;
+            activeMode[0] = 0;
+            loadModeInitialState.run();
             rebuildContent[0].run();
         });
 
         tabBrowserBtn.setOnClickListener(v -> {
-            if (isBrowserMode[0]) return;
-            isBrowserMode[0] = true;
-            editingSchemeId[0] = browserSchemeId;
-            editingSchemeName[0] = "Browser Theme";
-            JSONArray bSchemes = getStylerSchemes(true);
-            for (int bi = 0; bi < bSchemes.length(); bi++) {
-                JSONObject bo = bSchemes.optJSONObject(bi);
-                if (bo != null && browserSchemeId.equals(bo.optString("id"))) {
-                    editingSchemeName[0] = bo.optString("name", "Browser Theme");
-                    break;
-                }
-            }
-            curBg[0] = toHexColor(browserBgColor);
-            curCard[0] = toHexColor(browserCardColor);
-            curText[0] = toHexColor(browserTextColor);
-            curAccent[0] = toHexColor(browserAccentColor);
-            curBtn[0] = toHexColor(browserBtnColor);
+            if (activeMode[0] == 1) return;
+            activeMode[0] = 1;
+            loadModeInitialState.run();
+            rebuildContent[0].run();
+        });
+
+        tabRssBtn.setOnClickListener(v -> {
+            if (activeMode[0] == 2) return;
+            activeMode[0] = 2;
+            loadModeInitialState.run();
             rebuildContent[0].run();
         });
 
