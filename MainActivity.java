@@ -1487,11 +1487,17 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         dlTopRow.setOrientation(LinearLayout.HORIZONTAL);
         dlTopRow.setGravity(Gravity.CENTER_VERTICAL);
 
+        downloadProgressBanner.setClickable(true);
+        downloadProgressBanner.setFocusable(true);
+        downloadProgressBanner.setOnClickListener(v -> openChromeDownloadsTab());
+
         downloadProgressText = new TextView(this);
         downloadProgressText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         downloadProgressText.setTypeface(Typeface.DEFAULT_BOLD);
         downloadProgressText.setSingleLine(true);
         downloadProgressText.setEllipsize(TextUtils.TruncateAt.END);
+        downloadProgressText.setClickable(true);
+        downloadProgressText.setOnClickListener(v -> openChromeDownloadsTab());
         dlTopRow.addView(downloadProgressText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         downloadOpenBtn = makeBarButton("Open", 11.5f, cSys());
@@ -7070,7 +7076,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             case "home": return "⌂ Home";
             case "bookmarks": return "★ Bookmarks";
             case "history": return "↺ History";
-            case "downloads": return "↓ Downloads";
+            case "downloads": return "↓ Download manager";
             case "offline": return "▤ Offline pages";
             case "find": return "⌕ Find in page";
             case "url": return "Address bar (URL)";
@@ -10029,7 +10035,7 @@ JSONArray tbArr = new JSONArray();
             case "single_file": return "SingleFile";
             case "stylus": return "Styler";
             case "bookmarks": return "Bookmarks";
-            case "downloads": return "Downloads";
+            case "downloads": return "Download manager";
             case "offline_pages": return "Offline";
             case "passwords": return "Passwords";
             case "reopen_tab": return "Reopen Tab";
