@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
+  <title>Downloads — Chrome Style</title>
+  <style>
+    :root {
+      --bg: #16181c;
+      --card: #1f2228;
+      --btn: #282c34;
+      --text: #d4d8dc;
+      --muted: #8a9099;
+      --accent: #34d399;
+      --sys: #38bdf8;
+      --danger: #e05252;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, Roboto, sans-serif;
+    }
+    .top {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: var(--bg);
+      padding: 14px 14px 10px 14px;
+      border-bottom: 1px solid rgba(128,128,128,0.18);
+    }
+    .hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .title {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+    }
+    .hdr-btns {
+      display: flex;
+      gap: 6px;
+    }
+    .pill-btn {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid rgba(128,128,128,0.28);
+      background: var(--btn);
+      color: var(--text);
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .pill-btn.danger { color: var(--danger); }
+    .pill-btn.sys { color: var(--sys); }
+    .search-box {
+      width: 100%;
+      height: 38px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(128,128,128,0.28);
+      background: var(--card);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      margin-bottom: 10px;
+    }
+    .chips {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+    .chip {
+      flex: 0 0 auto;
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(128,128,128,0.25);
+      background: var(--card);
+      color: var(--muted);
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: var(--accent);
+      color: #0b0d10;
+      border-color: var(--accent);
+    }
+    .list {
+      padding: 10px 14px 48px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid rgba(128,128,128,0.2);
+      border-radius: 14px;
+      padding: 11px 12px;
+    }
+    .fname {
+      font-size: 13.5px;
+      font-weight: 700;
+      line-height: 1.35;
+      word-break: break-word;
+    }
+    .meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+    .speed-line {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      margin-top: 4px;
+    }
+    .prog-wrap {
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(128,128,128,0.22);
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .prog-fill {
+      height: 100%;
+      background: var(--accent);
+      transition: width 0.25s ease;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 9px;
+    }
+    .act {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(128,128,128,0.26);
+      background: var(--btn);
+      color: var(--text);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .act.primary { color: var(--sys); }
+    .act.warn { color: var(--accent); }
+    .act.danger { color: var(--danger); }
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      padding: 36px 16px;
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div class="hdr">
+      <div class="title" id="dl-title">Downloads</div>
+      <div class="hdr-btns">
+        <button class="pill-btn sys" id="btn-sys" type="button">Folder ↗</button>
+        <button class="pill-btn danger" id="btn-clear" type="button">Clear all</button>
+      </div>
+    </div>
+    <input class="search-box" id="dl-search" type="search" placeholder="Search downloads..." />
+    <div class="chips" id="dl-chips">
+      <button class="chip active" data-cat="all" type="button">All</button>
+      <button class="chip" data-cat="docs" type="button">Docs</button>
+      <button class="chip" data-cat="media" type="button">Media</button>
+      <button class="chip" data-cat="images" type="button">Images</button>
+      <button class="chip" data-cat="other" type="button">Other</button>
+    </div>
+  </div>
+  <div class="list" id="dl-list"></div>
+  <script>
+    var activeCat = 'all';
+    var searchQuery = '';
+
+    function applyPalette(st) {
+      if (!st) return;
+      var r = document.documentElement;
+      if (st.bg) r.style.setProperty('--bg', st.bg);
+      if (st.card) r.style.setProperty('--card', st.card);
+      if (st.btn) r.style.setProperty('--btn', st.btn);
+      if (st.text) r.style.setProperty('--text', st.text);
+      if (st.muted) r.style.setProperty('--muted', st.muted);
+      if (st.accent) r.style.setProperty('--accent', st.accent);
+      if (st.sys) r.style.setProperty('--sys', st.sys);
+      if (st.danger) r.style.setProperty('--danger', st.danger);
+    }
+
+    window.__hudRenderDownloads = function() {
+      var listEl = document.getElementById('dl-list');
+      var titleEl = document.getElementById('dl-title');
+      if (!listEl) return;
+      var state = { items: [] };
+      try {
+        if (window.HudBridge && typeof window.HudBridge.getChromeDownloadsState === 'function') {
+          state = JSON.parse(window.HudBridge.getChromeDownloadsState());
+        }
+      } catch (e) {}
+      applyPalette(state);
+      var items = Array.isArray(state.items) ? state.items : [];
+      if (titleEl) titleEl.textContent = 'Downloads (' + items.length + ')';
+
+      var q = (searchQuery || '').toLowerCase().trim();
+      var filtered = items.filter(function(it) {
+        if (!it) return false;
+        if (activeCat !== 'all' && it.category !== activeCat) return false;
+        if (q && (it.fileName || '').toLowerCase().indexOf(q) === -1 && (it.url || '').toLowerCase().indexOf(q) === -1) {
+          return false;
+        }
+        return true;
+      });
+
+      listEl.innerHTML = '';
+      if (filtered.length === 0) {
+        var em = document.createElement('div');
+        em.className = 'empty';
+        em.textContent = 'No downloads in this view.';
+        listEl.appendChild(em);
+        return;
+      }
+
+      filtered.forEach(function(it) {
+        var card = document.createElement('div');
+        card.className = 'card';
+
+        var fn = document.createElement('div');
+        fn.className = 'fname';
+        fn.textContent = it.fileName || 'download';
+        card.appendChild(fn);
+
+        var meta = document.createElement('div');
+        meta.className = 'meta';
+        meta.textContent = (it.statusText || '') + (it.dateText ? ('  •  ' + it.dateText) : '');
+        card.appendChild(meta);
+
+        if (it.isActive) {
+          var spdLine = document.createElement('div');
+          spdLine.className = 'speed-line';
+          var parts = [ (it.percent || 0) + '%' ];
+          if (it.speedText) parts.push(it.speedText);
+          if (it.etaText) parts.push('ETA ' + it.etaText);
+          spdLine.textContent = parts.join('  •  ');
+          card.appendChild(spdLine);
+
+          var pw = document.createElement('div');
+          pw.className = 'prog-wrap';
+          var pf = document.createElement('div');
+          pf.className = 'prog-fill';
+          pf.style.width = Math.max(2, Math.min(100, it.percent || 0)) + '%';
+          pw.appendChild(pf);
+          card.appendChild(pw);
+        }
+
+        var acts = document.createElement('div');
+        acts.className = 'actions';
+
+        function addBtn(txt, cls, onClick) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'act ' + (cls || '');
+          b.textContent = txt;
+          b.addEventListener('click', onClick);
+          acts.appendChild(b);
+        }
+
+        if (it.canOpen) {
+          addBtn('Open', 'primary', function() {
+            if (window.HudBridge && window.HudBridge.dlOpenItem) window.HudBridge.dlOpenItem(it.index);
+          });
+          addBtn('Share', '', function() {
+            if (window.HudBridge && window.HudBridge.dlShareItem) window.HudBridge.dlShareItem(it.index);
+          });
+        }
+        if (it.isActive && !it.isPaused && it.dmId > 0) {
+          addBtn('Pause', 'warn', function() {
+            if (window.HudBridge && window.HudBridge.dlPauseItem) window.HudBridge.dlPauseItem(it.dmId, it.fileName || '');
+          });
+        }
+        if (it.isPaused && it.url) {
+          addBtn('Resume', 'warn', function() {
+            if (window.HudBridge && window.HudBridge.dlResumeItem) window.HudBridge.dlResumeItem(it.dmId, it.url, it.mimeType || '*/*', it.fileName || '');
+          });
+        }
+        if (it.isActive && it.dmId > 0) {
+          addBtn('Cancel', 'danger', function() {
+            if (window.HudBridge && window.HudBridge.dlCancelItem) window.HudBridge.dlCancelItem(it.dmId, it.fileName || '');
+          });
+        }
+        if (it.url) {
+          addBtn('Retry', 'warn', function() {
+            if (window.HudBridge && window.HudBridge.dlRetryItem) window.HudBridge.dlRetryItem(it.url, it.mimeType || '*/*');
+          });
+          addBtn('Save as', '', function() {
+            if (window.HudBridge && window.HudBridge.dlSaveAsItem) window.HudBridge.dlSaveAsItem(it.url, it.mimeType || '*/*', it.fileName || '');
+          });
+          addBtn('Copy URL', '', function() {
+            if (window.HudBridge && window.HudBridge.dlCopyUrl) window.HudBridge.dlCopyUrl(it.url);
+          });
+        }
+        addBtn('Delete', 'danger', function() {
+          if (window.HudBridge && window.HudBridge.dlDeleteItem) window.HudBridge.dlDeleteItem(it.index);
+        });
+
+        card.appendChild(acts);
+        listEl.appendChild(card);
+      });
+    };
+
+    document.querySelectorAll('#dl-chips .chip').forEach(function(ch) {
+      ch.addEventListener('click', function() {
+        document.querySelectorAll('#dl-chips .chip').forEach(function(x) { x.classList.remove('active'); });
+        ch.classList.add('active');
+        activeCat = ch.getAttribute('data-cat') || 'all';
+        window.__hudRenderDownloads();
+      });
+    });
+
+    var sb = document.getElementById('dl-search');
+    if (sb) {
+      sb.addEventListener('input', function() {
+        searchQuery = sb.value || '';
+        window.__hudRenderDownloads();
+      });
+    }
+
+    var bSys = document.getElementById('btn-sys');
+    if (bSys) {
+      bSys.addEventListener('click', function() {
+        if (window.HudBridge && window.HudBridge.dlOpenSystemFolder) window.HudBridge.dlOpenSystemFolder();
+      });
+    }
+
+    var bClr = document.getElementById('btn-clear');
+    if (bClr) {
+      bClr.addEventListener('click', function() {
+        if (window.HudBridge && window.HudBridge.dlClearAll) window.HudBridge.dlClearAll();
+      });
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', window.__hudRenderDownloads, { once: true });
+    } else {
+      window.__hudRenderDownloads();
+    }
+  </script>
+</body>
+</html>

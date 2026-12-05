@@ -138,6 +138,7 @@ import java.util.regex.Pattern;
 public class MainActivity extends AppCompatActivity implements TimerForegroundService.UiListener {
 
     private static final String BUILTIN_HOME_URL = "file:///android_asset/home.html";
+    private static final String BUILTIN_DOWNLOADS_URL = "file:///android_asset/downloads.html";
     private static final String PREFS_NAME = "hud_browser_prefs_v1";
     private static final long AUTO_UPDATE_INTERVAL_MS = 7L * 24L * 60L * 60L * 1000L;
 
@@ -571,6 +572,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private final Map<Long, Long> activeDownloadLastBytes = new ConcurrentHashMap<>();
     private final Map<Long, Long> activeDownloadLastMs = new ConcurrentHashMap<>();
     private final Map<Long, String> activeDownloadSpeedText = new ConcurrentHashMap<>();
+    private final Map<Long, Integer> activeDownloadPercent = new ConcurrentHashMap<>();
+    private final Map<Long, String> activeDownloadEtaText = new ConcurrentHashMap<>();
+    private final Set<Long> pausedDownloadIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final Map<Long, File> pausedDownloadTempFiles = new ConcurrentHashMap<>();
+    private final Map<Long, String> pausedDownloadUserAgents = new ConcurrentHashMap<>();
+    private final Map<Long, String> pausedDownloadReferers = new ConcurrentHashMap<>();
     private LinearLayout downloadProgressBanner;
     private TextView downloadProgressText;
     private ProgressBar downloadProgressBar;
@@ -3087,195 +3094,241 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private void showDownloadsDialog() {
-        JSONArray arr = getDownloadsArray();
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(bottomSheetBg());
-        box.setPadding(dp(14), dp(14), dp(14), dp(14));
+        openChromeDownloadsTab();
+    }
 
-        LinearLayout hdrRow = new LinearLayout(this);
-        hdrRow.setOrientation(LinearLayout.HORIZONTAL);
-        hdrRow.setGravity(Gravity.CENTER_VERTICAL);
-        hdrRow.setPadding(0, 0, 0, dp(10));
-
-        TextView hdr = new TextView(this);
-        hdr.setText("DOWNLOADS (" + arr.length() + ")");
-        hdr.setTextColor(cPrimary());
-        hdr.setTypeface(Typeface.DEFAULT_BOLD);
-        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        hdrRow.addView(hdr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
-
-        TextView btnSysDl = makeBarButton("System folder ↗", 11f, cSecondary());
-        btnSysDl.setPadding(dp(8), dp(4), dp(8), dp(4));
-        btnSysDl.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
-        btnSysDl.setOnClickListener(v -> {
-            dialog.dismiss();
-            try {
-                startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
-            } catch (Exception e) {
-                Toast.makeText(this, "Cannot open system Downloads folder", Toast.LENGTH_SHORT).show();
-            }
-        });
-        hdrRow.addView(btnSysDl);
-        box.addView(hdrRow);
-
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-
-        if (arr.length() == 0) {
-            TextView empty = new TextView(this);
-            empty.setText("No recorded downloads.");
-            empty.setTextColor(cMuted());
-            empty.setPadding(dp(6), dp(16), dp(6), dp(16));
-            list.addView(empty);
-        } else {
-            SimpleDateFormat df = new SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault());
-            for (int i = arr.length() - 1; i >= 0; i--) {
-                final int idx = i;
-                final JSONObject item = arr.optJSONObject(i);
-                if (item == null) continue;
-                final String fname = item.optString("fileName", "download");
-                final String dlUrl = item.optString("url", "");
-                final String mime = item.optString("mimeType", "*/*");
-                final long itemDmId = item.optLong("dmId", -1L);
-                long ts = item.optLong("savedAt", 0L);
-                final boolean isActiveDl = (itemDmId > 0 && activeDownloadNames.containsKey(itemDmId));
-                String liveSpd = activeDownloadSpeedText.get(itemDmId);
-                String statusStr = queryDownloadStatusLabel(item) + (!TextUtils.isEmpty(liveSpd) ? ("  •  " + liveSpd) : "");
-
-                LinearLayout card = new LinearLayout(this);
-                card.setOrientation(LinearLayout.VERTICAL);
-                card.setPadding(dp(10), dp(9), dp(10), dp(9));
-                card.setBackground(pillBg(cBg(), cBorder(), 1, 11));
-
-                TextView tvName = new TextView(this);
-                tvName.setText(fname);
-                tvName.setTextColor(cText());
-                tvName.setTypeface(Typeface.DEFAULT_BOLD);
-                tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-                tvName.setSingleLine(true);
-                tvName.setEllipsize(TextUtils.TruncateAt.END);
-                card.addView(tvName);
-
-                TextView tvMeta = new TextView(this);
-                tvMeta.setText(statusStr + (ts > 0 ? ("  •  " + df.format(new Date(ts))) : ""));
-                tvMeta.setTextColor(cMuted());
-                tvMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-                tvMeta.setPadding(0, dp(2), 0, dp(6));
-                card.addView(tvMeta);
-
-                LinearLayout actRow = new LinearLayout(this);
-                actRow.setOrientation(LinearLayout.HORIZONTAL);
-
-                addQuickBtn(actRow, "Open", v -> {
-                    Uri u = resolveDownloadedFileUri(item);
-                    if (u == null) {
-                        Toast.makeText(this, "File is not ready or was moved", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    try {
-                        Intent viewInt = new Intent(Intent.ACTION_VIEW);
-                        viewInt.setDataAndType(u, TextUtils.isEmpty(mime) ? "*/*" : mime);
-                        viewInt.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        startActivity(Intent.createChooser(viewInt, "Open file..."));
-                    } catch (Exception e) {
-                        Toast.makeText(this, "No app available for this file type", Toast.LENGTH_SHORT).show();
-                    }
-                });
-
-                addQuickBtn(actRow, "Share", v -> {
-                    Uri u = resolveDownloadedFileUri(item);
-                    if (u == null) {
-                        Toast.makeText(this, "File unavailable for sharing", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    try {
-                        Intent share = new Intent(Intent.ACTION_SEND);
-                        share.setType(TextUtils.isEmpty(mime) ? "*/*" : mime);
-                        share.putExtra(Intent.EXTRA_STREAM, u);
-                        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        startActivity(Intent.createChooser(share, "Share file..."));
-                    } catch (Exception ignored) {}
-                });
-
-                if (isActiveDl) {
-                    addQuickBtn(actRow, "Cancel", v -> {
-                        if (itemDmId > 0) {
-                            try {
-                                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-                                if (dm != null) dm.remove(itemDmId);
-                            } catch (Exception ignored) {}
-                            activeDownloadNames.remove(itemDmId);
-                            activeDownloadMimes.remove(itemDmId);
-                            activeDownloadUrls.remove(itemDmId);
-                            activeDownloadLastBytes.remove(itemDmId);
-                            activeDownloadLastMs.remove(itemDmId);
-                            activeDownloadSpeedText.remove(itemDmId);
-                            if (downloadProgressBanner != null && activeDownloadNames.isEmpty()) {
-                                downloadProgressBanner.setVisibility(View.GONE);
-                            }
-                        }
-                        Toast.makeText(this, "Download cancelled: " + fname, Toast.LENGTH_SHORT).show();
-                        dialog.dismiss();
-                        showDownloadsDialog();
-                    });
+    private void openChromeDownloadsTab() {
+        for (int i = 0; i < tabs.size(); i++) {
+            BrowserTab t = tabs.get(i);
+            if (t != null && BUILTIN_DOWNLOADS_URL.equals(t.url)) {
+                selectTab(i);
+                if (t.webView != null) {
+                    t.webView.evaluateJavascript("if(window.__hudRenderDownloads){window.__hudRenderDownloads();}", null);
                 }
-                if (!TextUtils.isEmpty(dlUrl)) {
-                    addQuickBtn(actRow, "Retry", v -> {
-                        dialog.dismiss();
-                        startNativeDownload(dlUrl, UA_ANDROID_CHROME, "", mime, "");
-                    });
-                }
-                addQuickBtn(actRow, "Delete", v -> {
-                    long dmId = item.optLong("dmId", -1L);
-                    if (dmId > 0) {
-                        try {
-                            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-                            if (dm != null) dm.remove(dmId);
-                        } catch (Exception ignored) {}
-                    }
-                    JSONArray next = new JSONArray();
-                    for (int k = 0; k < arr.length(); k++) {
-                        if (k != idx) next.put(arr.opt(k));
-                    }
-                    saveDownloadsArray(next);
-                    dialog.dismiss();
-                    showDownloadsDialog();
-                });
-
-                card.addView(actRow);
-                list.addView(card, marginBottom(dp(6)));
+                return;
             }
         }
+        createNewTab(BUILTIN_DOWNLOADS_URL, false, true);
+    }
 
-        scroll.addView(list);
-        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300)));
-
-        LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(LinearLayout.HORIZONTAL);
-        footer.setPadding(0, dp(10), 0, 0);
-
-        Button btnClear = makePillActionButton("Clear list", cDanger(), Color.WHITE);
-        btnClear.setOnClickListener(v -> {
-            saveDownloadsArray(new JSONArray());
-            Toast.makeText(this, "Download list cleared", Toast.LENGTH_SHORT).show();
-            closeSubDialogToMenuIfNeeded(dialog);
+    private void refreshOpenDownloadsTabs() {
+        runOnUiThread(() -> {
+            for (BrowserTab t : tabs) {
+                if (t != null && t.webView != null && BUILTIN_DOWNLOADS_URL.equals(t.url)) {
+                    t.webView.evaluateJavascript("if(window.__hudRenderDownloads){window.__hudRenderDownloads();}", null);
+                }
+            }
         });
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        cLp.setMargins(0, 0, dp(6), 0);
-        footer.addView(btnClear, cLp);
+    }
 
-        Button btnClose = makePillActionButton("Close", cSurfaceAlt(), cText());
-        btnClose.setOnClickListener(v -> closeSubDialogToMenuIfNeeded(dialog));
-        footer.addView(btnClose, new LinearLayout.LayoutParams(0, dp(38), 1f));
+    private String classifyDownloadCategory(String fileName, String mimeType) {
+        String n = fileName == null ? "" : fileName.toLowerCase(Locale.ROOT);
+        String m = mimeType == null ? "" : mimeType.toLowerCase(Locale.ROOT);
+        if (m.startsWith("image/") || n.matches(".*\\.(jpg|jpeg|png|gif|webp|bmp|svg|heic|avif)$")) {
+            return "images";
+        }
+        if (m.startsWith("video/") || m.startsWith("audio/") || n.matches(".*\\.(mp4|mkv|avi|mov|webm|m3u8|mp3|wav|ogg|aac|flac|m4a)$")) {
+            return "media";
+        }
+        if (m.contains("pdf") || m.contains("document") || m.contains("sheet") || m.contains("presentation")
+                || n.matches(".*\\.(pdf|doc|docx|xls|xlsx|ppt|pptx|txt|csv|rtf|epub|mht)$")) {
+            return "docs";
+        }
+        return "other";
+    }
 
-        box.addView(footer);
-        attachReturnToMenuOnCancel(dialog);
-        dialog.show();
-        styleBottomSheetDialog(dialog);
+    private String buildChromeDownloadsStateJson() {
+        try {
+            JSONArray rawArr = getDownloadsArray();
+            JSONArray outArr = new JSONArray();
+            SimpleDateFormat df = new SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault());
+            for (int i = rawArr.length() - 1; i >= 0; i--) {
+                JSONObject item = rawArr.optJSONObject(i);
+                if (item == null) continue;
+                String fname = item.optString("fileName", "download");
+                String dlUrl = item.optString("url", "");
+                String mime = item.optString("mimeType", "*/*");
+                long dmId = item.optLong("dmId", -1L);
+                long ts = item.optLong("savedAt", 0L);
+                String fp = item.optString("filePath", "");
+                String cu = item.optString("contentUri", "");
+
+                boolean isPaused = pausedDownloadIds.contains(dmId);
+                boolean isActive = (dmId > 0 && activeDownloadNames.containsKey(dmId)) || isPaused;
+                String statusStr = isPaused ? "⏸ Paused" : queryDownloadStatusLabel(item);
+                String spd = activeDownloadSpeedText.get(dmId);
+                String eta = activeDownloadEtaText.get(dmId);
+                int pct = activeDownloadPercent.containsKey(dmId) ? activeDownloadPercent.get(dmId) : (statusStr.startsWith("✓") ? 100 : 0);
+
+                JSONObject eo = new JSONObject();
+                eo.put("index", i);
+                eo.put("fileName", fname);
+                eo.put("url", dlUrl);
+                eo.put("mimeType", mime);
+                eo.put("dmId", dmId);
+                eo.put("category", classifyDownloadCategory(fname, mime));
+                eo.put("statusText", statusStr);
+                eo.put("isActive", isActive);
+                eo.put("isPaused", isPaused);
+                eo.put("isCompleted", !isActive && statusStr.startsWith("✓"));
+                eo.put("speedText", spd == null ? "" : spd);
+                eo.put("etaText", eta == null ? "" : eta);
+                eo.put("percent", pct);
+                eo.put("dateText", ts > 0 ? df.format(new Date(ts)) : "");
+                eo.put("canOpen", resolveDownloadedFileUri(item) != null || (!TextUtils.isEmpty(fp) && new File(fp).exists()) || !TextUtils.isEmpty(cu));
+                outArr.put(eo);
+            }
+            JSONObject root = new JSONObject();
+            root.put("items", outArr);
+            root.put("dark", isDarkTheme);
+            root.put("bg", toHexColor(cBg()));
+            root.put("card", toHexColor(cSurface()));
+            root.put("btn", toHexColor(cSurfaceAlt()));
+            root.put("text", toHexColor(cText()));
+            root.put("muted", toHexColor(cMuted()));
+            root.put("accent", toHexColor(cMint()));
+            root.put("sys", toHexColor(cSys()));
+            root.put("danger", toHexColor(cDanger()));
+            return root.toString();
+        } catch (Exception e) {
+            return "{"items":[]}";
+        }
+    }
+
+    private void pauseActiveDownload(long dmId, String fname) {
+        if (dmId <= 0) return;
+        try {
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm != null) dm.remove(dmId);
+        } catch (Exception ignored) {}
+        activeDownloadNames.remove(dmId);
+        activeDownloadMimes.remove(dmId);
+        activeDownloadLastBytes.remove(dmId);
+        activeDownloadLastMs.remove(dmId);
+        activeDownloadSpeedText.remove(dmId);
+        activeDownloadEtaText.remove(dmId);
+        pausedDownloadIds.add(dmId);
+        if (downloadProgressBanner != null && activeDownloadNames.isEmpty()) {
+            downloadProgressBanner.setVisibility(View.GONE);
+        }
+        Toast.makeText(this, "⏸ Paused: " + fname, Toast.LENGTH_SHORT).show();
+        refreshOpenDownloadsTabs();
+    }
+
+    private void resumePausedDownload(long dmId, String dlUrl, String mime, String fname) {
+        if (TextUtils.isEmpty(dlUrl)) return;
+        pausedDownloadIds.remove(dmId);
+        String ua = pausedDownloadUserAgents.containsKey(dmId) ? pausedDownloadUserAgents.get(dmId) : UA_ANDROID_CHROME;
+        String ref = pausedDownloadReferers.containsKey(dmId) ? pausedDownloadReferers.get(dmId) : "";
+        startNativeDownload(dlUrl, ua, "", mime, ref);
+        refreshOpenDownloadsTabs();
+    }
+
+    private void cancelActiveDownloadById(long dmId, String fname) {
+        if (dmId > 0) {
+            try {
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                if (dm != null) dm.remove(dmId);
+            } catch (Exception ignored) {}
+            activeDownloadNames.remove(dmId);
+            activeDownloadMimes.remove(dmId);
+            activeDownloadUrls.remove(dmId);
+            activeDownloadLastBytes.remove(dmId);
+            activeDownloadLastMs.remove(dmId);
+            activeDownloadSpeedText.remove(dmId);
+            activeDownloadEtaText.remove(dmId);
+            pausedDownloadIds.remove(dmId);
+            if (downloadProgressBanner != null && activeDownloadNames.isEmpty()) {
+                downloadProgressBanner.setVisibility(View.GONE);
+            }
+        }
+        Toast.makeText(this, "Download cancelled: " + fname, Toast.LENGTH_SHORT).show();
+        refreshOpenDownloadsTabs();
+    }
+
+    private void deleteDownloadAtIndex(int idx) {
+        JSONArray arr = getDownloadsArray();
+        if (idx < 0 || idx >= arr.length()) return;
+        JSONObject item = arr.optJSONObject(idx);
+        long dmId = item != null ? item.optLong("dmId", -1L) : -1L;
+        if (dmId > 0) {
+            try {
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                if (dm != null) dm.remove(dmId);
+            } catch (Exception ignored) {}
+            activeDownloadNames.remove(dmId);
+            activeDownloadMimes.remove(dmId);
+            activeDownloadUrls.remove(dmId);
+            activeDownloadLastBytes.remove(dmId);
+            activeDownloadLastMs.remove(dmId);
+            activeDownloadSpeedText.remove(dmId);
+            activeDownloadEtaText.remove(dmId);
+            pausedDownloadIds.remove(dmId);
+        }
+        JSONArray next = new JSONArray();
+        for (int k = 0; k < arr.length(); k++) {
+            if (k != idx) next.put(arr.opt(k));
+        }
+        saveDownloadsArray(next);
+        refreshOpenDownloadsTabs();
+    }
+
+    private void saveAsExistingDownload(String dlUrl, String mime, String fname) {
+        if (TextUtils.isEmpty(dlUrl)) {
+            Toast.makeText(this, "Source URL unavailable for Save as", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pendingDlUrl = dlUrl;
+        pendingDlUa = UA_ANDROID_CHROME;
+        pendingDlReferer = "";
+        pendingDlMime = TextUtils.isEmpty(mime) ? "*/*" : mime;
+        pendingDlFileName = TextUtils.isEmpty(fname) ? "download" : fname;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(pendingDlMime);
+        intent.putExtra(Intent.EXTRA_TITLE, pendingDlFileName);
+        saveDownloadAsLauncher.launch(intent);
+    }
+
+    private void openDownloadItemAtIndex(int idx) {
+        JSONArray arr = getDownloadsArray();
+        if (idx < 0 || idx >= arr.length()) return;
+        JSONObject item = arr.optJSONObject(idx);
+        if (item == null) return;
+        String mime = item.optString("mimeType", "*/*");
+        Uri u = resolveDownloadedFileUri(item);
+        if (u == null) {
+            Toast.makeText(this, "File is not ready or was moved", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent viewInt = new Intent(Intent.ACTION_VIEW);
+            viewInt.setDataAndType(u, TextUtils.isEmpty(mime) ? "*/*" : mime);
+            viewInt.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(viewInt, "Open file..."));
+        } catch (Exception e) {
+            Toast.makeText(this, "No app available for this file type", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void shareDownloadItemAtIndex(int idx) {
+        JSONArray arr = getDownloadsArray();
+        if (idx < 0 || idx >= arr.length()) return;
+        JSONObject item = arr.optJSONObject(idx);
+        if (item == null) return;
+        String mime = item.optString("mimeType", "*/*");
+        Uri u = resolveDownloadedFileUri(item);
+        if (u == null) {
+            Toast.makeText(this, "File unavailable for sharing", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType(TextUtils.isEmpty(mime) ? "*/*" : mime);
+            share.putExtra(Intent.EXTRA_STREAM, u);
+            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(share, "Share file..."));
+        } catch (Exception ignored) {}
     }
 
     // =========================================================================
@@ -13170,6 +13223,85 @@ JSONArray tbArr = new JSONArray();
         }
 
         @JavascriptInterface
+        public String getChromeDownloadsState() {
+            return buildChromeDownloadsStateJson();
+        }
+
+        @JavascriptInterface
+        public void dlOpenItem(final int index) {
+            runOnUiThread(() -> openDownloadItemAtIndex(index));
+        }
+
+        @JavascriptInterface
+        public void dlShareItem(final int index) {
+            runOnUiThread(() -> shareDownloadItemAtIndex(index));
+        }
+
+        @JavascriptInterface
+        public void dlPauseItem(final long dmId, final String fileName) {
+            runOnUiThread(() -> pauseActiveDownload(dmId, fileName));
+        }
+
+        @JavascriptInterface
+        public void dlResumeItem(final long dmId, final String url, final String mime, final String fileName) {
+            runOnUiThread(() -> resumePausedDownload(dmId, url, mime, fileName));
+        }
+
+        @JavascriptInterface
+        public void dlCancelItem(final long dmId, final String fileName) {
+            runOnUiThread(() -> cancelActiveDownloadById(dmId, fileName));
+        }
+
+        @JavascriptInterface
+        public void dlRetryItem(final String url, final String mime) {
+            runOnUiThread(() -> {
+                if (!TextUtils.isEmpty(url)) {
+                    startNativeDownload(url, UA_ANDROID_CHROME, "", mime, "");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void dlDeleteItem(final int index) {
+            runOnUiThread(() -> deleteDownloadAtIndex(index));
+        }
+
+        @JavascriptInterface
+        public void dlSaveAsItem(final String url, final String mime, final String fileName) {
+            runOnUiThread(() -> saveAsExistingDownload(url, mime, fileName));
+        }
+
+        @JavascriptInterface
+        public void dlCopyUrl(final String url) {
+            runOnUiThread(() -> {
+                if (!TextUtils.isEmpty(url)) {
+                    copyToClipboard("Download URL", url);
+                    Toast.makeText(MainActivity.this, "Download URL copied", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void dlClearAll() {
+            runOnUiThread(() -> {
+                saveDownloadsArray(new JSONArray());
+                Toast.makeText(MainActivity.this, "Download list cleared", Toast.LENGTH_SHORT).show();
+                refreshOpenDownloadsTabs();
+            });
+        }
+
+        @JavascriptInterface
+        public void dlOpenSystemFolder() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Cannot open system Downloads folder", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void openNewsSourcesManager() {
             runOnUiThread(() -> {
                 returnToMenuOnClose = false;
@@ -16785,6 +16917,8 @@ JSONArray tbArr = new JSONArray();
                         String spdStr = activeDownloadSpeedText.get(id);
                         if (TextUtils.isEmpty(spdStr)) spdStr = formatSpeedReadable(speedBps);
                         String etaStr = total > soFar ? formatEtaReadable(total - soFar, speedBps) : "";
+                        activeDownloadPercent.put(id, pct);
+                        activeDownloadEtaText.put(id, etaStr);
                         String szInfo = total > 0
                                 ? (pct + "%  •  " + formatBytesReadable(soFar) + " / " + formatBytesReadable(total) + "  •  " + spdStr + (!TextUtils.isEmpty(etaStr) ? ("  •  ETA " + etaStr) : ""))
                                 : (formatBytesReadable(soFar) + "  •  " + spdStr);
@@ -16793,6 +16927,7 @@ JSONArray tbArr = new JSONArray();
                 }
             } catch (Exception ignored) {}
         }
+        refreshOpenDownloadsTabs();
     }
 
 
