@@ -10831,7 +10831,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 });
                 break;
             case "ext_manager":
-                addMinimalListRow(list, "🧩\uFE0E", lbl, getUserExtensionsArray().length() + " ext", v -> {
+                addMinimalTopAction(parent, "🧩\uFE0E", lbl, v -> {
                     dialog.dismiss();
                     returnToMenuOnClose = true;
                     showExtensionsManagerDialog();
