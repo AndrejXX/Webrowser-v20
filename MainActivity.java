@@ -175,7 +175,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "back", "refresh", "home", "url", "embeds", "js", "bookmarks", "history", "downloads",
             "offline", "find", "translate", "tts_reader", "adblock", "darken", "googlebot",
             "fullscreen", "onehand", "picker", "timer", "ip_whois", "clear_urls", "site_notes",
-            "consent_matic", "single_file", "stylus", "ext_manager", "tabs", "menu"
+            "consent_matic", "single_file", "stylus", "tabs", "menu"
     );
 
     private static final List<String> DEFAULT_MENU_TOP_ORDER = Arrays.asList(
@@ -194,7 +194,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "ad_filters", "ad_whitelist", "bottom_bar_icons", "home_page",
             "restore_session", "dark_ui_theme", "cookie_killer", "popup_blocker",
             "bg_play", "ext_timer", "ext_ip_whois", "ext_clear_urls",
-            "ext_site_notes", "ext_consent_matic", "ext_single_file", "ext_stylus", "ext_manager",
+            "ext_site_notes", "ext_consent_matic", "ext_single_file", "ext_stylus",
             "backup_buttons", "incognito_tab", "clear_cache"
     );
 
@@ -492,7 +492,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private String consentMaticMode = "reject";
     private boolean extSingleFileEnabled = true;
     private boolean extStylusEnabled = true;
-    private JSONArray cachedUserExtensionsArray = null;
 
     // Chunked blob/data stream buffer (prevents Binder freeze/crash on large generated PDFs)
     private static class BlobStreamSession {
@@ -568,6 +567,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private BroadcastReceiver downloadCompleteReceiver;
     private final Map<Long, String> activeDownloadNames = new ConcurrentHashMap<>();
     private final Map<Long, String> activeDownloadMimes = new ConcurrentHashMap<>();
+    private final Map<Long, String> activeDownloadUrls = new ConcurrentHashMap<>();
+    private final Map<Long, Long> activeDownloadLastBytes = new ConcurrentHashMap<>();
+    private final Map<Long, Long> activeDownloadLastMs = new ConcurrentHashMap<>();
+    private final Map<Long, String> activeDownloadSpeedText = new ConcurrentHashMap<>();
     private LinearLayout downloadProgressBanner;
     private TextView downloadProgressText;
     private ProgressBar downloadProgressBar;
@@ -3135,9 +3138,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 final JSONObject item = arr.optJSONObject(i);
                 if (item == null) continue;
                 final String fname = item.optString("fileName", "download");
+                final String dlUrl = item.optString("url", "");
                 final String mime = item.optString("mimeType", "*/*");
+                final long itemDmId = item.optLong("dmId", -1L);
                 long ts = item.optLong("savedAt", 0L);
-                String statusStr = queryDownloadStatusLabel(item);
+                final boolean isActiveDl = (itemDmId > 0 && activeDownloadNames.containsKey(itemDmId));
+                String liveSpd = activeDownloadSpeedText.get(itemDmId);
+                String statusStr = queryDownloadStatusLabel(item) + (!TextUtils.isEmpty(liveSpd) ? ("  •  " + liveSpd) : "");
 
                 LinearLayout card = new LinearLayout(this);
                 card.setOrientation(LinearLayout.VERTICAL);
@@ -3194,6 +3201,34 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     } catch (Exception ignored) {}
                 });
 
+                if (isActiveDl) {
+                    addQuickBtn(actRow, "Cancel", v -> {
+                        if (itemDmId > 0) {
+                            try {
+                                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                                if (dm != null) dm.remove(itemDmId);
+                            } catch (Exception ignored) {}
+                            activeDownloadNames.remove(itemDmId);
+                            activeDownloadMimes.remove(itemDmId);
+                            activeDownloadUrls.remove(itemDmId);
+                            activeDownloadLastBytes.remove(itemDmId);
+                            activeDownloadLastMs.remove(itemDmId);
+                            activeDownloadSpeedText.remove(itemDmId);
+                            if (downloadProgressBanner != null && activeDownloadNames.isEmpty()) {
+                                downloadProgressBanner.setVisibility(View.GONE);
+                            }
+                        }
+                        Toast.makeText(this, "Download cancelled: " + fname, Toast.LENGTH_SHORT).show();
+                        dialog.dismiss();
+                        showDownloadsDialog();
+                    });
+                }
+                if (!TextUtils.isEmpty(dlUrl)) {
+                    addQuickBtn(actRow, "Retry", v -> {
+                        dialog.dismiss();
+                        startNativeDownload(dlUrl, UA_ANDROID_CHROME, "", mime, "");
+                    });
+                }
                 addQuickBtn(actRow, "Delete", v -> {
                     long dmId = item.optLong("dmId", -1L);
                     if (dmId > 0) {
@@ -4342,9 +4377,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     String activeCss = getActiveStylusCssForHost(finHost);
                     if (!TextUtils.isEmpty(activeCss)) {
                         applyStylusCssToTab(tab, activeCss);
-                    }
-                    if (isSiteJsEnabled(finHost)) {
-                        runEnabledUserExtensionsForTab(tab, safeUrl, finHost);
                     } else if (isSiteJsEnabled(finHost)) {
                         view.evaluateJavascript("if(window.__hudRefreshDark){window.__hudRefreshDark();}", null);
                     }
@@ -8039,9 +8071,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             backup.put("speedDial", speedDial);
             backup.put("userFilterRules", getUserFilterRules());
             backup.put("stylusStyles", getStylusStylesArray());
-            backup.put("userExtensions", getUserExtensionsArray());
-
-            JSONArray tbArr = new JSONArray();
+JSONArray tbArr = new JSONArray();
             for (String s : toolbarOrder) tbArr.put(s);
             backup.put("toolbarOrder", tbArr);
 
@@ -9996,7 +10026,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             case "ext_consent_matic": return "Consent";
             case "ext_single_file": return "SingleFile";
             case "ext_stylus": return "Styler";
-            case "ext_manager": return "Extensions";
             case "backup_buttons": return "Backup";
             case "incognito_tab": return "Incognito";
             case "clear_cache": return "Clear Data";
@@ -10120,7 +10149,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             case "ext_consent_matic": return "Consent-O-Matic";
             case "ext_single_file": return "SingleFile HTML Saver";
             case "ext_stylus": return "Styler — Site & Browser Themes";
-            case "ext_manager": return "Extensions & Userscripts Manager";
             case "backup_buttons": return "Export JSON / Import File";
             case "incognito_tab": return "New Incognito tab";
             case "clear_cache": return "Clear cache & cookies";
@@ -16675,10 +16703,33 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
+    private String formatSpeedReadable(long bytesPerSec) {
+        if (bytesPerSec <= 0L) return "0 B/s";
+        if (bytesPerSec < 1024L) return bytesPerSec + " B/s";
+        if (bytesPerSec < 1024L * 1024L) {
+            return String.format(Locale.US, "%.1f KB/s", bytesPerSec / 1024.0);
+        }
+        return String.format(Locale.US, "%.2f MB/s", bytesPerSec / (1024.0 * 1024.0));
+    }
+
+    private String formatEtaReadable(long remainingBytes, long bytesPerSec) {
+        if (remainingBytes <= 0L || bytesPerSec <= 128L) return "";
+        long secs = remainingBytes / bytesPerSec;
+        if (secs <= 0L) return "< 1s";
+        if (secs < 60L) return secs + "s";
+        long mins = secs / 60L;
+        long remSec = secs % 60L;
+        if (mins < 60L) return mins + "m " + remSec + "s";
+        long hrs = mins / 60L;
+        long remMin = mins % 60L;
+        return hrs + "h " + remMin + "m";
+    }
+
     private void pollActiveDownloadsProgress() {
         if (activeDownloadNames.isEmpty()) return;
         DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
         if (dm == null) return;
+        long nowMs = System.currentTimeMillis();
         for (Map.Entry<Long, String> entry : activeDownloadNames.entrySet()) {
             long id = entry.getKey();
             String fname = entry.getValue();
@@ -16693,9 +16744,31 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     long total = totalIdx >= 0 ? c.getLong(totalIdx) : -1L;
                     int pct = total > 0 ? (int) Math.min(100, (soFar * 100L) / total) : 0;
 
+                    long prevBytes = activeDownloadLastBytes.containsKey(id) ? activeDownloadLastBytes.get(id) : soFar;
+                    long prevMs = activeDownloadLastMs.containsKey(id) ? activeDownloadLastMs.get(id) : nowMs;
+                    long dtMs = nowMs - prevMs;
+                    long speedBps = 0L;
+                    if (dtMs >= 250L && soFar >= prevBytes) {
+                        speedBps = ((soFar - prevBytes) * 1000L) / dtMs;
+                        activeDownloadLastBytes.put(id, soFar);
+                        activeDownloadLastMs.put(id, nowMs);
+                        activeDownloadSpeedText.put(id, formatSpeedReadable(speedBps));
+                    } else if (activeDownloadSpeedText.containsKey(id)) {
+                        String curSpd = activeDownloadSpeedText.get(id);
+                        if (curSpd != null && curSpd.endsWith("MB/s")) {
+                            speedBps = (long) (Double.parseDouble(curSpd.replace(" MB/s", "")) * 1024.0 * 1024.0);
+                        } else if (curSpd != null && curSpd.endsWith("KB/s")) {
+                            speedBps = (long) (Double.parseDouble(curSpd.replace(" KB/s", "")) * 1024.0);
+                        }
+                    }
+
                     if (status == DownloadManager.STATUS_SUCCESSFUL) {
                         activeDownloadNames.remove(id);
                         activeDownloadMimes.remove(id);
+                        activeDownloadUrls.remove(id);
+                        activeDownloadLastBytes.remove(id);
+                        activeDownloadLastMs.remove(id);
+                        activeDownloadSpeedText.remove(id);
                         lastCompletedDownloadId = id;
                         lastCompletedDownloadMime = TextUtils.isEmpty(mime) ? "*/*" : mime;
                         showDownloadProgressStrip("✓ Download completed: " + fname, 100, false, true);
@@ -16709,14 +16782,21 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     } else if (status == DownloadManager.STATUS_FAILED) {
                         activeDownloadNames.remove(id);
                         activeDownloadMimes.remove(id);
+                        activeDownloadUrls.remove(id);
+                        activeDownloadLastBytes.remove(id);
+                        activeDownloadLastMs.remove(id);
+                        activeDownloadSpeedText.remove(id);
                         if (downloadProgressBanner != null && activeDownloadNames.isEmpty()) {
                             downloadProgressBanner.setVisibility(View.GONE);
                         }
                         Toast.makeText(MainActivity.this, "✕ Download failed: " + fname, Toast.LENGTH_LONG).show();
                     } else {
+                        String spdStr = activeDownloadSpeedText.get(id);
+                        if (TextUtils.isEmpty(spdStr)) spdStr = formatSpeedReadable(speedBps);
+                        String etaStr = total > soFar ? formatEtaReadable(total - soFar, speedBps) : "";
                         String szInfo = total > 0
-                                ? (pct + "%  (" + formatBytesReadable(soFar) + " / " + formatBytesReadable(total) + ")")
-                                : formatBytesReadable(soFar);
+                                ? (pct + "%  •  " + formatBytesReadable(soFar) + " / " + formatBytesReadable(total) + "  •  " + spdStr + (!TextUtils.isEmpty(etaStr) ? ("  •  ETA " + etaStr) : ""))
+                                : (formatBytesReadable(soFar) + "  •  " + spdStr);
                         showDownloadProgressStrip("⬇ " + fname + "  •  " + szInfo, pct, total <= 0, false);
                     }
                 }
@@ -16725,329 +16805,5 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
 
-    // =========================================================================
-    // EXTENSIONS & USERSCRIPTS MANAGER (CREATE, EDIT, TOGGLE, RUN, DELETE)
-    // =========================================================================
-    private JSONArray getUserExtensionsArray() {
-        if (cachedUserExtensionsArray != null) return cachedUserExtensionsArray;
-        try {
-            String raw = prefs.getString("user_extensions_v1", "");
-            if (TextUtils.isEmpty(raw)) {
-                JSONArray seed = new JSONArray();
-                JSONObject sample = new JSONObject();
-                sample.put("id", "ext_page_helper");
-                sample.put("name", "Page Reading & Info Helper");
-                sample.put("match", "*");
-                sample.put("enabled", false);
-                sample.put("jsCode", "console.log('HUD Extension active on ' + location.hostname);");
-                seed.put(sample);
-                cachedUserExtensionsArray = seed;
-                prefs.edit().putString("user_extensions_v1", seed.toString()).apply();
-                return cachedUserExtensionsArray;
-            }
-            cachedUserExtensionsArray = new JSONArray(raw);
-        } catch (Exception e) {
-            cachedUserExtensionsArray = new JSONArray();
-        }
-        return cachedUserExtensionsArray;
-    }
-
-    private void saveUserExtensionsArray(JSONArray arr) {
-        cachedUserExtensionsArray = arr != null ? arr : new JSONArray();
-        final String json = cachedUserExtensionsArray.toString();
-        bgExecutor.execute(() -> prefs.edit().putString("user_extensions_v1", json).apply());
-    }
-
-    private boolean extensionMatchesUrlOrHost(JSONObject ext, String pageUrl, String host) {
-        if (ext == null) return false;
-        String pat = ext.optString("match", "*").trim().toLowerCase(Locale.ROOT);
-        if (TextUtils.isEmpty(pat) || "*".equals(pat) || "<all_urls>".equals(pat) || "*://*/*".equals(pat)) {
-            return true;
-        }
-        String lowUrl = pageUrl != null ? pageUrl.toLowerCase(Locale.ROOT) : "";
-        String lowHost = host != null ? host.toLowerCase(Locale.ROOT) : "";
-        if (pat.startsWith("http://") || pat.startsWith("https://")) {
-            String cleanPat = pat.replace("*://", "").replace("https://", "").replace("http://", "");
-            if (cleanPat.endsWith("/*")) cleanPat = cleanPat.substring(0, cleanPat.length() - 2);
-            return lowHost.equals(cleanPat) || lowHost.endsWith("." + cleanPat) || lowUrl.contains(cleanPat);
-        }
-        String cleanHostPat = pat.replaceFirst("^www\\.", "").replaceFirst("^\\*\\.", "");
-        return (!TextUtils.isEmpty(lowHost) && (lowHost.equals(cleanHostPat) || lowHost.endsWith("." + cleanHostPat)))
-                || (!TextUtils.isEmpty(lowUrl) && lowUrl.contains(pat));
-    }
-
-    private void runEnabledUserExtensionsForTab(BrowserTab tab, String pageUrl, String host) {
-        if (tab == null || tab.webView == null || TextUtils.isEmpty(pageUrl) || pageUrl.startsWith("file://")) return;
-        JSONArray exts = getUserExtensionsArray();
-        int ran = 0;
-        for (int i = 0; i < exts.length(); i++) {
-            JSONObject ext = exts.optJSONObject(i);
-            if (ext == null || !ext.optBoolean("enabled", false)) continue;
-            if (!extensionMatchesUrlOrHost(ext, pageUrl, host)) continue;
-            String code = ext.optString("jsCode", "").trim();
-            if (TextUtils.isEmpty(code)) continue;
-            String wrapped = "(function(){" +
-                    "try{" + code + "}catch(e){console.warn('HUD Ext error:', e);}" +
-                    "})();";
-            tab.webView.evaluateJavascript(wrapped, null);
-            ran++;
-        }
-        if (ran > 0) {
-            Toast.makeText(this, "Executed " + ran + " extension(s) on " + host, Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void runSingleExtensionOnCurrentTab(JSONObject ext) {
-        BrowserTab tab = getCurrentTab();
-        if (tab == null || tab.webView == null || TextUtils.isEmpty(tab.url) || tab.url.startsWith("file://")) {
-            Toast.makeText(this, "Open a web page first to run extension", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String host = extractHost(tab.url);
-        if (!isSiteJsEnabled(host)) {
-            Toast.makeText(this, "JavaScript is disabled on " + host, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String code = ext != null ? ext.optString("jsCode", "").trim() : "";
-        if (TextUtils.isEmpty(code)) {
-            Toast.makeText(this, "Extension script is empty", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String wrapped = "(function(){" +
-                "try{" + code + "}catch(e){console.warn('HUD Ext error:', e);}" +
-                "})();";
-        tab.webView.evaluateJavascript(wrapped, null);
-        Toast.makeText(this, "▶ Ran: " + ext.optString("name", "Extension"), Toast.LENGTH_SHORT).show();
-    }
-
-    private void showExtensionsManagerDialog() {
-        JSONArray exts = getUserExtensionsArray();
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(bottomSheetBg());
-        box.setPadding(dp(14), dp(14), dp(14), dp(14));
-
-        LinearLayout hdrRow = new LinearLayout(this);
-        hdrRow.setOrientation(LinearLayout.HORIZONTAL);
-        hdrRow.setGravity(Gravity.CENTER_VERTICAL);
-        hdrRow.setPadding(0, 0, 0, dp(8));
-
-        TextView hdr = new TextView(this);
-        hdr.setText("EXTENSIONS & USERSCRIPTS (" + exts.length() + ")");
-        hdr.setTextColor(cPrimary());
-        hdr.setTypeface(Typeface.DEFAULT_BOLD);
-        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        hdrRow.addView(hdr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
-
-        TextView btnNewExt = makeBarButton("+ New", 11.5f, cSys());
-        btnNewExt.setPadding(dp(10), dp(4), dp(10), dp(4));
-        btnNewExt.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
-        btnNewExt.setOnClickListener(v -> {
-            dialog.dismiss();
-            showExtensionEditorDialog(-1);
-        });
-        hdrRow.addView(btnNewExt);
-        box.addView(hdrRow);
-
-        BrowserTab curTab = getCurrentTab();
-        if (curTab != null && !TextUtils.isEmpty(curTab.url) && !curTab.url.startsWith("file://")) {
-            String h = extractHost(curTab.url);
-            addMenuActionRow(box, "▶ Run all matching extensions on " + h, cMint(), v -> {
-                dialog.dismiss();
-                runEnabledUserExtensionsForTab(curTab, curTab.url, h);
-            });
-        }
-
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-
-        if (exts.length() == 0) {
-            TextView empty = new TextView(this);
-            empty.setText("No extensions or userscripts yet.\nTap '+ New' to add a JS script or extension rule.");
-            empty.setTextColor(cMuted());
-            empty.setPadding(dp(6), dp(16), dp(6), dp(16));
-            list.addView(empty);
-        } else {
-            for (int i = 0; i < exts.length(); i++) {
-                final int idx = i;
-                final JSONObject item = exts.optJSONObject(i);
-                if (item == null) continue;
-                final String name = item.optString("name", "Extension #" + (i + 1));
-                final String match = item.optString("match", "*");
-                final boolean enabled = item.optBoolean("enabled", false);
-
-                LinearLayout card = new LinearLayout(this);
-                card.setOrientation(LinearLayout.VERTICAL);
-                card.setPadding(dp(10), dp(9), dp(10), dp(9));
-                card.setBackground(pillBg(cBg(), enabled ? cMint() : cBorder(), 1, 11));
-
-                LinearLayout topRow = new LinearLayout(this);
-                topRow.setOrientation(LinearLayout.HORIZONTAL);
-                topRow.setGravity(Gravity.CENTER_VERTICAL);
-
-                LinearLayout info = new LinearLayout(this);
-                info.setOrientation(LinearLayout.VERTICAL);
-
-                TextView tvName = new TextView(this);
-                tvName.setText(name);
-                tvName.setTextColor(cText());
-                tvName.setTypeface(Typeface.DEFAULT_BOLD);
-                tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-                tvName.setSingleLine(true);
-                tvName.setEllipsize(TextUtils.TruncateAt.END);
-
-                TextView tvMatch = new TextView(this);
-                tvMatch.setText("Match: " + (TextUtils.isEmpty(match) ? "*" : match));
-                tvMatch.setTextColor(cMuted());
-                tvMatch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-                tvMatch.setSingleLine(true);
-                tvMatch.setEllipsize(TextUtils.TruncateAt.END);
-
-                info.addView(tvName);
-                info.addView(tvMatch);
-                topRow.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                Switch sw = new Switch(this);
-                styleGreenSwitch(sw);
-                sw.setChecked(enabled);
-                sw.setOnCheckedChangeListener((b, isChecked) -> {
-                    try {
-                        item.put("enabled", isChecked);
-                        saveUserExtensionsArray(exts);
-                    } catch (Exception ignored) {}
-                });
-                topRow.addView(sw);
-                card.addView(topRow);
-
-                LinearLayout actRow = new LinearLayout(this);
-                actRow.setOrientation(LinearLayout.HORIZONTAL);
-                actRow.setPadding(0, dp(6), 0, 0);
-
-                addQuickBtn(actRow, "Run", v -> {
-                    dialog.dismiss();
-                    runSingleExtensionOnCurrentTab(item);
-                });
-                addQuickBtn(actRow, "Edit", v -> {
-                    dialog.dismiss();
-                    showExtensionEditorDialog(idx);
-                });
-                addQuickBtn(actRow, "Delete", v -> {
-                    JSONArray next = new JSONArray();
-                    for (int k = 0; k < exts.length(); k++) {
-                        if (k != idx) next.put(exts.opt(k));
-                    }
-                    saveUserExtensionsArray(next);
-                    dialog.dismiss();
-                    showExtensionsManagerDialog();
-                });
-
-                card.addView(actRow);
-                list.addView(card, marginBottom(dp(6)));
-            }
-        }
-
-        scroll.addView(list);
-        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(280)));
-
-        Button btnClose = makePillActionButton("Close", cSurfaceAlt(), cText());
-        btnClose.setOnClickListener(v -> closeSubDialogToMenuIfNeeded(dialog));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-        clp.setMargins(0, dp(8), 0, 0);
-        box.addView(btnClose, clp);
-
-        attachReturnToMenuOnCancel(dialog);
-        dialog.show();
-        styleBottomSheetDialog(dialog);
-    }
-
-    private void showExtensionEditorDialog(final int editIndex) {
-        JSONArray exts = getUserExtensionsArray();
-        JSONObject existing = (editIndex >= 0 && editIndex < exts.length()) ? exts.optJSONObject(editIndex) : null;
-        BrowserTab curTab = getCurrentTab();
-        String defaultMatch = (curTab != null && !TextUtils.isEmpty(extractHost(curTab.url))) ? extractHost(curTab.url) : "*";
-
-        String initName = existing != null ? existing.optString("name", "") : "";
-        String initMatch = existing != null ? existing.optString("match", "*") : defaultMatch;
-        String initCode = existing != null ? existing.optString("jsCode", "") : "";
-        final boolean initEnabled = existing != null ? existing.optBoolean("enabled", true) : true;
-
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(bottomSheetBg());
-        box.setPadding(dp(16), dp(14), dp(16), dp(14));
-
-        TextView title = new TextView(this);
-        title.setText(existing != null ? "Edit Extension / Script" : "+ New Extension / Script");
-        title.setTextColor(cPrimary());
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        title.setPadding(0, 0, 0, dp(10));
-        box.addView(title);
-
-        EditText etName = styledDialogInput("Extension name", initName, false);
-        box.addView(etName, marginBottom(dp(8)));
-
-        EditText etMatch = styledDialogInput("Domain / match (* for all sites)", initMatch, false);
-        box.addView(etMatch, marginBottom(dp(8)));
-
-        EditText etCode = styledDialogInput("JavaScript code...", initCode, false);
-        etCode.setSingleLine(false);
-        etCode.setMinLines(5);
-        etCode.setMaxLines(9);
-        etCode.setGravity(Gravity.TOP | Gravity.START);
-        box.addView(etCode, marginBottom(dp(12)));
-
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
-
-        LinearLayout btns = new LinearLayout(this);
-        btns.setOrientation(LinearLayout.HORIZONTAL);
-
-        Button btnCancel = makePillActionButton("Cancel", cSurfaceAlt(), cText());
-        btnCancel.setOnClickListener(v -> {
-            dialog.dismiss();
-            showExtensionsManagerDialog();
-        });
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        cLp.setMargins(0, 0, dp(6), 0);
-        btns.addView(btnCancel, cLp);
-
-        Button btnSave = makePillActionButton("Save", cPrimary(), cOnPrimary());
-        btnSave.setOnClickListener(v -> {
-            String name = etName.getText().toString().trim();
-            String match = etMatch.getText().toString().trim();
-            String code = etCode.getText().toString().trim();
-            if (TextUtils.isEmpty(name)) name = "Custom Extension";
-            if (TextUtils.isEmpty(match)) match = "*";
-            if (TextUtils.isEmpty(code)) {
-                Toast.makeText(this, "Enter JavaScript code", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            try {
-                JSONObject obj = new JSONObject();
-                obj.put("id", existing != null ? existing.optString("id", UUID.randomUUID().toString()) : UUID.randomUUID().toString());
-                obj.put("name", name);
-                obj.put("match", match);
-                obj.put("jsCode", code);
-                obj.put("enabled", initEnabled);
-                if (existing != null) {
-                    exts.put(editIndex, obj);
-                } else {
-                    exts.put(obj);
-                }
-                saveUserExtensionsArray(exts);
-                dialog.dismiss();
-                Toast.makeText(this, "✓ Saved extension: " + name, Toast.LENGTH_SHORT).show();
-                showExtensionsManagerDialog();
-            } catch (Exception ignored) {}
-        });
-        btns.addView(btnSave, new LinearLayout.LayoutParams(0, dp(38), 1f));
-
-        box.addView(btns);
-        dialog.show();
-        styleBottomSheetDialog(dialog);
-    }
 
 }
