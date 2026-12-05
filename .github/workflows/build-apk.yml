@@ -41,6 +41,9 @@ jobs:
           if [ -f "home.html" ]; then
             cp -f "home.html" "app/src/main/assets/home.html"
           fi
+          if [ -f "downloads.html" ]; then
+            cp -f "downloads.html" "app/src/main/assets/downloads.html"
+          fi
 
       - name: Build Release APK
         run: gradle assembleRelease
