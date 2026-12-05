@@ -578,10 +578,17 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private final Map<Long, File> pausedDownloadTempFiles = new ConcurrentHashMap<>();
     private final Map<Long, String> pausedDownloadUserAgents = new ConcurrentHashMap<>();
     private final Map<Long, String> pausedDownloadReferers = new ConcurrentHashMap<>();
+    private final Map<Long, Long> pausedDownloadOffsetBytes = new ConcurrentHashMap<>();
+    private final Map<Long, Long> activeDownloadOffsetBytes = new ConcurrentHashMap<>();
+    private final Map<Long, Long> activeDownloadKnownTotalBytes = new ConcurrentHashMap<>();
+    private volatile boolean downloadBannerMinimized = false;
     private LinearLayout downloadProgressBanner;
     private TextView downloadProgressText;
     private ProgressBar downloadProgressBar;
     private TextView downloadOpenBtn;
+    private TextView downloadManagerShortcutBtn;
+    private TextView downloadMinimizeBtn;
+    private TextView dlDismissBtn;
     private long lastCompletedDownloadId = -1L;
     private String lastCompletedDownloadMime = "*/*";
     private Runnable hideDownloadBannerRunnable;
@@ -1477,19 +1484,82 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
-        // 2b. Compact Dark Download Progress & Completion Strip above Bottom Address Bar
-        downloadProgressBanner = new LinearLayout(this);
+        // 2b. Compact Dark Download Progress & Completion Strip above Bottom Address Bar (with Swipe-Left dismiss, Minimize & Manager buttons)
+        downloadProgressBanner = new LinearLayout(this) {
+            private float swipeStartX = 0f;
+            private float swipeStartY = 0f;
+            private boolean swipingLeft = false;
+
+            @Override
+            public boolean onInterceptTouchEvent(MotionEvent ev) {
+                if (ev == null) return false;
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        swipeStartX = ev.getRawX();
+                        swipeStartY = ev.getRawY();
+                        swipingLeft = false;
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        float dx = ev.getRawX() - swipeStartX;
+                        float dy = ev.getRawY() - swipeStartY;
+                        if (dx < -dp(24) && Math.abs(dx) > Math.abs(dy) * 1.4f) {
+                            swipingLeft = true;
+                            return true;
+                        }
+                        break;
+                }
+                return super.onInterceptTouchEvent(ev);
+            }
+
+            @Override
+            public boolean onTouchEvent(MotionEvent ev) {
+                if (ev == null) return false;
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        swipeStartX = ev.getRawX();
+                        swipeStartY = ev.getRawY();
+                        swipingLeft = false;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        float dx = ev.getRawX() - swipeStartX;
+                        float dy = ev.getRawY() - swipeStartY;
+                        if (!swipingLeft && dx < -dp(24) && Math.abs(dx) > Math.abs(dy) * 1.4f) {
+                            swipingLeft = true;
+                        }
+                        if (swipingLeft) {
+                            setTranslationX(Math.min(0f, dx));
+                            float alpha = Math.max(0.2f, 1f - (Math.abs(dx) / Math.max(1f, getWidth() * 0.7f)));
+                            setAlpha(alpha);
+                            return true;
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        if (swipingLeft) {
+                            float finalDx = ev.getRawX() - swipeStartX;
+                            if (finalDx < -dp(72)) {
+                                downloadBannerMinimized = true;
+                                setTranslationX(0f);
+                                setAlpha(1f);
+                                setVisibility(View.GONE);
+                            } else {
+                                animate().translationX(0f).alpha(1f).setDuration(150L).start();
+                            }
+                            swipingLeft = false;
+                            return true;
+                        }
+                        break;
+                }
+                return super.onTouchEvent(ev);
+            }
+        };
         downloadProgressBanner.setOrientation(LinearLayout.VERTICAL);
-        downloadProgressBanner.setPadding(dp(12), dp(6), dp(10), dp(6));
+        downloadProgressBanner.setPadding(dp(12), dp(6), dp(8), dp(6));
         downloadProgressBanner.setVisibility(View.GONE);
 
         LinearLayout dlTopRow = new LinearLayout(this);
         dlTopRow.setOrientation(LinearLayout.HORIZONTAL);
         dlTopRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        downloadProgressBanner.setClickable(true);
-        downloadProgressBanner.setFocusable(true);
-        downloadProgressBanner.setOnClickListener(v -> openChromeDownloadsTab());
 
         downloadProgressText = new TextView(this);
         downloadProgressText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
@@ -1500,19 +1570,43 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         downloadProgressText.setOnClickListener(v -> openChromeDownloadsTab());
         dlTopRow.addView(downloadProgressText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        downloadManagerShortcutBtn = makeBarButton("Manager", 11f, cMint());
+        downloadManagerShortcutBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
+        downloadManagerShortcutBtn.setOnClickListener(v -> openChromeDownloadsTab());
+        LinearLayout.LayoutParams dmScLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dmScLp.setMargins(dp(4), 0, dp(4), 0);
+        dlTopRow.addView(downloadManagerShortcutBtn, dmScLp);
+
         downloadOpenBtn = makeBarButton("Open", 11.5f, cSys());
         downloadOpenBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
         downloadOpenBtn.setVisibility(View.GONE);
         downloadOpenBtn.setOnClickListener(v -> {
+            downloadBannerMinimized = true;
             if (downloadProgressBanner != null) downloadProgressBanner.setVisibility(View.GONE);
             openCompletedDownloadById(lastCompletedDownloadId, lastCompletedDownloadMime);
         });
         dlTopRow.addView(downloadOpenBtn);
 
-        TextView dlDismissBtn = makeBarButton("×", 16f, cMuted());
-        dlDismissBtn.setPadding(dp(8), dp(2), dp(4), dp(2));
-        dlDismissBtn.setOnClickListener(v -> {
+        downloadMinimizeBtn = makeBarButton("—", 13f, cText());
+        downloadMinimizeBtn.setPadding(dp(8), dp(3), dp(8), dp(3));
+        downloadMinimizeBtn.setOnClickListener(v -> {
+            downloadBannerMinimized = true;
             if (downloadProgressBanner != null) downloadProgressBanner.setVisibility(View.GONE);
+            Toast.makeText(MainActivity.this, "Download bar minimized (open via Download manager)", Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams minLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        minLp.setMargins(dp(2), 0, dp(2), 0);
+        dlTopRow.addView(downloadMinimizeBtn, minLp);
+
+        dlDismissBtn = makeBarButton("×", 17f, cDanger());
+        dlDismissBtn.setPadding(dp(8), dp(2), dp(6), dp(2));
+        dlDismissBtn.setOnClickListener(v -> {
+            downloadBannerMinimized = true;
+            if (downloadProgressBanner != null) {
+                downloadProgressBanner.setTranslationX(0f);
+                downloadProgressBanner.setAlpha(1f);
+                downloadProgressBanner.setVisibility(View.GONE);
+            }
         });
         dlTopRow.addView(dlDismissBtn);
 
@@ -3201,33 +3295,312 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
-    private void pauseActiveDownload(long dmId, String fname) {
-        if (dmId <= 0) return;
+    private File resolvePartialDownloadFile(long dmId, String fname) {
+        File known = pausedDownloadTempFiles.get(dmId);
+        if (known != null && known.exists() && known.length() > 0L) return known;
         try {
             DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm != null) {
+                try (Cursor c = dm.query(new DownloadManager.Query().setFilterById(dmId))) {
+                    if (c != null && c.moveToFirst()) {
+                        int uriIdx = c.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI);
+                        String localUri = uriIdx >= 0 ? c.getString(uriIdx) : "";
+                        if (!TextUtils.isEmpty(localUri)) {
+                            Uri u = Uri.parse(localUri);
+                            if ("file".equals(u.getScheme()) && u.getPath() != null) {
+                                File f = new File(u.getPath());
+                                if (f.exists() && f.length() > 0L) return f;
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        File pubDl = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), fname);
+        if (pubDl.exists() && pubDl.length() > 0L) return pubDl;
+        return null;
+    }
+
+    private void pauseActiveDownload(long dmId, String fname) {
+        if (dmId <= 0) return;
+        long bytesDownloaded = 0L;
+        long totalBytes = activeDownloadKnownTotalBytes.containsKey(dmId) ? activeDownloadKnownTotalBytes.get(dmId) : -1L;
+        DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+        if (dm != null) {
+            try (Cursor c = dm.query(new DownloadManager.Query().setFilterById(dmId))) {
+                if (c != null && c.moveToFirst()) {
+                    int soFarIdx = c.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR);
+                    int totIdx = c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES);
+                    long curPart = soFarIdx >= 0 ? c.getLong(soFarIdx) : 0L;
+                    long curTot = totIdx >= 0 ? c.getLong(totIdx) : -1L;
+                    long prevOffset = activeDownloadOffsetBytes.containsKey(dmId) ? activeDownloadOffsetBytes.get(dmId) : 0L;
+                    bytesDownloaded = prevOffset + Math.max(0L, curPart);
+                    if (curTot > 0L) {
+                        totalBytes = prevOffset + curTot;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
+        // Preserve already-downloaded bytes in a .part file before removing the active DownloadManager task
+        File savedPartFile = null;
+        File srcFile = resolvePartialDownloadFile(dmId, fname);
+        if (srcFile != null && srcFile.exists() && srcFile.length() > 0L) {
+            try {
+                File partDir = new File(getFilesDir(), "paused_parts");
+                if (!partDir.exists()) partDir.mkdirs();
+                File partFile = new File(partDir, "part_" + Math.abs(fname.hashCode()) + "_" + fname + ".part");
+                long prevOffset = activeDownloadOffsetBytes.containsKey(dmId) ? activeDownloadOffsetBytes.get(dmId) : 0L;
+                if (prevOffset > 0L && partFile.exists() && !srcFile.getAbsolutePath().equals(partFile.getAbsolutePath())) {
+                    try (FileInputStream fis = new FileInputStream(srcFile);
+                         FileOutputStream fos = new FileOutputStream(partFile, true)) {
+                        byte[] buf = new byte[32768];
+                        int n;
+                        while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+                    }
+                } else if (!srcFile.getAbsolutePath().equals(partFile.getAbsolutePath())) {
+                    try (FileInputStream fis = new FileInputStream(srcFile);
+                         FileOutputStream fos = new FileOutputStream(partFile, false)) {
+                        byte[] buf = new byte[32768];
+                        int n;
+                        while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+                    }
+                }
+                if (partFile.exists() && partFile.length() > 0L) {
+                    savedPartFile = partFile;
+                    bytesDownloaded = partFile.length();
+                }
+            } catch (Exception ignored) {}
+        } else if (activeDownloadLastBytes.containsKey(dmId)) {
+            bytesDownloaded = Math.max(bytesDownloaded, activeDownloadLastBytes.get(dmId));
+        }
+
+        try {
             if (dm != null) dm.remove(dmId);
         } catch (Exception ignored) {}
+
         activeDownloadNames.remove(dmId);
         activeDownloadMimes.remove(dmId);
         activeDownloadLastBytes.remove(dmId);
         activeDownloadLastMs.remove(dmId);
         activeDownloadSpeedText.remove(dmId);
         activeDownloadEtaText.remove(dmId);
+        activeDownloadOffsetBytes.remove(dmId);
+
+        if (savedPartFile != null) {
+            pausedDownloadTempFiles.put(dmId, savedPartFile);
+        }
+        if (bytesDownloaded > 0L) {
+            pausedDownloadOffsetBytes.put(dmId, bytesDownloaded);
+        }
+        if (totalBytes > 0L) {
+            activeDownloadKnownTotalBytes.put(dmId, totalBytes);
+        }
         pausedDownloadIds.add(dmId);
         if (downloadProgressBanner != null && activeDownloadNames.isEmpty()) {
             downloadProgressBanner.setVisibility(View.GONE);
         }
-        Toast.makeText(this, "⏸ Paused: " + fname, Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "⏸ Paused at " + formatBytesReadable(bytesDownloaded) + ": " + fname, Toast.LENGTH_SHORT).show();
         refreshOpenDownloadsTabs();
     }
 
-    private void resumePausedDownload(long dmId, String dlUrl, String mime, String fname) {
+    private void resumePausedDownload(long oldDmId, String dlUrl, String mime, String fname) {
         if (TextUtils.isEmpty(dlUrl)) return;
-        pausedDownloadIds.remove(dmId);
-        String ua = pausedDownloadUserAgents.containsKey(dmId) ? pausedDownloadUserAgents.get(dmId) : UA_ANDROID_CHROME;
-        String ref = pausedDownloadReferers.containsKey(dmId) ? pausedDownloadReferers.get(dmId) : "";
-        startNativeDownload(dlUrl, ua, "", mime, ref);
+        pausedDownloadIds.remove(oldDmId);
+        String ua = pausedDownloadUserAgents.containsKey(oldDmId) ? pausedDownloadUserAgents.get(oldDmId) : UA_ANDROID_CHROME;
+        String ref = pausedDownloadReferers.containsKey(oldDmId) ? pausedDownloadReferers.get(oldDmId) : "";
+        File partFile = pausedDownloadTempFiles.remove(oldDmId);
+        long offset = pausedDownloadOffsetBytes.containsKey(oldDmId) ? pausedDownloadOffsetBytes.remove(oldDmId) : 0L;
+        if (partFile != null && partFile.exists() && partFile.length() > 0L) {
+            offset = partFile.length();
+        }
+        long knownTotal = activeDownloadKnownTotalBytes.containsKey(oldDmId) ? activeDownloadKnownTotalBytes.remove(oldDmId) : -1L;
+
+        // Remove old paused entry from downloads_v1 so the resumed entry updates cleanly in-place
+        JSONArray arr = getDownloadsArray();
+        JSONArray filtered = new JSONArray();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o != null && o.optLong("dmId", -1L) == oldDmId) continue;
+            if (o != null) filtered.put(o);
+        }
+        saveDownloadsArray(filtered);
+
+        if (offset > 0L && partFile != null && partFile.exists()) {
+            downloadBannerMinimized = false;
+            resumeDownloadWithHttpRange(dlUrl, ua, mime, ref, fname, partFile, offset, knownTotal);
+        } else {
+            downloadBannerMinimized = false;
+            executeDefaultDownload(dlUrl, ua, mime, ref, fname);
+        }
         refreshOpenDownloadsTabs();
+    }
+
+    private void resumeDownloadWithHttpRange(
+            final String url,
+            final String userAgent,
+            final String mimeType,
+            final String refererUrl,
+            final String fileName,
+            final File partFile,
+            final long startOffset,
+            final long knownTotalBytes
+    ) {
+        final long syntheticId = System.currentTimeMillis();
+        activeDownloadNames.put(syntheticId, fileName);
+        activeDownloadMimes.put(syntheticId, TextUtils.isEmpty(mimeType) ? "*/*" : mimeType);
+        activeDownloadUrls.put(syntheticId, url);
+        activeDownloadOffsetBytes.put(syntheticId, startOffset);
+        if (knownTotalBytes > 0L) activeDownloadKnownTotalBytes.put(syntheticId, knownTotalBytes);
+        pausedDownloadUserAgents.put(syntheticId, userAgent);
+        if (!TextUtils.isEmpty(refererUrl)) pausedDownloadReferers.put(syntheticId, refererUrl);
+        pausedDownloadTempFiles.put(syntheticId, partFile);
+
+        int initPct = knownTotalBytes > 0L ? (int) Math.min(99, (startOffset * 100L) / knownTotalBytes) : 0;
+        activeDownloadPercent.put(syntheticId, initPct);
+        recordDownloadEntry(fileName, url, mimeType, syntheticId, "", partFile.getAbsolutePath());
+        showDownloadProgressStrip("⬇ Resuming " + fileName + " (" + initPct + "%)...", initPct, knownTotalBytes <= 0L, false);
+        refreshOpenDownloadsTabs();
+
+        bgExecutor.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(25000);
+                conn.setInstanceFollowRedirects(true);
+                String cookies = CookieManager.getInstance().getCookie(url);
+                if (cookies != null) conn.setRequestProperty("Cookie", cookies);
+                if (!TextUtils.isEmpty(userAgent)) conn.setRequestProperty("User-Agent", userAgent);
+                if (!TextUtils.isEmpty(refererUrl) && refererUrl.startsWith("http")) {
+                    conn.setRequestProperty("Referer", refererUrl);
+                }
+                conn.setRequestProperty("Range", "bytes=" + startOffset + "-");
+
+                int code = conn.getResponseCode();
+                boolean appendMode = (code == HttpURLConnection.HTTP_PARTIAL);
+                long effectiveOffset = appendMode ? startOffset : 0L;
+                long contentLen = conn.getContentLengthLong();
+                long totalSize = contentLen > 0L ? (effectiveOffset + contentLen) : knownTotalBytes;
+                if (totalSize > 0L) activeDownloadKnownTotalBytes.put(syntheticId, totalSize);
+
+                try (InputStream is = conn.getInputStream();
+                     FileOutputStream fos = new FileOutputStream(partFile, appendMode)) {
+                    byte[] buf = new byte[32768];
+                    int n;
+                    long downloaded = effectiveOffset;
+                    long lastUiMs = System.currentTimeMillis();
+                    long lastSpeedBytes = downloaded;
+
+                    while ((n = is.read(buf)) > 0) {
+                        if (pausedDownloadIds.contains(syntheticId) || !activeDownloadNames.containsKey(syntheticId)) {
+                            // User paused or cancelled mid-stream
+                            fos.flush();
+                            pausedDownloadOffsetBytes.put(syntheticId, downloaded);
+                            return;
+                        }
+                        fos.write(buf, 0, n);
+                        downloaded += n;
+                        long now = System.currentTimeMillis();
+                        if (now - lastUiMs >= 600L) {
+                            long dt = now - lastUiMs;
+                            long bps = ((downloaded - lastSpeedBytes) * 1000L) / Math.max(1L, dt);
+                            lastUiMs = now;
+                            lastSpeedBytes = downloaded;
+                            String spdStr = formatSpeedReadable(bps);
+                            int pct = totalSize > 0L ? (int) Math.min(99, (downloaded * 100L) / totalSize) : 0;
+                            String etaStr = (totalSize > downloaded && bps > 0L) ? formatEtaReadable(totalSize - downloaded, bps) : "";
+                            activeDownloadPercent.put(syntheticId, pct);
+                            activeDownloadSpeedText.put(syntheticId, spdStr);
+                            activeDownloadEtaText.put(syntheticId, etaStr);
+                            activeDownloadLastBytes.put(syntheticId, downloaded);
+                            final String stripTxt = totalSize > 0L
+                                    ? ("⬇ " + fileName + "  •  " + pct + "%  •  " + formatBytesReadable(downloaded) + " / " + formatBytesReadable(totalSize) + "  •  " + spdStr)
+                                    : ("⬇ " + fileName + "  •  " + formatBytesReadable(downloaded) + "  •  " + spdStr);
+                            runOnUiThread(() -> {
+                                showDownloadProgressStrip(stripTxt, pct, totalSize <= 0L, false);
+                                refreshOpenDownloadsTabs();
+                            });
+                        }
+                    }
+                    fos.flush();
+                }
+
+                // Completed! Move completed file into public Downloads via MediaStore / Downloads folder
+                Uri finalUri = null;
+                String finalPath = "";
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues cv = new ContentValues();
+                    cv.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                    cv.put(MediaStore.Downloads.MIME_TYPE, TextUtils.isEmpty(mimeType) ? "application/octet-stream" : mimeType);
+                    cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    ContentResolver cr = getContentResolver();
+                    finalUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    if (finalUri != null) {
+                        try (InputStream fis = new FileInputStream(partFile);
+                             OutputStream os = cr.openOutputStream(finalUri)) {
+                            if (os != null) {
+                                byte[] buf = new byte[32768];
+                                int n;
+                                while ((n = fis.read(buf)) > 0) os.write(buf, 0, n);
+                                os.flush();
+                            }
+                        }
+                    }
+                } else {
+                    File pubDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                    if (!pubDir.exists()) pubDir.mkdirs();
+                    File dest = new File(pubDir, fileName);
+                    try (InputStream fis = new FileInputStream(partFile);
+                         FileOutputStream fos = new FileOutputStream(dest)) {
+                        byte[] buf = new byte[32768];
+                        int n;
+                        while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+                        fos.flush();
+                    }
+                    finalPath = dest.getAbsolutePath();
+                }
+
+                try { partFile.delete(); } catch (Exception ignored) {}
+                pausedDownloadTempFiles.remove(syntheticId);
+                pausedDownloadOffsetBytes.remove(syntheticId);
+                activeDownloadNames.remove(syntheticId);
+                activeDownloadMimes.remove(syntheticId);
+                activeDownloadSpeedText.remove(syntheticId);
+                activeDownloadEtaText.remove(syntheticId);
+                activeDownloadPercent.put(syntheticId, 100);
+
+                // Update stored download entry with contentUri / filePath
+                JSONArray arr = getDownloadsArray();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o != null && o.optLong("dmId", -1L) == syntheticId) {
+                        if (finalUri != null) o.put("contentUri", finalUri.toString());
+                        if (!TextUtils.isEmpty(finalPath)) o.put("filePath", finalPath);
+                        o.put("dmId", -1L);
+                        break;
+                    }
+                }
+                saveDownloadsArray(arr);
+
+                runOnUiThread(() -> {
+                    downloadBannerMinimized = false;
+                    showDownloadProgressStrip("✓ Download completed: " + fileName, 100, false, true);
+                    Toast.makeText(MainActivity.this, "✓ Download completed: " + fileName, Toast.LENGTH_LONG).show();
+                    refreshOpenDownloadsTabs();
+                });
+            } catch (Exception e) {
+                activeDownloadNames.remove(syntheticId);
+                activeDownloadMimes.remove(syntheticId);
+                pausedDownloadIds.add(syntheticId);
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this, "⏸ Download interrupted (tap Resume to continue): " + fileName, Toast.LENGTH_LONG).show();
+                    refreshOpenDownloadsTabs();
+                });
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
     }
 
     private void cancelActiveDownloadById(long dmId, String fname) {
@@ -9405,8 +9778,12 @@ JSONArray tbArr = new JSONArray();
             DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
             if (dm != null) {
                 long dmId = dm.enqueue(req);
+                downloadBannerMinimized = false;
                 activeDownloadNames.put(dmId, fileName);
                 activeDownloadMimes.put(dmId, TextUtils.isEmpty(mimeType) ? "*/*" : mimeType);
+                activeDownloadUrls.put(dmId, url);
+                if (!TextUtils.isEmpty(userAgent)) pausedDownloadUserAgents.put(dmId, userAgent);
+                if (!TextUtils.isEmpty(refererUrl)) pausedDownloadReferers.put(dmId, refererUrl);
                 recordDownloadEntry(fileName, url, mimeType, dmId, "", "");
                 showDownloadProgressStrip("⬇ " + fileName + "  •  0%", 0, true, false);
                 Toast.makeText(this, "Downloading: " + fileName, Toast.LENGTH_SHORT).show();
@@ -16743,6 +17120,9 @@ JSONArray tbArr = new JSONArray();
 
     private void showDownloadProgressStrip(String text, int progress, boolean indeterminate, boolean showOpenBtn) {
         if (downloadProgressBanner == null || downloadProgressText == null || downloadProgressBar == null) return;
+        if (downloadBannerMinimized && !showOpenBtn) {
+            return;
+        }
         if (hideDownloadBannerRunnable != null) {
             uiHandler.removeCallbacks(hideDownloadBannerRunnable);
             hideDownloadBannerRunnable = null;
@@ -16755,10 +17135,20 @@ JSONArray tbArr = new JSONArray();
         if (!indeterminate) {
             downloadProgressBar.setProgress(Math.max(0, Math.min(100, progress)));
         }
+        if (downloadManagerShortcutBtn != null) {
+            downloadManagerShortcutBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
+            downloadManagerShortcutBtn.setVisibility(View.VISIBLE);
+        }
+        if (downloadMinimizeBtn != null) {
+            downloadMinimizeBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
+            downloadMinimizeBtn.setVisibility(View.VISIBLE);
+        }
         if (downloadOpenBtn != null) {
             downloadOpenBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
             downloadOpenBtn.setVisibility(showOpenBtn ? View.VISIBLE : View.GONE);
         }
+        downloadProgressBanner.setTranslationX(0f);
+        downloadProgressBanner.setAlpha(1f);
         downloadProgressBanner.setVisibility(View.VISIBLE);
     }
 
@@ -16871,6 +17261,7 @@ JSONArray tbArr = new JSONArray();
                     int status = stIdx >= 0 ? c.getInt(stIdx) : -1;
                     long soFar = soFarIdx >= 0 ? c.getLong(soFarIdx) : 0L;
                     long total = totalIdx >= 0 ? c.getLong(totalIdx) : -1L;
+                    if (total > 0L) activeDownloadKnownTotalBytes.put(id, total);
                     int pct = total > 0 ? (int) Math.min(100, (soFar * 100L) / total) : 0;
 
                     long prevBytes = activeDownloadLastBytes.containsKey(id) ? activeDownloadLastBytes.get(id) : soFar;
