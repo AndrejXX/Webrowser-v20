@@ -28,6 +28,20 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Sync root source files into Android app folders
+        run: |
+          mkdir -p app/src/main/java/hr/hudbrowser/app
+          mkdir -p app/src/main/assets
+          if [ -f "MainActivity.java" ]; then
+            cp -f "MainActivity.java" "app/src/main/java/hr/hudbrowser/app/MainActivity.java"
+          fi
+          if [ -f "hud_inject.js" ]; then
+            cp -f "hud_inject.js" "app/src/main/assets/hud_inject.js"
+          fi
+          if [ -f "home.html" ]; then
+            cp -f "home.html" "app/src/main/assets/home.html"
+          fi
+
       - name: Build Release APK
         run: gradle assembleRelease
 
