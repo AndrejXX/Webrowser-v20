@@ -3191,7 +3191,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             root.put("danger", toHexColor(cDanger()));
             return root.toString();
         } catch (Exception e) {
-            return "{"items":[]}";
+            return "{\"items\":[]}";
         }
     }
 
