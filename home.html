@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
+  <title>Home — Web Browser</title>
+  <style>
+    :root {
+      --bg: #16181c;
+      --card: #1f2228;
+      --btn: #282c34;
+      --text: #d4d8dc;
+      --accent: #34d399;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, Roboto, sans-serif;
+    }
+    .hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 18px 8px 18px;
+    }
+    .brand {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+    }
+    .hdr-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--btn);
+      color: var(--accent);
+      border: none;
+    }
+    .dial-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      padding: 10px 16px 8px 16px;
+    }
+    .dial-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-decoration: none;
+      color: var(--text);
+      padding: 10px 6px;
+      border-radius: 14px;
+      background: var(--card);
+      user-select: none;
+      -webkit-user-select: none;
+      position: relative;
+    }
+    .dial-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 18px;
+      color: #ffffff;
+      background: #2563eb;
+      margin-bottom: 6px;
+    }
+    .dial-label {
+      font-size: 11px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <div class="brand">Web Browser</div>
+    <div class="hdr-actions">
+      <button id="__hud_sd_manage_btn" class="badge" type="button" style="color:var(--text);">✎ Prečaci</button>
+      <div id="__hud_adblock_badge" class="badge">AdBlock ON</div>
+    </div>
+  </div>
+  <div id="speed-dial" class="dial-grid"></div>
+  <script>
+    function getDialColor(host, title) {
+      var h = (host || '').toLowerCase();
+      if (h.indexOf('google.com') !== -1) return h.indexOf('translate') !== -1 ? '#1a73e8' : '#4285f4';
+      if (h.indexOf('youtube.com') !== -1) return '#ef4444';
+      if (h.indexOf('index.hr') !== -1) return '#d92121';
+      if (h.indexOf('jutarnji.hr') !== -1) return '#0284c7';
+      if (h.indexOf('njuskalo.hr') !== -1) return '#eab308';
+      if (h.indexOf('github.com') !== -1) return '#6366f1';
+      if (h.indexOf('wikipedia.org') !== -1) return '#0d9488';
+      var palette = ['#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316'];
+      var seed = h || title || 'a';
+      var hash = 0;
+      for (var i = 0; i < seed.length; i++) hash = ((hash << 5) - hash) + seed.charCodeAt(i);
+      return palette[Math.abs(hash) % palette.length];
+    }
+
+    window.__hudRenderSpeedDial = function() {
+      var grid = document.getElementById('speed-dial');
+      if (!grid) return;
+      var items = [];
+      try {
+        if (window.HudBridge && typeof window.HudBridge.getSpeedDial === 'function') {
+          items = JSON.parse(window.HudBridge.getSpeedDial());
+        }
+      } catch (e) {}
+      if (!Array.isArray(items)) items = [];
+
+      grid.innerHTML = '';
+      items.forEach(function(item, idx) {
+        if (!item || !item.url) return;
+        var a = document.createElement('a');
+        a.className = 'dial-item';
+        a.href = item.url;
+
+        var host = '';
+        try { host = new URL(item.url).hostname.replace(/^www\./, ''); } catch (e) {}
+        var title = item.title || host || item.url;
+        var customIcon = (item.icon || '').trim();
+        var glyph = customIcon || (title.trim().charAt(0) || '?').toUpperCase();
+        var bgCol = /^#[0-9a-fA-F]{6}$/.test((item.color || '').trim())
+          ? item.color.trim()
+          : getDialColor(host, title);
+
+        var iconDiv = document.createElement('div');
+        iconDiv.className = 'dial-icon';
+        iconDiv.style.background = bgCol;
+        if (glyph.length > 2) iconDiv.style.fontSize = '13px';
+        iconDiv.textContent = glyph;
+
+        var lblDiv = document.createElement('div');
+        lblDiv.className = 'dial-label';
+        lblDiv.textContent = title;
+
+        a.appendChild(iconDiv);
+        a.appendChild(lblDiv);
+
+        var pressTimer = null;
+        var longPressed = false;
+        a.addEventListener('touchstart', function() {
+          longPressed = false;
+          pressTimer = setTimeout(function() {
+            longPressed = true;
+            if (window.HudBridge && typeof window.HudBridge.openSpeedDialEditor === 'function') {
+              window.HudBridge.openSpeedDialEditor(idx);
+            }
+          }, 480);
+        }, { passive: true });
+        a.addEventListener('touchmove', function() {
+          if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+        }, { passive: true });
+        a.addEventListener('touchend', function() {
+          if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+        }, { passive: true });
+        a.addEventListener('contextmenu', function(ev) {
+          ev.preventDefault();
+          if (window.HudBridge && typeof window.HudBridge.openSpeedDialEditor === 'function') {
+            window.HudBridge.openSpeedDialEditor(idx);
+          }
+        });
+        a.addEventListener('click', function(ev) {
+          if (longPressed) {
+            ev.preventDefault();
+            longPressed = false;
+          }
+        });
+
+        grid.appendChild(a);
+      });
+
+      var addTile = document.createElement('a');
+      addTile.className = 'dial-item';
+      addTile.href = '#';
+      addTile.innerHTML = '<div class="dial-icon" style="background:var(--btn);color:var(--accent);border:1px dashed var(--accent);">+</div><div class="dial-label">Dodaj</div>';
+      addTile.addEventListener('click', function(ev) {
+        ev.preventDefault();
+        if (window.HudBridge && typeof window.HudBridge.openSpeedDialEditor === 'function') {
+          window.HudBridge.openSpeedDialEditor(-1);
+        }
+      });
+      grid.appendChild(addTile);
+    };
+
+    var manageBtn = document.getElementById('__hud_sd_manage_btn');
+    if (manageBtn) {
+      manageBtn.addEventListener('click', function() {
+        if (window.HudBridge && typeof window.HudBridge.openSpeedDialManager === 'function') {
+          window.HudBridge.openSpeedDialManager();
+        }
+      });
+    }
+
+    window.__hudSetUiTheme = function(dark) {
+      if (dark === false) {
+        document.documentElement.style.setProperty('--bg', '#f8fafc');
+        document.documentElement.style.setProperty('--card', '#ffffff');
+        document.documentElement.style.setProperty('--btn', '#e2e8f0');
+        document.documentElement.style.setProperty('--text', '#0f172a');
+      } else {
+        document.documentElement.style.setProperty('--bg', '#16181c');
+        document.documentElement.style.setProperty('--card', '#1f2228');
+        document.documentElement.style.setProperty('--btn', '#282c34');
+        document.documentElement.style.setProperty('--text', '#d4d8dc');
+      }
+    };
+    window.__hudSetDarkStyle = function(styleName) {
+      if (styleName === 'black') {
+        document.documentElement.style.setProperty('--bg', '#000000');
+        document.documentElement.style.setProperty('--card', '#0e1013');
+      } else {
+        document.documentElement.style.setProperty('--bg', '#16181c');
+        document.documentElement.style.setProperty('--card', '#1f2228');
+      }
+    };
+    window.__hudSetCustomPalette = function(p) {
+      if (!p) return;
+      if (p.bg) document.documentElement.style.setProperty('--bg', p.bg);
+      if (p.card) document.documentElement.style.setProperty('--card', p.card);
+      if (p.btn) document.documentElement.style.setProperty('--btn', p.btn);
+      if (p.text) document.documentElement.style.setProperty('--text', p.text);
+      if (p.accent) document.documentElement.style.setProperty('--accent', p.accent);
+    };
+    window.__hudSetAdblockBadge = function(enabled) {
+      var b = document.getElementById('__hud_adblock_badge');
+      if (b) b.textContent = enabled ? 'AdBlock ON' : 'AdBlock OFF';
+    };
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', window.__hudRenderSpeedDial, { once: true });
+    } else {
+      window.__hudRenderSpeedDial();
+    }
+  </script>
+</body>
+</html>
