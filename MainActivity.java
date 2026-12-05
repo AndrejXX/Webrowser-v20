@@ -8265,9 +8265,6 @@ JSONArray tbArr = new JSONArray();
             if (data.has("stylusStyles")) {
                 saveStylusStylesArray(data.getJSONArray("stylusStyles"));
             }
-            if (data.has("userExtensions")) {
-                saveUserExtensionsArray(data.getJSONArray("userExtensions"));
-            }
             if (data.has("adblockWhitelist")) {
                 saveAdblockWhitelistArray(data.getJSONArray("adblockWhitelist"));
             }
@@ -10858,13 +10855,7 @@ JSONArray tbArr = new JSONArray();
                     showStylerDialog();
                 });
                 break;
-            case "ext_manager":
-                addMinimalTopAction(parent, "🧩\uFE0E", lbl, v -> {
-                    dialog.dismiss();
-                    returnToMenuOnClose = true;
-                    showExtensionsManagerDialog();
-                });
-                break;
+
             default:
                 bindPromotedListItemInTopGrid(parent, id, tab, host, hasHost, dialog);
                 break;
