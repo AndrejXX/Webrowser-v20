@@ -15450,7 +15450,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                     @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
                     @Override public void afterTextChanged(Editable s) {
-                        targetDomain[0] = s != null ? s.toString().trim().toLowerCase(Locale.ROOT).replaceFirst("^www\.", "") : "";
+                        targetDomain[0] = s != null ? s.toString().trim().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "") : "";
                         updateMiniVisual.run();
                     }
                 });
@@ -15599,7 +15599,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                             Toast.makeText(this, "✓ RSS shema primijenjena: " + scName, Toast.LENGTH_SHORT).show();
                         } else if (!TextUtils.isEmpty(targetDomain[0])) {
                             upsertDomainStylerEntry(targetDomain[0], scId, scName, sBg, sCard, sText, sAcc, sBtn, null, true);
-                            Toast.makeText(this, "✓ Applied "" + scName + "" to " + targetDomain[0], Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "✓ Applied \"" + scName + "\" to " + targetDomain[0], Toast.LENGTH_SHORT).show();
                         } else {
                             Toast.makeText(this, "Unesi ciljanu domenu iznad", Toast.LENGTH_SHORT).show();
                         }
