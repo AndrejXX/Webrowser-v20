@@ -460,6 +460,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private int browserTextColor = Color.parseColor("#d4d8dc");
     private int browserAccentColor = Color.parseColor("#34d399");
     private int browserSystemColor = Color.parseColor("#38bdf8");
+    private int browserDownloadTextColor = Color.parseColor("#38bdf8");
     private TextToSpeech timerTts;
     private boolean timerTtsReady = false;
     private int textZoomPercent = 100;
@@ -674,6 +675,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         browserTextColor = parseHexColorSafe(prefs.getString("browser_ui_text", "#d4d8dc"), Color.parseColor("#d4d8dc"));
         browserAccentColor = parseHexColorSafe(prefs.getString("browser_ui_accent", "#34d399"), Color.parseColor("#34d399"));
         browserSystemColor = parseHexColorSafe(prefs.getString("browser_ui_system", "#38bdf8"), Color.parseColor("#38bdf8"));
+        browserDownloadTextColor = parseHexColorSafe(prefs.getString("browser_ui_dl_text", "#38bdf8"), Color.parseColor("#38bdf8"));
         isDarkTheme = isColorDark(browserBgColor);
         darkBgStyle = (browserBgColor == Color.BLACK) ? "black" : "gray";
     }
@@ -690,6 +692,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private int cIncognito() { return isDarkTheme ? Color.parseColor("#a78bfa") : Color.parseColor("#6d28d9"); }
     private int cMint() { return browserAccentColor; }
     private int cSys() { return browserSystemColor; }
+    private int cDownloadText() { return browserDownloadTextColor; }
     private int cMintBg() { return blendColors(browserCardColor, browserAccentColor, 0.16f); }
     private int cDanger() { return Color.parseColor("#e05252"); }
     private int cText() { return browserTextColor; }
@@ -8080,6 +8083,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             settings.put("globalBlockEmbeds", globalBlockEmbeds);
             settings.put("globalJsEnabled", globalJsEnabled);
             settings.put("browserSystemColor", toHexColor(browserSystemColor));
+            settings.put("browserDownloadTextColor", toHexColor(browserDownloadTextColor));
             backup.put("adblockWhitelist", getAdblockWhitelistArray());
             backup.put("settings", settings);
 
@@ -8323,6 +8327,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 if (st.has("browserSystemColor")) {
                     browserSystemColor = parseHexColorSafe(st.optString("browserSystemColor", "#38bdf8"), Color.parseColor("#38bdf8"));
                     prefs.edit().putString("browser_ui_system", toHexColor(browserSystemColor)).apply();
+                }
+                if (st.has("browserDownloadTextColor")) {
+                    browserDownloadTextColor = parseHexColorSafe(st.optString("browserDownloadTextColor", "#38bdf8"), Color.parseColor("#38bdf8"));
+                    prefs.edit().putString("browser_ui_dl_text", toHexColor(browserDownloadTextColor)).apply();
                 }
 
                 prefs.edit()
@@ -15262,6 +15270,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         final String[] curAccent = { "#34d399" };
         final String[] curBtn = { "#282c34" };
         final String[] curSys = { toHexColor(browserSystemColor) };
+        final String[] curDlText = { toHexColor(browserDownloadTextColor) };
         final String[] curRawCss = { "" };
 
         final Runnable loadModeInitialState = () -> {
@@ -15302,6 +15311,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 curAccent[0] = toHexColor(browserAccentColor);
                 curBtn[0] = toHexColor(browserBtnColor);
                 curSys[0] = toHexColor(browserSystemColor);
+                curDlText[0] = toHexColor(browserDownloadTextColor);
                 editingSchemeName[0] = "Browser Theme";
                 JSONArray bSchemes = getStylerSchemesForMode(1);
                 for (int bi = 0; bi < bSchemes.length(); bi++) {
@@ -15726,6 +15736,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             addColorWithCubeRow(content, "Buttons / Borders (Gumbi)", curBtn, onColorCubeChanged);
             if (activeMode[0] == 1) {
                 addColorWithCubeRow(content, "System / Action Accent (Sistemska boja)", curSys, onColorCubeChanged);
+                addColorWithCubeRow(content, "Download Banner Text (Tekst 'Download...')", curDlText, onColorCubeChanged);
             }
 
             if (activeMode[0] == 0 || activeMode[0] == 2) {
@@ -15792,7 +15803,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
                 if (activeMode[0] == 1) {
                     browserSystemColor = parseHexColorSafe(curSys[0], Color.parseColor("#38bdf8"));
-                    prefs.edit().putString("browser_ui_system", toHexColor(browserSystemColor)).apply();
+                    browserDownloadTextColor = parseHexColorSafe(curDlText[0], Color.parseColor("#38bdf8"));
+                    prefs.edit()
+                            .putString("browser_ui_system", toHexColor(browserSystemColor))
+                            .putString("browser_ui_dl_text", toHexColor(browserDownloadTextColor))
+                            .apply();
                 }
                 if (activeMode[0] == 1 && editingSchemeId[0].equals(browserSchemeId)) {
                     applyBrowserUiColors(editingSchemeId[0], curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
@@ -15848,7 +15863,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 }
                 if (activeMode[0] == 1) {
                     browserSystemColor = parseHexColorSafe(curSys[0], Color.parseColor("#38bdf8"));
-                    prefs.edit().putString("browser_ui_system", toHexColor(browserSystemColor)).apply();
+                    browserDownloadTextColor = parseHexColorSafe(curDlText[0], Color.parseColor("#38bdf8"));
+                    prefs.edit()
+                            .putString("browser_ui_system", toHexColor(browserSystemColor))
+                            .putString("browser_ui_dl_text", toHexColor(browserDownloadTextColor))
+                            .apply();
                     applyBrowserUiColors(editingSchemeId[0], curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
                     Toast.makeText(this, "✓ Primijenjeno na Browser UI", Toast.LENGTH_SHORT).show();
                 } else if (activeMode[0] == 2) {
@@ -16554,7 +16573,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             hideDownloadBannerRunnable = null;
         }
         downloadProgressBanner.setBackgroundColor(cSurface());
-        downloadProgressText.setTextColor(showOpenBtn ? Color.parseColor("#38bdf8") : cText());
+        downloadProgressText.setTextColor(cDownloadText());
         downloadProgressText.setText(text);
         downloadProgressBar.setVisibility(showOpenBtn ? View.GONE : View.VISIBLE);
         downloadProgressBar.setIndeterminate(indeterminate);
