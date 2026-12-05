@@ -1,4 +1,51 @@
 <?xml version="1.0" encoding="utf-8"?>
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@mipmap/compass_fg"
-    android:inset="10%" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer metallic compass bezel -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#CBD5E1"
+        android:strokeWidth="4.2"
+        android:pathData="M54,18A36,36 0 1,1 53.98,18Z" />
+
+    <!-- Inner subtle dial ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#64748B"
+        android:strokeWidth="1.8"
+        android:pathData="M54,25A29,29 0 1,1 53.98,25Z" />
+
+    <!-- Cardinal tick marks (N, E, S, W) -->
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M52.6,18.5h2.8v6.2h-2.8zM52.6,83.3h2.8v6.2h-2.8zM18.5,52.6h6.2v2.8h-6.2zM83.3,52.6h6.2v2.8h-6.2z" />
+
+    <!-- Secondary 4-point star -->
+    <path
+        android:fillColor="#64748B"
+        android:pathData="M34,34L51.5,51.5L36,56L51.5,56.5L34,74L51.5,56.5L56,72L56.5,56.5L74,74L56.5,56.5L72,52L56.5,51.5L74,34L56.5,51.5L52,36L51.5,51.5Z" />
+
+    <!-- Primary compass rose points -->
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M54,27L58.5,54L54,81L49.5,54Z" />
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M27,54L54,49.5L81,54L54,58.5Z" />
+
+    <!-- Angled needle accent -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M71,37L57.5,54L54,54L50.5,54L37,71L50.5,54L54,54L57.5,54Z" />
+
+    <!-- Center pivot cap -->
+    <path
+        android:fillColor="#1E293B"
+        android:strokeColor="#E2E8F0"
+        android:strokeWidth="2.0"
+        android:pathData="M54,49.5A4.5,4.5 0 1,1 53.99,49.5Z" />
+</vector>
