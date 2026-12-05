@@ -16771,7 +16771,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             if (cleanPat.endsWith("/*")) cleanPat = cleanPat.substring(0, cleanPat.length() - 2);
             return lowHost.equals(cleanPat) || lowHost.endsWith("." + cleanPat) || lowUrl.contains(cleanPat);
         }
-        String cleanHostPat = pat.replaceFirst("^www\.", "").replaceFirst("^\*\.", "");
+        String cleanHostPat = pat.replaceFirst("^www\\.", "").replaceFirst("^\\*\\.", "");
         return (!TextUtils.isEmpty(lowHost) && (lowHost.equals(cleanHostPat) || lowHost.endsWith("." + cleanHostPat)))
                 || (!TextUtils.isEmpty(lowUrl) && lowUrl.contains(pat));
     }
