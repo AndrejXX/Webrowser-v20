@@ -459,6 +459,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private int browserBtnColor = Color.parseColor("#282c34");
     private int browserTextColor = Color.parseColor("#d4d8dc");
     private int browserAccentColor = Color.parseColor("#34d399");
+    private int browserSystemColor = Color.parseColor("#38bdf8");
     private TextToSpeech timerTts;
     private boolean timerTtsReady = false;
     private int textZoomPercent = 100;
@@ -672,6 +673,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         browserBtnColor = parseHexColorSafe(prefs.getString("browser_ui_btn", "#282c34"), Color.parseColor("#282c34"));
         browserTextColor = parseHexColorSafe(prefs.getString("browser_ui_text", "#d4d8dc"), Color.parseColor("#d4d8dc"));
         browserAccentColor = parseHexColorSafe(prefs.getString("browser_ui_accent", "#34d399"), Color.parseColor("#34d399"));
+        browserSystemColor = parseHexColorSafe(prefs.getString("browser_ui_system", "#38bdf8"), Color.parseColor("#38bdf8"));
         isDarkTheme = isColorDark(browserBgColor);
         darkBgStyle = (browserBgColor == Color.BLACK) ? "black" : "gray";
     }
@@ -687,6 +689,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private int cSecondary() { return blendColors(browserTextColor, browserBgColor, 0.28f); }
     private int cIncognito() { return isDarkTheme ? Color.parseColor("#a78bfa") : Color.parseColor("#6d28d9"); }
     private int cMint() { return browserAccentColor; }
+    private int cSys() { return browserSystemColor; }
     private int cMintBg() { return blendColors(browserCardColor, browserAccentColor, 0.16f); }
     private int cDanger() { return Color.parseColor("#e05252"); }
     private int cText() { return browserTextColor; }
@@ -1477,7 +1480,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         downloadProgressText.setEllipsize(TextUtils.TruncateAt.END);
         dlTopRow.addView(downloadProgressText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        downloadOpenBtn = makeBarButton("Open", 11.5f, Color.parseColor("#38bdf8"));
+        downloadOpenBtn = makeBarButton("Open", 11.5f, cSys());
         downloadOpenBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
         downloadOpenBtn.setVisibility(View.GONE);
         downloadOpenBtn.setOnClickListener(v -> {
@@ -8076,6 +8079,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             settings.put("gridIconScalePercent", gridIconScalePercent);
             settings.put("globalBlockEmbeds", globalBlockEmbeds);
             settings.put("globalJsEnabled", globalJsEnabled);
+            settings.put("browserSystemColor", toHexColor(browserSystemColor));
             backup.put("adblockWhitelist", getAdblockWhitelistArray());
             backup.put("settings", settings);
 
@@ -8316,6 +8320,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 gridIconScalePercent = Math.max(70, Math.min(150, st.optInt("gridIconScalePercent", gridIconScalePercent)));
                 globalBlockEmbeds = st.optBoolean("globalBlockEmbeds", globalBlockEmbeds);
                 globalJsEnabled = st.optBoolean("globalJsEnabled", globalJsEnabled);
+                if (st.has("browserSystemColor")) {
+                    browserSystemColor = parseHexColorSafe(st.optString("browserSystemColor", "#38bdf8"), Color.parseColor("#38bdf8"));
+                    prefs.edit().putString("browser_ui_system", toHexColor(browserSystemColor)).apply();
+                }
 
                 prefs.edit()
                         .putBoolean("ui_dark_theme", isDarkTheme)
@@ -9206,7 +9214,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
 
-        Button btnDefault = makePillActionButton("↓ Save to Downloads", cSurfaceAlt(), Color.parseColor("#38bdf8"));
+        Button btnDefault = makePillActionButton("↓ Save to Downloads", cSurfaceAlt(), cSys());
         btnDefault.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 20));
         btnDefault.setOnClickListener(v -> {
             String finalName = etName.getText().toString().trim();
@@ -10007,17 +10015,17 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             case "js_enabled": return "JS";
             case "save_offline": return "⇩";
             case "reader_mode": return "≡";
-            case "tts_reader": return "🔊";
-            case "news_feed": return "📰";
+            case "tts_reader": return "🔊\uFE0E";
+            case "news_feed": return "≡";
             case "export_pdf": return "◫";
             case "blocked_elements": return "⊘";
             case "add_speed_dial": return "⊕";
             case "site_dark": return "◐";
-            case "site_adblock": return "🛡";
+            case "site_adblock": return "🛡\uFE0E";
             case "site_embeds": return "⊞";
             case "site_js": return "JS";
             case "site_autotrans": return "Aあ";
-            case "offer_translate": return "🌐";
+            case "offer_translate": return "⇄";
             case "translate_settings": return "Aあ";
             case "site_clear_data": return "⌫";
             case "ad_filters": return "≡";
@@ -11770,7 +11778,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 backupRow.setOrientation(LinearLayout.HORIZONTAL);
                 backupRow.setPadding(0, dp(10), 0, dp(6));
 
-                Button btnExport = makePillActionButton("↓ Export JSON", cPrimary(), cOnPrimary());
+                Button btnExport = makePillActionButton("↓ Export JSON", cSurfaceAlt(), cText());
                 btnExport.setOnClickListener(v -> {
                     dialog.dismiss();
                     startExportBackup();
@@ -15253,6 +15261,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         final String[] curText = { "#d4d8dc" };
         final String[] curAccent = { "#34d399" };
         final String[] curBtn = { "#282c34" };
+        final String[] curSys = { toHexColor(browserSystemColor) };
         final String[] curRawCss = { "" };
 
         final Runnable loadModeInitialState = () -> {
@@ -15292,6 +15301,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 curText[0] = toHexColor(browserTextColor);
                 curAccent[0] = toHexColor(browserAccentColor);
                 curBtn[0] = toHexColor(browserBtnColor);
+                curSys[0] = toHexColor(browserSystemColor);
                 editingSchemeName[0] = "Browser Theme";
                 JSONArray bSchemes = getStylerSchemesForMode(1);
                 for (int bi = 0; bi < bSchemes.length(); bi++) {
@@ -15407,8 +15417,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             previewBadgeTxt.setTextColor(accC);
             previewTitle.setTextColor(textC);
             previewBody.setTextColor(blendColors(textC, cardC, 0.25f));
+            int sysC = parseHexColorSafe(curSys[0], Color.parseColor("#38bdf8"));
             previewLink.setTextColor(accC);
-            previewBtn.setTextColor(textC);
+            previewBtn.setTextColor(activeMode[0] == 1 ? sysC : textC);
+            previewBtn.setBackground(pillBg(btnC, activeMode[0] == 1 ? sysC : accC, 1, 9));
         };
 
         final ScrollView scroll = new ScrollView(this);
@@ -15712,6 +15724,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             addColorWithCubeRow(content, "Text (Tekst)", curText, onColorCubeChanged);
             addColorWithCubeRow(content, "Links / Source (Naglasak)", curAccent, onColorCubeChanged);
             addColorWithCubeRow(content, "Buttons / Borders (Gumbi)", curBtn, onColorCubeChanged);
+            if (activeMode[0] == 1) {
+                addColorWithCubeRow(content, "System / Action Accent (Sistemska boja)", curSys, onColorCubeChanged);
+            }
 
             if (activeMode[0] == 0 || activeMode[0] == 2) {
                 String cssLabel = (activeMode[0] == 2)
@@ -15775,6 +15790,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 }
                 saveStylerSchemesForMode(activeMode[0], nextArr);
 
+                if (activeMode[0] == 1) {
+                    browserSystemColor = parseHexColorSafe(curSys[0], Color.parseColor("#38bdf8"));
+                    prefs.edit().putString("browser_ui_system", toHexColor(browserSystemColor)).apply();
+                }
                 if (activeMode[0] == 1 && editingSchemeId[0].equals(browserSchemeId)) {
                     applyBrowserUiColors(editingSchemeId[0], curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
                 } else if (activeMode[0] == 0) {
@@ -15828,6 +15847,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     saveStylerSchemesForMode(activeMode[0], listArr);
                 }
                 if (activeMode[0] == 1) {
+                    browserSystemColor = parseHexColorSafe(curSys[0], Color.parseColor("#38bdf8"));
+                    prefs.edit().putString("browser_ui_system", toHexColor(browserSystemColor)).apply();
                     applyBrowserUiColors(editingSchemeId[0], curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
                     Toast.makeText(this, "✓ Primijenjeno na Browser UI", Toast.LENGTH_SHORT).show();
                 } else if (activeMode[0] == 2) {
