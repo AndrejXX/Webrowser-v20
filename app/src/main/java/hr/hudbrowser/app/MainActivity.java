@@ -11537,13 +11537,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 });
                 break;
             case "tts_reader":
-                addMinimalListRow(list, "🔊", lbl, isArticleTtsSpeaking ? "PLAYING" : null, v -> {
+                addMinimalListRow(list, "🔊\uFE0E", lbl, isArticleTtsSpeaking ? "PLAYING" : null, v -> {
                     dialog.dismiss();
                     togglePageTtsReader();
                 });
                 break;
             case "news_feed":
-                addMinimalListRow(list, "📰", lbl, getRssSourcesArray().length() + " feeds", v -> {
+                addMinimalListRow(list, "≡", lbl, getRssSourcesArray().length() + " feeds", v -> {
                     returnToMenuOnClose = true;
                     dialog.dismiss();
                     showRssNewsSourcesDialog();
@@ -11640,7 +11640,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 }
                 break;
             case "offer_translate":
-                addMinimalSwitchRow(list, "🌐", lbl, offerToTranslate, checked -> {
+                addMinimalSwitchRow(list, "⇄", lbl, offerToTranslate, checked -> {
                     offerToTranslate = checked;
                     prefs.edit().putBoolean("offer_to_translate", checked).apply();
                 });
