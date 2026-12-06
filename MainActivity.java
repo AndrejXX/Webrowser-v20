@@ -3175,7 +3175,16 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private String queryDownloadStatusLabel(JSONObject item) {
         long dmId = item.optLong("dmId", -1L);
-        if (dmId <= 0) return "✓ Saved";
+        if (dmId <= 0) {
+            long savedSz = item.optLong("sizeBytes", 0L);
+            return savedSz > 0L ? ("✓ Completed • " + formatBytesReadable(savedSz)) : "✓ Completed";
+        }
+        if (pausedDownloadIds.contains(dmId)) {
+            return "⏸ Paused";
+        }
+        if (activeDownloadNames.containsKey(dmId)) {
+            return "⬇ Downloading";
+        }
         DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
         if (dm == null) return "Downloaded";
         try (Cursor c = dm.query(new DownloadManager.Query().setFilterById(dmId))) {
@@ -3186,7 +3195,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 long size = szIdx >= 0 ? c.getLong(szIdx) : -1L;
                 String szStr = size > 0 ? (" • " + formatBytesReadable(size)) : "";
                 if (status == DownloadManager.STATUS_SUCCESSFUL) return "✓ Completed" + szStr;
-                if (status == DownloadManager.STATUS_RUNNING || status == DownloadManager.STATUS_PENDING) return "In progress" + szStr;
+                if (status == DownloadManager.STATUS_RUNNING || status == DownloadManager.STATUS_PENDING) return "⬇ Downloading" + szStr;
                 if (status == DownloadManager.STATUS_FAILED) return "✕ Failed";
             }
         } catch (Exception ignored) {}
@@ -3254,11 +3263,32 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 String cu = item.optString("contentUri", "");
 
                 boolean isPaused = pausedDownloadIds.contains(dmId);
-                boolean isActive = (dmId > 0 && activeDownloadNames.containsKey(dmId)) || isPaused;
+                boolean isRunning = (dmId > 0 && activeDownloadNames.containsKey(dmId));
+                boolean isActive = isRunning || isPaused;
                 String statusStr = isPaused ? "⏸ Paused" : queryDownloadStatusLabel(item);
                 String spd = activeDownloadSpeedText.get(dmId);
                 String eta = activeDownloadEtaText.get(dmId);
-                int pct = activeDownloadPercent.containsKey(dmId) ? activeDownloadPercent.get(dmId) : (statusStr.startsWith("✓") ? 100 : 0);
+
+                long curBytes = activeDownloadLastBytes.containsKey(dmId) ? activeDownloadLastBytes.get(dmId)
+                        : (pausedDownloadOffsetBytes.containsKey(dmId) ? pausedDownloadOffsetBytes.get(dmId) : 0L);
+                File pf = pausedDownloadTempFiles.get(dmId);
+                if (pf != null && pf.exists() && pf.length() > curBytes) {
+                    curBytes = pf.length();
+                }
+                long totBytes = activeDownloadKnownTotalBytes.containsKey(dmId) ? activeDownloadKnownTotalBytes.get(dmId)
+                        : item.optLong("sizeBytes", -1L);
+                int pct = activeDownloadPercent.containsKey(dmId) ? activeDownloadPercent.get(dmId)
+                        : ((totBytes > 0L && curBytes > 0L) ? (int) Math.min(99, (curBytes * 100L) / totBytes)
+                        : (statusStr.startsWith("✓") ? 100 : 0));
+
+                String bytesStr = "";
+                if (curBytes > 0L && totBytes > 0L) {
+                    bytesStr = formatBytesReadable(curBytes) + " / " + formatBytesReadable(totBytes);
+                } else if (curBytes > 0L) {
+                    bytesStr = formatBytesReadable(curBytes);
+                } else if (totBytes > 0L) {
+                    bytesStr = formatBytesReadable(totBytes);
+                }
 
                 JSONObject eo = new JSONObject();
                 eo.put("index", i);
@@ -3268,6 +3298,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 eo.put("dmId", dmId);
                 eo.put("category", classifyDownloadCategory(fname, mime));
                 eo.put("statusText", statusStr);
+                eo.put("bytesText", bytesStr);
                 eo.put("isActive", isActive);
                 eo.put("isPaused", isPaused);
                 eo.put("isCompleted", !isActive && statusStr.startsWith("✓"));
@@ -3323,84 +3354,78 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private void pauseActiveDownload(long dmId, String fname) {
         if (dmId <= 0) return;
-        long bytesDownloaded = 0L;
+        pausedDownloadIds.add(dmId);
+
+        long bytesDownloaded = activeDownloadLastBytes.containsKey(dmId) ? activeDownloadLastBytes.get(dmId) : 0L;
         long totalBytes = activeDownloadKnownTotalBytes.containsKey(dmId) ? activeDownloadKnownTotalBytes.get(dmId) : -1L;
-        DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-        if (dm != null) {
-            try (Cursor c = dm.query(new DownloadManager.Query().setFilterById(dmId))) {
-                if (c != null && c.moveToFirst()) {
-                    int soFarIdx = c.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR);
-                    int totIdx = c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES);
-                    long curPart = soFarIdx >= 0 ? c.getLong(soFarIdx) : 0L;
-                    long curTot = totIdx >= 0 ? c.getLong(totIdx) : -1L;
-                    long prevOffset = activeDownloadOffsetBytes.containsKey(dmId) ? activeDownloadOffsetBytes.get(dmId) : 0L;
-                    bytesDownloaded = prevOffset + Math.max(0L, curPart);
-                    if (curTot > 0L) {
-                        totalBytes = prevOffset + curTot;
-                    }
-                }
-            } catch (Exception ignored) {}
-        }
 
-        // Preserve already-downloaded bytes in a .part file before removing the active DownloadManager task
-        File savedPartFile = null;
-        File srcFile = resolvePartialDownloadFile(dmId, fname);
-        if (srcFile != null && srcFile.exists() && srcFile.length() > 0L) {
+        File existingPart = pausedDownloadTempFiles.get(dmId);
+        if (existingPart != null && existingPart.exists() && existingPart.length() > 0L) {
+            bytesDownloaded = Math.max(bytesDownloaded, existingPart.length());
+        } else {
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm != null) {
+                try (Cursor c = dm.query(new DownloadManager.Query().setFilterById(dmId))) {
+                    if (c != null && c.moveToFirst()) {
+                        int soFarIdx = c.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR);
+                        int totIdx = c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES);
+                        long curPart = soFarIdx >= 0 ? c.getLong(soFarIdx) : 0L;
+                        long curTot = totIdx >= 0 ? c.getLong(totIdx) : -1L;
+                        bytesDownloaded = Math.max(bytesDownloaded, curPart);
+                        if (curTot > 0L) totalBytes = curTot;
+                    }
+                } catch (Exception ignored) {}
+            }
+            File srcFile = resolvePartialDownloadFile(dmId, fname);
+            if (srcFile != null && srcFile.exists() && srcFile.length() > 0L) {
+                try {
+                    File partDir = new File(getFilesDir(), "paused_parts");
+                    if (!partDir.exists()) partDir.mkdirs();
+                    File partFile = new File(partDir, "part_" + Math.abs(fname.hashCode()) + "_" + fname + ".part");
+                    if (!srcFile.getAbsolutePath().equals(partFile.getAbsolutePath())) {
+                        try (FileInputStream fis = new FileInputStream(srcFile);
+                             FileOutputStream fos = new FileOutputStream(partFile, false)) {
+                            byte[] buf = new byte[32768];
+                            int n;
+                            while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+                        }
+                    }
+                    if (partFile.exists() && partFile.length() > 0L) {
+                        existingPart = partFile;
+                        bytesDownloaded = partFile.length();
+                    }
+                } catch (Exception ignored) {}
+            }
             try {
-                File partDir = new File(getFilesDir(), "paused_parts");
-                if (!partDir.exists()) partDir.mkdirs();
-                File partFile = new File(partDir, "part_" + Math.abs(fname.hashCode()) + "_" + fname + ".part");
-                long prevOffset = activeDownloadOffsetBytes.containsKey(dmId) ? activeDownloadOffsetBytes.get(dmId) : 0L;
-                if (prevOffset > 0L && partFile.exists() && !srcFile.getAbsolutePath().equals(partFile.getAbsolutePath())) {
-                    try (FileInputStream fis = new FileInputStream(srcFile);
-                         FileOutputStream fos = new FileOutputStream(partFile, true)) {
-                        byte[] buf = new byte[32768];
-                        int n;
-                        while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
-                    }
-                } else if (!srcFile.getAbsolutePath().equals(partFile.getAbsolutePath())) {
-                    try (FileInputStream fis = new FileInputStream(srcFile);
-                         FileOutputStream fos = new FileOutputStream(partFile, false)) {
-                        byte[] buf = new byte[32768];
-                        int n;
-                        while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
-                    }
-                }
-                if (partFile.exists() && partFile.length() > 0L) {
-                    savedPartFile = partFile;
-                    bytesDownloaded = partFile.length();
-                }
+                if (dm != null) dm.remove(dmId);
             } catch (Exception ignored) {}
-        } else if (activeDownloadLastBytes.containsKey(dmId)) {
-            bytesDownloaded = Math.max(bytesDownloaded, activeDownloadLastBytes.get(dmId));
         }
-
-        try {
-            if (dm != null) dm.remove(dmId);
-        } catch (Exception ignored) {}
 
         activeDownloadNames.remove(dmId);
         activeDownloadMimes.remove(dmId);
-        activeDownloadLastBytes.remove(dmId);
         activeDownloadLastMs.remove(dmId);
         activeDownloadSpeedText.remove(dmId);
         activeDownloadEtaText.remove(dmId);
         activeDownloadOffsetBytes.remove(dmId);
 
-        if (savedPartFile != null) {
-            pausedDownloadTempFiles.put(dmId, savedPartFile);
+        if (existingPart != null && existingPart.exists()) {
+            pausedDownloadTempFiles.put(dmId, existingPart);
         }
         if (bytesDownloaded > 0L) {
             pausedDownloadOffsetBytes.put(dmId, bytesDownloaded);
+            activeDownloadLastBytes.put(dmId, bytesDownloaded);
         }
         if (totalBytes > 0L) {
             activeDownloadKnownTotalBytes.put(dmId, totalBytes);
+            if (bytesDownloaded > 0L) {
+                activeDownloadPercent.put(dmId, (int) Math.min(99, (bytesDownloaded * 100L) / totalBytes));
+            }
         }
-        pausedDownloadIds.add(dmId);
         if (downloadProgressBanner != null && activeDownloadNames.isEmpty()) {
             downloadProgressBanner.setVisibility(View.GONE);
         }
-        Toast.makeText(this, "⏸ Paused at " + formatBytesReadable(bytesDownloaded) + ": " + fname, Toast.LENGTH_SHORT).show();
+        String pausedAmt = bytesDownloaded > 0L ? formatBytesReadable(bytesDownloaded) : "0 B";
+        Toast.makeText(this, "⏸ Paused at " + pausedAmt + ": " + fname, Toast.LENGTH_SHORT).show();
         refreshOpenDownloadsTabs();
     }
 
@@ -3494,13 +3519,21 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
                     while ((n = is.read(buf)) > 0) {
                         if (pausedDownloadIds.contains(syntheticId) || !activeDownloadNames.containsKey(syntheticId)) {
-                            // User paused or cancelled mid-stream
+                            // User paused or cancelled mid-stream: flush exact byte count to .part file
                             fos.flush();
                             pausedDownloadOffsetBytes.put(syntheticId, downloaded);
+                            activeDownloadLastBytes.put(syntheticId, downloaded);
+                            pausedDownloadTempFiles.put(syntheticId, partFile);
+                            if (totalSize > 0L) {
+                                activeDownloadKnownTotalBytes.put(syntheticId, totalSize);
+                                activeDownloadPercent.put(syntheticId, (int) Math.min(99, (downloaded * 100L) / totalSize));
+                            }
+                            runOnUiThread(this::refreshOpenDownloadsTabs);
                             return;
                         }
                         fos.write(buf, 0, n);
                         downloaded += n;
+                        activeDownloadLastBytes.put(syntheticId, downloaded);
                         long now = System.currentTimeMillis();
                         if (now - lastUiMs >= 600L) {
                             long dt = now - lastUiMs;
@@ -3571,12 +3604,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 activeDownloadPercent.put(syntheticId, 100);
 
                 // Update stored download entry with contentUri / filePath
+                long completedFinalSize = activeDownloadLastBytes.containsKey(syntheticId) ? activeDownloadLastBytes.get(syntheticId)
+                        : (activeDownloadKnownTotalBytes.containsKey(syntheticId) ? activeDownloadKnownTotalBytes.get(syntheticId) : 0L);
                 JSONArray arr = getDownloadsArray();
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject o = arr.optJSONObject(i);
                     if (o != null && o.optLong("dmId", -1L) == syntheticId) {
                         if (finalUri != null) o.put("contentUri", finalUri.toString());
                         if (!TextUtils.isEmpty(finalPath)) o.put("filePath", finalPath);
+                        if (completedFinalSize > 0L) o.put("sizeBytes", completedFinalSize);
                         o.put("dmId", -1L);
                         break;
                     }
@@ -9761,35 +9797,13 @@ JSONArray tbArr = new JSONArray();
             return;
         }
         try {
-            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
-            String cookies = CookieManager.getInstance().getCookie(url);
-            if (cookies != null) req.addRequestHeader("Cookie", cookies);
-            if (!TextUtils.isEmpty(userAgent)) req.addRequestHeader("User-Agent", userAgent);
-            if (!TextUtils.isEmpty(refererUrl) && refererUrl.startsWith("http")) {
-                req.addRequestHeader("Referer", refererUrl);
-            }
-            if (!TextUtils.isEmpty(mimeType) && !mimeType.contains("*")) {
-                req.setMimeType(mimeType);
-            }
-            req.setTitle(fileName);
-            req.setDescription("Downloading file...");
-            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
-            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-            if (dm != null) {
-                long dmId = dm.enqueue(req);
-                downloadBannerMinimized = false;
-                activeDownloadNames.put(dmId, fileName);
-                activeDownloadMimes.put(dmId, TextUtils.isEmpty(mimeType) ? "*/*" : mimeType);
-                activeDownloadUrls.put(dmId, url);
-                if (!TextUtils.isEmpty(userAgent)) pausedDownloadUserAgents.put(dmId, userAgent);
-                if (!TextUtils.isEmpty(refererUrl)) pausedDownloadReferers.put(dmId, refererUrl);
-                recordDownloadEntry(fileName, url, mimeType, dmId, "", "");
-                showDownloadProgressStrip("⬇ " + fileName + "  •  0%", 0, true, false);
-                Toast.makeText(this, "Downloading: " + fileName, Toast.LENGTH_SHORT).show();
-                uiHandler.removeCallbacks(downloadProgressPollRunnable);
-                uiHandler.postDelayed(downloadProgressPollRunnable, 450L);
-            }
+            File partDir = new File(getFilesDir(), "paused_parts");
+            if (!partDir.exists()) partDir.mkdirs();
+            String safePartName = "dl_" + System.currentTimeMillis() + "_" + fileName.replaceAll("[\\/:*?"<>|]", "_") + ".part";
+            File partFile = new File(partDir, safePartName);
+            downloadBannerMinimized = false;
+            Toast.makeText(this, "Downloading: " + fileName, Toast.LENGTH_SHORT).show();
+            resumeDownloadWithHttpRange(url, userAgent, mimeType, refererUrl, fileName, partFile, 0L, -1L);
         } catch (Exception e) {
             Toast.makeText(this, "Download failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
@@ -13315,7 +13329,7 @@ JSONArray tbArr = new JSONArray();
                 o.put("adFilterCss", getCosmeticCssForHost(eff));
                 o.put("stylusCss", getActiveStylusCssForHost(eff));
                 o.put("clearUrlsEnabled", extClearUrlsEnabled);
-                o.put("consentMaticEnabled", extConsentMaticEnabled);
+                o.put("consentMaticEnabled", isConsentMaticEnabledForHost(eff));
                 o.put("consentMaticMode", consentMaticMode);
                 o.put("adblockEnabled", globalAdblockEnabled && isSiteAdblockEnabled(eff) && !isHostWhitelisted(eff));
                 o.put("youtubeAdSkipEnabled", globalAdblockEnabled);
@@ -14958,7 +14972,29 @@ JSONArray tbArr = new JSONArray();
         styleBottomSheetDialog(dialog);
     }
 
+    private boolean isConsentMaticEnabledForHost(String host) {
+        if (!extConsentMaticEnabled) return false;
+        if (!TextUtils.isEmpty(host) && prefs.getBoolean("site_consent_paused_" + host, false)) {
+            return false;
+        }
+        return true;
+    }
+
+    private void unlockConsentDialogManuallyOnCurrentTab() {
+        BrowserTab tab = getCurrentTab();
+        if (tab != null && tab.webView != null) {
+            tab.webView.evaluateJavascript(
+                    "if(window.__hudConsentManualOverride){window.__hudConsentManualOverride();}",
+                    null
+            );
+            Toast.makeText(this, "Cookie dialog unlocked — tap Accept or Reject manually", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void showConsentMaticSettingsDialog() {
+        BrowserTab curTab = getCurrentTab();
+        final String curHost = curTab != null ? getEffectiveHostForTab(curTab) : "";
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(bottomSheetBg());
@@ -14972,13 +15008,31 @@ JSONArray tbArr = new JSONArray();
         title.setPadding(0, 0, 0, dp(8));
         box.addView(title);
 
-        addSwitchRow(box, "Enable Consent-O-Matic", extConsentMaticEnabled, checked -> {
+        addSwitchRow(box, "Enable Consent-O-Matic globally", extConsentMaticEnabled, checked -> {
             extConsentMaticEnabled = checked;
             prefs.edit().putBoolean("ext_consent_matic_enabled", checked).apply();
             updateBottomBarUi();
         });
 
+        if (!TextUtils.isEmpty(curHost)) {
+            boolean sitePaused = prefs.getBoolean("site_consent_paused_" + curHost, false);
+            addSwitchRow(box, "Pause Consent-O-Matic on " + curHost, sitePaused, checked -> {
+                prefs.edit().putBoolean("site_consent_paused_" + curHost, checked).apply();
+                if (checked) {
+                    unlockConsentDialogManuallyOnCurrentTab();
+                } else if (curTab != null && curTab.webView != null) {
+                    curTab.webView.reload();
+                }
+            });
+        }
+
         AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        addMenuActionRow(box, "✋ Unlock cookie dialog for manual click", cSys(), v -> {
+            returnToMenuOnClose = false;
+            dialog.dismiss();
+            unlockConsentDialogManuallyOnCurrentTab();
+        });
 
         addMenuActionRow(box, ("reject".equals(consentMaticMode) ? "✓ " : "") + "Mode: Reject all / Necessary only", cMint(), v -> {
             consentMaticMode = "reject";

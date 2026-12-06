@@ -673,9 +673,70 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 3. AUTO COOKIE-BANNER KILLER
+  // 3. AUTO COOKIE-BANNER KILLER (WITH MANUAL UNLOCK SUPPORT)
   // ---------------------------------------------------------------------------
-  if (cfg.cookieKiller && !isInternal && !isSubFrame) {
+  let hudManualCookieUnlock = false;
+
+  function unlockPageScrollAndClicks() {
+    try {
+      const htmlSt = getComputedStyle(document.documentElement);
+      if (htmlSt.overflow === 'hidden' || htmlSt.overflowY === 'hidden') {
+        document.documentElement.style.setProperty('overflow', 'auto', 'important');
+      }
+      document.documentElement.style.setProperty('pointer-events', 'auto', 'important');
+      if (document.body) {
+        const bodySt = getComputedStyle(document.body);
+        if (bodySt.overflow === 'hidden' || bodySt.overflowY === 'hidden') {
+          document.body.style.setProperty('overflow', 'auto', 'important');
+        }
+        if (bodySt.position === 'fixed') {
+          document.body.style.setProperty('position', 'static', 'important');
+        }
+        document.body.style.setProperty('pointer-events', 'auto', 'important');
+        if (document.body.hasAttribute('inert')) document.body.removeAttribute('inert');
+      }
+    } catch (e) {}
+  }
+
+  function revealAndEnableConsentDialogsForManualClick() {
+    hudManualCookieUnlock = true;
+    try {
+      const ks = document.getElementById('__hud_cookie_killer');
+      if (ks) ks.remove();
+    } catch (e) {}
+    unlockPageScrollAndClicks();
+    try {
+      const candidates = document.querySelectorAll(
+        '#onetrust-consent-sdk, #onetrust-banner-sdk, #CybotCookiebotDialog, #didomi-host, ' +
+        '.qc-cmp2-container, #qc-cmp2-main, #usercentrics-root, .fc-consent-root, ' +
+        '#cookie-law-info-bar, .cky-consent-container, .cc-window, .cc-banner, ' +
+        '[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], ' +
+        '[id*="gdpr" i], [class*="gdpr" i], [role="dialog"]'
+      );
+      candidates.forEach(function(el) {
+        if (!el) return;
+        const idCls = ((el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '')).toLowerCase();
+        if (idCls.includes('backdrop') || idCls.includes('dark-filter') || idCls.includes('underlay')) {
+          el.style.setProperty('pointer-events', 'none', 'important');
+          return;
+        }
+        el.style.setProperty('pointer-events', 'auto', 'important');
+        el.style.setProperty('visibility', 'visible', 'important');
+        el.style.setProperty('opacity', '1', 'important');
+        if (el.hasAttribute('inert')) el.removeAttribute('inert');
+        el.querySelectorAll('button, a, [role="button"], input').forEach(function(btn) {
+          btn.style.setProperty('pointer-events', 'auto', 'important');
+          btn.disabled = false;
+        });
+      });
+    } catch (e) {}
+  }
+
+  window.__hudConsentManualOverride = function() {
+    revealAndEnableConsentDialogsForManualClick();
+  };
+
+  if (cfg.cookieKiller && !cfg.consentMaticEnabled && !isInternal && !isSubFrame) {
     const cookieStyle = document.createElement('style');
     cookieStyle.id = '__hud_cookie_killer';
     cookieStyle.textContent = [
@@ -694,30 +755,15 @@
     ].join(',\n') + ' { display: none !important; visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }';
     (document.head || document.documentElement).appendChild(cookieStyle);
 
-    function unlockPageScrollOnce() {
-      try {
-        const htmlSt = getComputedStyle(document.documentElement);
-        if (htmlSt.overflow === 'hidden' || htmlSt.overflowY === 'hidden') {
-          document.documentElement.style.setProperty('overflow', 'auto', 'important');
-        }
-        if (document.body) {
-          const bodySt = getComputedStyle(document.body);
-          if (bodySt.overflow === 'hidden' || bodySt.overflowY === 'hidden') {
-            document.body.style.setProperty('overflow', 'auto', 'important');
-            document.body.style.setProperty('position', 'static', 'important');
-          }
-        }
-      } catch (e) {}
-    }
-    document.addEventListener('DOMContentLoaded', unlockPageScrollOnce, { once: true });
+    document.addEventListener('DOMContentLoaded', unlockPageScrollAndClicks, { once: true });
     window.addEventListener('load', function() {
-      unlockPageScrollOnce();
-      setTimeout(unlockPageScrollOnce, 1200);
+      unlockPageScrollAndClicks();
+      setTimeout(unlockPageScrollAndClicks, 1200);
     }, { once: true });
   }
 
   // ---------------------------------------------------------------------------
-  // 3b. CONSENT-O-MATIC AUTO-CONSENT HANDLER (LOW-OVERHEAD, ZERO REFLOW SPAM)
+  // 3b. CONSENT-O-MATIC AUTO-CONSENT HANDLER WITH AUTO-YIELD FOR MANUAL CLICK
   // ---------------------------------------------------------------------------
   if (cfg.consentMaticEnabled && !isInternal && !isSubFrame) {
     const wantAccept = cfg.consentMaticMode === 'accept';
@@ -729,7 +775,7 @@
       '#cmpwelcomebtyes', 'button[aria-label*="Accept" i]', 'button[aria-label*="Prihvati" i]'
     ] : [
       '#onetrust-reject-all-handler', '.ot-pc-refuse-all-handler',
-      '#CybotCookiebotDialogBodyLevelButtonDecline', '#CybotCookiebotDialogBodyButtonDecline',
+      '#CybotCookiebotDialogBodyLevelButtonDecline',
       '.didomi-button-reject', '[data-testid="uc-deny-all-button"]',
       '.fc-cta-do-not-consent', '.sp_choice_type_REJECT_ALL',
       '#cmpwelcomebtno', '.qc-cmp2-summary-buttons button:first-child',
@@ -742,13 +788,45 @@
     const consentContainerSel = '[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], [id*="gdpr" i], [class*="gdpr" i], [role="dialog"]';
 
     let consentDone = false;
+    let consentYielded = false;
+
+    function isAnyConsentDialogStillVisible() {
+      try {
+        const modals = document.querySelectorAll(consentContainerSel);
+        for (let i = 0; i < modals.length && i < 8; i++) {
+          const el = modals[i];
+          if (!el || el.offsetParent === null) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width >= 180 && r.height >= 80) {
+            const btns = el.querySelectorAll('button, [role="button"]');
+            if (btns.length >= 1) return true;
+          }
+        }
+      } catch (e) {}
+      return false;
+    }
+
+    function yieldConsentToUser() {
+      if (consentYielded) return;
+      consentYielded = true;
+      consentDone = true;
+      revealAndEnableConsentDialogsForManualClick();
+    }
+
     function runConsentPass(scanContainers) {
-      if (consentDone || !document.body) return;
+      if (consentDone || consentYielded || hudManualCookieUnlock || !document.body) return;
       try {
         const direct = document.querySelector(combinedSelector);
         if (direct && direct.offsetParent !== null) {
           direct.click();
           consentDone = true;
+          setTimeout(function() {
+            if (isAnyConsentDialogStillVisible()) {
+              yieldConsentToUser();
+            } else {
+              unlockPageScrollAndClicks();
+            }
+          }, 900);
           return;
         }
         if (!scanContainers) return;
@@ -761,6 +839,13 @@
             if (txt && txt.length <= 36 && consentTextRe.test(txt) && b.offsetParent !== null) {
               b.click();
               consentDone = true;
+              setTimeout(function() {
+                if (isAnyConsentDialogStillVisible()) {
+                  yieldConsentToUser();
+                } else {
+                  unlockPageScrollAndClicks();
+                }
+              }, 900);
               return;
             }
           }
@@ -774,7 +859,15 @@
     }, { once: true });
     window.addEventListener('load', function() {
       runConsentPass(true);
-      setTimeout(function() { runConsentPass(false); }, 1500);
+      setTimeout(function() {
+        if (!consentDone) {
+          yieldConsentToUser();
+        } else if (isAnyConsentDialogStillVisible()) {
+          yieldConsentToUser();
+        } else {
+          unlockPageScrollAndClicks();
+        }
+      }, 1650);
     }, { once: true });
   }
 

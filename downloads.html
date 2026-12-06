@@ -246,15 +246,23 @@
 
         var meta = document.createElement('div');
         meta.className = 'meta';
-        meta.textContent = (it.statusText || '') + (it.dateText ? ('  •  ' + it.dateText) : '');
+        var metaParts = [];
+        if (it.statusText) metaParts.push(it.statusText);
+        if (it.bytesText) metaParts.push(it.bytesText);
+        if (it.dateText) metaParts.push(it.dateText);
+        meta.textContent = metaParts.join('  •  ');
         card.appendChild(meta);
 
-        if (it.isActive) {
+        if (it.isActive || it.isPaused) {
           var spdLine = document.createElement('div');
           spdLine.className = 'speed-line';
           var parts = [ (it.percent || 0) + '%' ];
-          if (it.speedText) parts.push(it.speedText);
-          if (it.etaText) parts.push('ETA ' + it.etaText);
+          if (it.isPaused) {
+            parts.push('Paused');
+          } else {
+            parts.push(it.speedText ? it.speedText : '0 B/s');
+            parts.push('ETA ' + (it.etaText ? it.etaText : '--:--'));
+          }
           spdLine.textContent = parts.join('  •  ');
           card.appendChild(spdLine);
 
