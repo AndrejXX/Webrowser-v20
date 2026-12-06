@@ -4472,14 +4472,165 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
-    private void openMagnetLink(Uri uri) {
+    private String extractMagnetDisplayName(Uri uri) {
+        if (uri == null) return "magnet_download";
         try {
-            Intent magIntent = new Intent(Intent.ACTION_VIEW, uri);
-            magIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(magIntent);
-        } catch (Exception e) {
-            Toast.makeText(MainActivity.this, "No app found to handle magnet:// links", Toast.LENGTH_LONG).show();
-        }
+            String dn = uri.getQueryParameter("dn");
+            if (!TextUtils.isEmpty(dn)) {
+                return URLDecoder.decode(dn, "UTF-8").trim();
+            }
+            String raw = uri.toString();
+            int idx = raw.indexOf("dn=");
+            if (idx >= 0) {
+                String sub = raw.substring(idx + 3);
+                int amp = sub.indexOf('&');
+                if (amp >= 0) sub = sub.substring(0, amp);
+                String dec = URLDecoder.decode(sub.replace('+', ' '), "UTF-8").trim();
+                if (!TextUtils.isEmpty(dec)) return dec;
+            }
+            String xt = uri.getQueryParameter("xt");
+            if (!TextUtils.isEmpty(xt)) {
+                String cleanXt = xt.replaceAll("[^a-zA-Z0-9._-]", "_");
+                if (cleanXt.length() > 36) cleanXt = cleanXt.substring(0, 36);
+                return cleanXt;
+            }
+        } catch (Exception ignored) {}
+        return "magnet_download";
+    }
+
+    private void saveMagnetFileToDownloads(Uri uri) {
+        if (uri == null) return;
+        String rawMagnet = uri.toString();
+        String baseName = extractMagnetDisplayName(uri).replaceAll("[\\\\/:*?\"<>|]", "_");
+        if (TextUtils.isEmpty(baseName)) baseName = "magnet_" + System.currentTimeMillis();
+        final String fileName = baseName.toLowerCase(Locale.ROOT).endsWith(".magnet") ? baseName : (baseName + ".magnet");
+
+        bgExecutor.execute(() -> {
+            try {
+                byte[] bytes = rawMagnet.getBytes(StandardCharsets.UTF_8);
+                Uri savedUri = null;
+                String savedPath = "";
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues cv = new ContentValues();
+                    cv.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                    cv.put(MediaStore.Downloads.MIME_TYPE, "application/x-bittorrent-magnet");
+                    cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    ContentResolver cr = getContentResolver();
+                    savedUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    if (savedUri != null) {
+                        try (OutputStream os = cr.openOutputStream(savedUri)) {
+                            if (os != null) {
+                                os.write(bytes);
+                                os.flush();
+                            }
+                        }
+                    }
+                }
+                if (savedUri == null) {
+                    File pubDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                    if (!pubDir.exists()) pubDir.mkdirs();
+                    File dest = new File(pubDir, fileName);
+                    try (FileOutputStream fos = new FileOutputStream(dest)) {
+                        fos.write(bytes);
+                        fos.flush();
+                    }
+                    savedPath = dest.getAbsolutePath();
+                }
+
+                long synId = System.currentTimeMillis();
+                recordDownloadEntry(
+                        fileName,
+                        rawMagnet,
+                        "application/x-bittorrent-magnet",
+                        -1L,
+                        savedUri != null ? savedUri.toString() : "",
+                        savedPath
+                );
+                // Store size on the recorded entry
+                JSONArray arr = getDownloadsArray();
+                if (arr.length() > 0) {
+                    JSONObject last = arr.optJSONObject(arr.length() - 1);
+                    if (last != null && fileName.equals(last.optString("fileName"))) {
+                        last.put("sizeBytes", (long) bytes.length);
+                        saveDownloadsArray(arr);
+                    }
+                }
+
+                runOnUiThread(() -> {
+                    downloadBannerMinimized = false;
+                    lastCompletedDownloadId = synId;
+                    lastCompletedDownloadMime = "application/x-bittorrent-magnet";
+                    showDownloadProgressStrip("✓ Magnet saved: " + fileName, 100, false, true);
+                    Toast.makeText(MainActivity.this, "✓ Saved magnet file: " + fileName, Toast.LENGTH_LONG).show();
+                    refreshOpenDownloadsTabs();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Failed to save magnet file", Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void openMagnetLink(Uri uri) {
+        if (uri == null) return;
+        final String displayName = extractMagnetDisplayName(uri);
+        final String rawUrl = uri.toString();
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        TextView title = new TextView(this);
+        title.setText("🧲 Magnet link");
+        title.setTextColor(cMint());
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        title.setPadding(0, 0, 0, dp(4));
+        box.addView(title);
+
+        TextView tvName = new TextView(this);
+        tvName.setText(displayName);
+        tvName.setTextColor(cText());
+        tvName.setTypeface(Typeface.DEFAULT_BOLD);
+        tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        tvName.setMaxLines(2);
+        tvName.setEllipsize(TextUtils.TruncateAt.END);
+        tvName.setPadding(0, 0, 0, dp(12));
+        box.addView(tvName);
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        addMenuActionRow(box, "⬇   Download .magnet file to Downloads", cMint(), v -> {
+            dialog.dismiss();
+            saveMagnetFileToDownloads(uri);
+        });
+
+        addMenuActionRow(box, "❖   Open in torrent app", cSys(), v -> {
+            dialog.dismiss();
+            try {
+                Intent magIntent = new Intent(Intent.ACTION_VIEW, uri);
+                magIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(magIntent);
+            } catch (Exception e) {
+                Toast.makeText(MainActivity.this, "No torrent app found — .magnet file saved instead", Toast.LENGTH_SHORT).show();
+                saveMagnetFileToDownloads(uri);
+            }
+        });
+
+        addMenuActionRow(box, "🔗   Copy magnet URI", cText(), v -> {
+            dialog.dismiss();
+            copyToClipboard("Magnet link", rawUrl);
+            Toast.makeText(MainActivity.this, "Magnet link copied", Toast.LENGTH_SHORT).show();
+        });
+
+        Button btnCancel = makePillActionButton("Cancel", cSurfaceAlt(), cText());
+        btnCancel.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        cLp.setMargins(0, dp(8), 0, 0);
+        box.addView(btnCancel, cLp);
+
+        dialog.show();
+        styleBottomSheetDialog(dialog);
     }
 
     // =========================================================================
@@ -9586,6 +9737,10 @@ JSONArray tbArr = new JSONArray();
 
     private void startNativeDownload(String url, String userAgent, String contentDisposition, String mimeType, String refererUrl) {
         if (TextUtils.isEmpty(url)) return;
+        if (url.toLowerCase(Locale.ROOT).startsWith("magnet:")) {
+            saveMagnetFileToDownloads(Uri.parse(url));
+            return;
+        }
         if (url.startsWith("blob:")) {
             String hint = resolveDownloadFilename(url, contentDisposition, mimeType);
             BrowserTab t = getCurrentTab();
