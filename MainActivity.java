@@ -9799,7 +9799,7 @@ JSONArray tbArr = new JSONArray();
         try {
             File partDir = new File(getFilesDir(), "paused_parts");
             if (!partDir.exists()) partDir.mkdirs();
-            String safePartName = "dl_" + System.currentTimeMillis() + "_" + fileName.replaceAll("[\\/:*?"<>|]", "_") + ".part";
+            String safePartName = "dl_" + System.currentTimeMillis() + "_" + fileName.replaceAll("[\\\\/:*?\"<>|]", "_") + ".part";
             File partFile = new File(partDir, safePartName);
             downloadBannerMinimized = false;
             Toast.makeText(this, "Downloading: " + fileName, Toast.LENGTH_SHORT).show();
