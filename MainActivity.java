@@ -9952,7 +9952,7 @@ JSONArray tbArr = new JSONArray();
     private void startNativeDownload(String url, String userAgent, String contentDisposition, String mimeType, String refererUrl) {
         if (TextUtils.isEmpty(url)) return;
         if (url.toLowerCase(Locale.ROOT).startsWith("magnet:")) {
-            saveMagnetFileToDownloads(Uri.parse(url));
+            openMagnetLink(Uri.parse(url));
             return;
         }
         if (url.startsWith("blob:")) {
