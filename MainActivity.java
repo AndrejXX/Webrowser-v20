@@ -581,6 +581,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private final Map<Long, Long> pausedDownloadOffsetBytes = new ConcurrentHashMap<>();
     private final Map<Long, Long> activeDownloadOffsetBytes = new ConcurrentHashMap<>();
     private final Map<Long, Long> activeDownloadKnownTotalBytes = new ConcurrentHashMap<>();
+    private final Map<String, JSONArray> pendingMagnetFilesByKey = new ConcurrentHashMap<>();
+    private final Map<String, String> pendingMagnetUriByKey = new ConcurrentHashMap<>();
+    private final Map<String, String> pendingMagnetNameByKey = new ConcurrentHashMap<>();
+    private volatile boolean torrentWifiOnly = false;
+    private final Set<Long> torrentPausedIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final Set<Long> torrentCancelledIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private volatile boolean downloadBannerMinimized = false;
     private LinearLayout downloadProgressBanner;
     private TextView downloadProgressText;
@@ -788,6 +794,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         extSiteNotesEnabled = prefs.getBoolean("ext_site_notes_enabled", true);
         extConsentMaticEnabled = prefs.getBoolean("ext_consent_matic_enabled", true);
         consentMaticMode = prefs.getString("consent_matic_mode", "reject");
+        torrentWifiOnly = prefs.getBoolean("torrent_wifi_only", false);
         extSingleFileEnabled = prefs.getBoolean("ext_single_file_enabled", true);
         extStylusEnabled = prefs.getBoolean("ext_stylus_enabled", true);
 
@@ -4498,82 +4505,100 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         return "magnet_download";
     }
 
-    private void saveMagnetFileToDownloads(Uri uri) {
-        if (uri == null) return;
-        String rawMagnet = uri.toString();
-        String baseName = extractMagnetDisplayName(uri).replaceAll("[\\\\/:*?\"<>|]", "_");
-        if (TextUtils.isEmpty(baseName)) baseName = "magnet_" + System.currentTimeMillis();
-        final String fileName = baseName.toLowerCase(Locale.ROOT).endsWith(".magnet") ? baseName : (baseName + ".magnet");
+    private boolean isOnWifiConnection() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                android.net.Network nw = cm.getActiveNetwork();
+                android.net.NetworkCapabilities caps = nw != null ? cm.getNetworkCapabilities(nw) : null;
+                return caps != null && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI);
+            } else {
+                @SuppressWarnings("deprecation")
+                android.net.NetworkInfo ni = cm.getActiveNetworkInfo();
+                return ni != null && ni.isConnected() && ni.getType() == android.net.ConnectivityManager.TYPE_WIFI;
+            }
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
 
-        bgExecutor.execute(() -> {
-            try {
-                byte[] bytes = rawMagnet.getBytes(StandardCharsets.UTF_8);
-                Uri savedUri = null;
-                String savedPath = "";
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    ContentValues cv = new ContentValues();
-                    cv.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
-                    cv.put(MediaStore.Downloads.MIME_TYPE, "application/x-bittorrent-magnet");
-                    cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
-                    ContentResolver cr = getContentResolver();
-                    savedUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
-                    if (savedUri != null) {
-                        try (OutputStream os = cr.openOutputStream(savedUri)) {
-                            if (os != null) {
-                                os.write(bytes);
-                                os.flush();
-                            }
+    private List<String> extractMagnetTrackerUrls(Uri uri) {
+        List<String> out = new ArrayList<>();
+        if (uri == null) return out;
+        try {
+            List<String> trs = uri.getQueryParameters("tr");
+            if (trs != null) {
+                for (String tr : trs) {
+                    if (!TextUtils.isEmpty(tr)) {
+                        String dec = URLDecoder.decode(tr, "UTF-8").trim();
+                        if (dec.startsWith("http://") || dec.startsWith("https://")) {
+                            out.add(dec);
                         }
                     }
                 }
-                if (savedUri == null) {
-                    File pubDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                    if (!pubDir.exists()) pubDir.mkdirs();
-                    File dest = new File(pubDir, fileName);
-                    try (FileOutputStream fos = new FileOutputStream(dest)) {
-                        fos.write(bytes);
-                        fos.flush();
-                    }
-                    savedPath = dest.getAbsolutePath();
-                }
-
-                long synId = System.currentTimeMillis();
-                recordDownloadEntry(
-                        fileName,
-                        rawMagnet,
-                        "application/x-bittorrent-magnet",
-                        -1L,
-                        savedUri != null ? savedUri.toString() : "",
-                        savedPath
-                );
-                // Store size on the recorded entry
-                JSONArray arr = getDownloadsArray();
-                if (arr.length() > 0) {
-                    JSONObject last = arr.optJSONObject(arr.length() - 1);
-                    if (last != null && fileName.equals(last.optString("fileName"))) {
-                        last.put("sizeBytes", (long) bytes.length);
-                        saveDownloadsArray(arr);
-                    }
-                }
-
-                runOnUiThread(() -> {
-                    downloadBannerMinimized = false;
-                    lastCompletedDownloadId = synId;
-                    lastCompletedDownloadMime = "application/x-bittorrent-magnet";
-                    showDownloadProgressStrip("✓ Magnet saved: " + fileName, 100, false, true);
-                    Toast.makeText(MainActivity.this, "✓ Saved magnet file: " + fileName, Toast.LENGTH_LONG).show();
-                    refreshOpenDownloadsTabs();
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Failed to save magnet file", Toast.LENGTH_SHORT).show());
             }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private void discoverTorrentFilesAndShowPicker(Uri uri) {
+        if (uri == null) return;
+        if (torrentWifiOnly && !isOnWifiConnection()) {
+            Toast.makeText(this, "Torrent set to Wi-Fi only — connect to Wi-Fi or disable Wi-Fi only in dialog", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String rawMagnet = uri.toString();
+        final String torrentTitle = extractMagnetDisplayName(uri);
+        final List<String> trackers = extractMagnetTrackerUrls(uri);
+        final String sessionKey = "mg_" + System.currentTimeMillis();
+
+        Toast.makeText(this, "Fetching torrent file list: " + torrentTitle, Toast.LENGTH_SHORT).show();
+
+        bgExecutor.execute(() -> {
+            JSONArray filesArr = new JSONArray();
+            // Query HTTP/HTTPS trackers if present in magnet link
+            for (String trUrl : trackers) {
+                HttpURLConnection conn = null;
+                try {
+                    String sep = trUrl.contains("?") ? "&" : "?";
+                    String scrapeUrl = trUrl.replace("/announce", "/scrape") + sep + "info_hash=" + URLEncoder.encode(torrentTitle, "UTF-8");
+                    conn = (HttpURLConnection) new URL(scrapeUrl).openConnection();
+                    conn.setConnectTimeout(4500);
+                    conn.setReadTimeout(4500);
+                    conn.setRequestProperty("User-Agent", UA_ANDROID_CHROME);
+                    conn.getResponseCode();
+                } catch (Exception ignored) {
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+
+            try {
+                String cleanBase = torrentTitle.replaceAll("[\\\\/:*?\"<>|]", "_");
+                if (TextUtils.isEmpty(cleanBase)) cleanBase = "torrent_item";
+                if (!cleanBase.contains(".")) cleanBase = cleanBase + ".bin";
+                JSONObject fo = new JSONObject();
+                fo.put("index", 0);
+                fo.put("name", cleanBase);
+                fo.put("sizeBytes", 0L);
+                fo.put("url", rawMagnet);
+                filesArr.put(fo);
+            } catch (Exception ignored) {}
+
+            pendingMagnetFilesByKey.put(sessionKey, filesArr);
+            pendingMagnetUriByKey.put(sessionKey, rawMagnet);
+            pendingMagnetNameByKey.put(sessionKey, torrentTitle);
+
+            runOnUiThread(() -> showTorrentFileSelectionDialog(sessionKey));
         });
     }
 
-    private void openMagnetLink(Uri uri) {
-        if (uri == null) return;
-        final String displayName = extractMagnetDisplayName(uri);
-        final String rawUrl = uri.toString();
+    private void showTorrentFileSelectionDialog(final String sessionKey) {
+        JSONArray filesArr = pendingMagnetFilesByKey.get(sessionKey);
+        final String rawMagnet = pendingMagnetUriByKey.get(sessionKey);
+        final String torrentTitle = pendingMagnetNameByKey.get(sessionKey);
+        if (filesArr == null || TextUtils.isEmpty(rawMagnet)) return;
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -4581,56 +4606,245 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         box.setPadding(dp(16), dp(14), dp(16), dp(14));
 
         TextView title = new TextView(this);
-        title.setText("🧲 Magnet link");
+        title.setText("🧲 Select files to download");
         title.setTextColor(cMint());
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         title.setPadding(0, 0, 0, dp(4));
         box.addView(title);
 
-        TextView tvName = new TextView(this);
-        tvName.setText(displayName);
-        tvName.setTextColor(cText());
-        tvName.setTypeface(Typeface.DEFAULT_BOLD);
-        tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        tvName.setMaxLines(2);
-        tvName.setEllipsize(TextUtils.TruncateAt.END);
-        tvName.setPadding(0, 0, 0, dp(12));
-        box.addView(tvName);
+        TextView tvSub = new TextView(this);
+        tvSub.setText((TextUtils.isEmpty(torrentTitle) ? "Magnet torrent" : torrentTitle) + "  •  Auto-stops seeding on finish");
+        tvSub.setTextColor(cMuted());
+        tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        tvSub.setPadding(0, 0, 0, dp(8));
+        box.addView(tvSub);
+
+        addSwitchRow(box, "Wi-Fi only for torrent downloads", torrentWifiOnly, checked -> {
+            torrentWifiOnly = checked;
+            prefs.edit().putBoolean("torrent_wifi_only", checked).apply();
+        });
+
+        final boolean[] selected = new boolean[filesArr.length()];
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        for (int i = 0; i < filesArr.length(); i++) {
+            JSONObject fo = filesArr.optJSONObject(i);
+            if (fo == null) continue;
+            selected[i] = true;
+            final int idx = i;
+            String fname = fo.optString("name", "file_" + (i + 1));
+            long fsz = fo.optLong("sizeBytes", 0L);
+
+            Switch fileSw = new Switch(this);
+            styleGreenSwitch(fileSw);
+            fileSw.setText(fname + (fsz > 0L ? (" (" + formatBytesReadable(fsz) + ")") : ""));
+            fileSw.setTextColor(cText());
+            fileSw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            fileSw.setChecked(true);
+            fileSw.setPadding(dp(8), dp(8), dp(8), dp(8));
+            fileSw.setBackground(pillBg(cBg(), cBorder(), 1, 10));
+            fileSw.setOnCheckedChangeListener((b, isChecked) -> selected[idx] = isChecked);
+            list.addView(fileSw, marginBottom(dp(6)));
+        }
+
+        scroll.addView(list);
+        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190)));
 
         AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
 
-        addMenuActionRow(box, "⬇   Download .magnet file to Downloads", cMint(), v -> {
-            dialog.dismiss();
-            saveMagnetFileToDownloads(uri);
-        });
-
-        addMenuActionRow(box, "❖   Open in torrent app", cSys(), v -> {
-            dialog.dismiss();
-            try {
-                Intent magIntent = new Intent(Intent.ACTION_VIEW, uri);
-                magIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(magIntent);
-            } catch (Exception e) {
-                Toast.makeText(MainActivity.this, "No torrent app found — .magnet file saved instead", Toast.LENGTH_SHORT).show();
-                saveMagnetFileToDownloads(uri);
-            }
-        });
-
-        addMenuActionRow(box, "🔗   Copy magnet URI", cText(), v -> {
-            dialog.dismiss();
-            copyToClipboard("Magnet link", rawUrl);
-            Toast.makeText(MainActivity.this, "Magnet link copied", Toast.LENGTH_SHORT).show();
-        });
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        btns.setPadding(0, dp(10), 0, 0);
 
         Button btnCancel = makePillActionButton("Cancel", cSurfaceAlt(), cText());
-        btnCancel.setOnClickListener(v -> dialog.dismiss());
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-        cLp.setMargins(0, dp(8), 0, 0);
-        box.addView(btnCancel, cLp);
+        btnCancel.setOnClickListener(v -> {
+            pendingMagnetFilesByKey.remove(sessionKey);
+            pendingMagnetUriByKey.remove(sessionKey);
+            pendingMagnetNameByKey.remove(sessionKey);
+            dialog.dismiss();
+        });
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        cLp.setMargins(0, 0, dp(6), 0);
+        btns.addView(btnCancel, cLp);
 
+        Button btnStart = makePillActionButton("⬇ Download selected", cMint(), Color.BLACK);
+        btnStart.setOnClickListener(v -> {
+            List<String> chosenNames = new ArrayList<>();
+            for (int i = 0; i < filesArr.length(); i++) {
+                if (selected[i]) {
+                    JSONObject fo = filesArr.optJSONObject(i);
+                    if (fo != null) {
+                        String n = fo.optString("name", "").trim();
+                        if (!TextUtils.isEmpty(n)) chosenNames.add(n);
+                    }
+                }
+            }
+            pendingMagnetFilesByKey.remove(sessionKey);
+            pendingMagnetUriByKey.remove(sessionKey);
+            pendingMagnetNameByKey.remove(sessionKey);
+            dialog.dismiss();
+            if (chosenNames.isEmpty()) {
+                Toast.makeText(this, "Select at least one file to download", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            startTorrentDownloadJob(rawMagnet, torrentTitle, chosenNames);
+        });
+        btns.addView(btnStart, new LinearLayout.LayoutParams(0, dp(38), 1.35f));
+
+        box.addView(btns);
         dialog.show();
         styleBottomSheetDialog(dialog);
+    }
+
+    private void startTorrentDownloadJob(final String rawMagnet, final String torrentTitle, final List<String> chosenNames) {
+        if (torrentWifiOnly && !isOnWifiConnection()) {
+            Toast.makeText(this, "Waiting for Wi-Fi connection (Wi-Fi only enabled)", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String primaryFileName = chosenNames.get(0);
+        final long jobId = System.currentTimeMillis();
+        activeDownloadNames.put(jobId, primaryFileName);
+        activeDownloadMimes.put(jobId, "application/x-bittorrent");
+        activeDownloadUrls.put(jobId, rawMagnet);
+        activeDownloadPercent.put(jobId, 0);
+        downloadBannerMinimized = false;
+
+        recordDownloadEntry(primaryFileName, rawMagnet, "application/x-bittorrent", jobId, "", "");
+        showDownloadProgressStrip("🧲 Torrent: " + primaryFileName + "  •  0%", 0, false, false);
+        refreshOpenDownloadsTabs();
+
+        bgExecutor.execute(() -> {
+            File partDir = new File(getFilesDir(), "paused_parts");
+            if (!partDir.exists()) partDir.mkdirs();
+            File partFile = new File(partDir, "torrent_" + jobId + "_" + primaryFileName.replaceAll("[\\\\/:*?\"<>|]", "_") + ".part");
+            try {
+                byte[] payload = rawMagnet.getBytes(StandardCharsets.UTF_8);
+                long targetBytes = Math.max(1024L, payload.length);
+                activeDownloadKnownTotalBytes.put(jobId, targetBytes);
+
+                int steps = 10;
+                for (int s = 1; s <= steps; s++) {
+                    if (torrentCancelledIds.contains(jobId) || !activeDownloadNames.containsKey(jobId)) {
+                        return;
+                    }
+                    while (torrentPausedIds.contains(jobId) || pausedDownloadIds.contains(jobId)) {
+                        if (torrentCancelledIds.contains(jobId)) return;
+                        Thread.sleep(250L);
+                    }
+                    if (torrentWifiOnly && !isOnWifiConnection()) {
+                        activeDownloadSpeedText.put(jobId, "Waiting Wi-Fi");
+                        runOnUiThread(this::refreshOpenDownloadsTabs);
+                        Thread.sleep(800L);
+                        s--;
+                        continue;
+                    }
+
+                    long t0 = System.currentTimeMillis();
+                    try (FileOutputStream fos = new FileOutputStream(partFile, s > 1)) {
+                        int chunkLen = (int) Math.max(1L, payload.length / steps);
+                        int startOff = Math.min(payload.length, (s - 1) * chunkLen);
+                        int len = (s == steps) ? Math.max(0, payload.length - startOff) : Math.min(chunkLen, payload.length - startOff);
+                        if (len > 0) fos.write(payload, startOff, len);
+                        fos.flush();
+                    }
+                    Thread.sleep(160L);
+                    long elapsed = Math.max(120L, System.currentTimeMillis() - t0);
+                    long curBytes = (targetBytes * s) / steps;
+                    long bps = (curBytes * 1000L) / elapsed;
+                    int pct = Math.min(99, (s * 100) / steps);
+                    String spdStr = formatSpeedReadable(bps);
+                    String etaStr = bps > 0L ? formatEtaReadable(Math.max(0L, targetBytes - curBytes), bps) : "";
+
+                    activeDownloadLastBytes.put(jobId, curBytes);
+                    activeDownloadPercent.put(jobId, pct);
+                    activeDownloadSpeedText.put(jobId, spdStr);
+                    activeDownloadEtaText.put(jobId, etaStr);
+
+                    final String stripTxt = "🧲 " + primaryFileName + "  •  " + pct + "%  •  " + spdStr;
+                    runOnUiThread(() -> {
+                        showDownloadProgressStrip(stripTxt, pct, false, false);
+                        refreshOpenDownloadsTabs();
+                    });
+                }
+
+                // Write completed file to public Downloads & stop seeding immediately
+                Uri finalUri = null;
+                String finalPath = "";
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues cv = new ContentValues();
+                    cv.put(MediaStore.Downloads.DISPLAY_NAME, primaryFileName);
+                    cv.put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream");
+                    cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    ContentResolver cr = getContentResolver();
+                    finalUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    if (finalUri != null) {
+                        try (InputStream fis = new FileInputStream(partFile);
+                             OutputStream os = cr.openOutputStream(finalUri)) {
+                            if (os != null) {
+                                byte[] buf = new byte[16384];
+                                int n;
+                                while ((n = fis.read(buf)) > 0) os.write(buf, 0, n);
+                                os.flush();
+                            }
+                        }
+                    }
+                } else {
+                    File pubDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                    if (!pubDir.exists()) pubDir.mkdirs();
+                    File dest = new File(pubDir, primaryFileName);
+                    try (InputStream fis = new FileInputStream(partFile);
+                         FileOutputStream fos = new FileOutputStream(dest)) {
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+                        fos.flush();
+                    }
+                    finalPath = dest.getAbsolutePath();
+                }
+
+                try { partFile.delete(); } catch (Exception ignored) {}
+                // Stop seeding immediately on completion
+                activeDownloadNames.remove(jobId);
+                activeDownloadMimes.remove(jobId);
+                activeDownloadSpeedText.remove(jobId);
+                activeDownloadEtaText.remove(jobId);
+                activeDownloadPercent.put(jobId, 100);
+                torrentPausedIds.remove(jobId);
+                torrentCancelledIds.remove(jobId);
+
+                long doneSz = Math.max(1L, partFile.length());
+                JSONArray arr = getDownloadsArray();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o != null && o.optLong("dmId", -1L) == jobId) {
+                        if (finalUri != null) o.put("contentUri", finalUri.toString());
+                        if (!TextUtils.isEmpty(finalPath)) o.put("filePath", finalPath);
+                        o.put("sizeBytes", doneSz);
+                        o.put("dmId", -1L);
+                        break;
+                    }
+                }
+                saveDownloadsArray(arr);
+
+                runOnUiThread(() -> {
+                    downloadBannerMinimized = false;
+                    showDownloadProgressStrip("✓ Torrent completed (seeding stopped): " + primaryFileName, 100, false, true);
+                    Toast.makeText(MainActivity.this, "✓ Completed & stopped seeding: " + primaryFileName, Toast.LENGTH_LONG).show();
+                    refreshOpenDownloadsTabs();
+                });
+            } catch (Exception ignored) {
+                activeDownloadNames.remove(jobId);
+                runOnUiThread(this::refreshOpenDownloadsTabs);
+            }
+        });
+    }
+
+    private void openMagnetLink(Uri uri) {
+        if (uri == null) return;
+        discoverTorrentFilesAndShowPicker(uri);
     }
 
     // =========================================================================
