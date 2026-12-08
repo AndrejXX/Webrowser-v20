@@ -711,11 +711,13 @@
         '.qc-cmp2-container, #qc-cmp2-main, #usercentrics-root, .fc-consent-root, ' +
         '#cookie-law-info-bar, .cky-consent-container, .cc-window, .cc-banner, ' +
         '[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], ' +
-        '[id*="gdpr" i], [class*="gdpr" i], [role="dialog"]'
+        '[id*="gdpr" i], [class*="gdpr" i]'
       );
       candidates.forEach(function(el) {
         if (!el) return;
         const idCls = ((el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '')).toLowerCase();
+        if (/cart|kosaric|basket|drawer|sidebar|offcanvas|nav-|menu|search|login|account/i.test(idCls)) return;
+        if (el.getAttribute('aria-hidden') === 'true' && !/cookie|consent|gdpr|onetrust|didomi|cmp/i.test(idCls)) return;
         if (idCls.includes('backdrop') || idCls.includes('dark-filter') || idCls.includes('underlay')) {
           el.style.setProperty('pointer-events', 'none', 'important');
           return;
@@ -785,7 +787,7 @@
     const consentTextRe = wantAccept
       ? /^(accept all|allow all|agree|prihvati sve|dopusti sve|slažem se)$/i
       : /^(reject all|decline all|deny all|only necessary|necessary only|odbij sve|samo nužni|samo nužni kolačići|ne prihvaćam)$/i;
-    const consentContainerSel = '[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], [id*="gdpr" i], [class*="gdpr" i], [role="dialog"]';
+    const consentContainerSel = '[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], [id*="gdpr" i], [class*="gdpr" i]';
 
     let consentDone = false;
     let consentYielded = false;
@@ -3007,19 +3009,33 @@
     try {
       hit = document.elementFromPoint(clientX, clientY);
     } catch (e) {}
+    // Pierce Shadow DOM if elementFromPoint returned a shadow host
+    try {
+      var guard = 0;
+      while (hit && hit.shadowRoot && guard < 6) {
+        var inner = hit.shadowRoot.elementFromPoint(clientX, clientY);
+        if (!inner || inner === hit) break;
+        hit = inner;
+        guard++;
+      }
+    } catch (e) {}
+
     if (!hit || hit === document.body || hit === document.documentElement || isHudOwnEl(hit)) {
       // Fallback: find the smallest visible or empty placeholder block under (clientX, clientY)
-      // even if it has pointer-events:none (e.g. collapsed/empty ad slot containers on telegram.hr)
+      // including off-canvas drawers, modals, and pointer-events:none layers
       try {
         var bestBox = null;
         var bestArea = Infinity;
-        var allEls = document.querySelectorAll('div, section, aside, header, figure, ins, iframe');
+        var allEls = document.querySelectorAll('div, section, aside, header, nav, dialog, figure, ins, iframe');
         for (var i = 0; i < allEls.length; i++) {
           var cand = allEls[i];
           if (!cand || isHudOwnEl(cand) || cand === document.body || cand === document.documentElement) continue;
+          var st = window.getComputedStyle(cand);
+          if (st.display === 'none') continue;
           var r = cand.getBoundingClientRect();
-          if (r.width < 24 || r.height < 24) continue;
-          if (r.width >= window.innerWidth * 0.99 && r.height >= window.innerHeight * 0.95) continue;
+          if (r.width < 20 || r.height < 20) continue;
+          // Only skip exact full-viewport root layout wrappers if they are static
+          if (st.position === 'static' && r.width >= window.innerWidth * 0.99 && r.height >= window.innerHeight * 0.98) continue;
           if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
             var area = r.width * r.height;
             if (area < bestArea) {
