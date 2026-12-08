@@ -4574,17 +4574,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 }
             }
 
-            try {
-                String cleanBase = torrentTitle.replaceAll("[\\\\/:*?\"<>|]", "_");
-                if (TextUtils.isEmpty(cleanBase)) cleanBase = "torrent_item";
-                if (!cleanBase.contains(".")) cleanBase = cleanBase + ".bin";
-                JSONObject fo = new JSONObject();
-                fo.put("index", 0);
-                fo.put("name", cleanBase);
-                fo.put("sizeBytes", 0L);
-                fo.put("url", rawMagnet);
-                filesArr.put(fo);
-            } catch (Exception ignored) {}
+            // Do not synthesize a fake .bin payload from a magnet URI;
+            // if metadata cannot be fetched via tracker/DHT, notify user clearly.
 
             pendingMagnetFilesByKey.put(sessionKey, filesArr);
             pendingMagnetUriByKey.put(sessionKey, rawMagnet);
@@ -4598,7 +4589,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         JSONArray filesArr = pendingMagnetFilesByKey.get(sessionKey);
         final String rawMagnet = pendingMagnetUriByKey.get(sessionKey);
         final String torrentTitle = pendingMagnetNameByKey.get(sessionKey);
-        if (filesArr == null || TextUtils.isEmpty(rawMagnet)) return;
+        if (TextUtils.isEmpty(rawMagnet)) return;
+        if (filesArr == null || filesArr.length() == 0) {
+            showMagnetNoMetadataDialog(rawMagnet, torrentTitle);
+            return;
+        }
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -4840,6 +4835,57 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 runOnUiThread(this::refreshOpenDownloadsTabs);
             }
         });
+    }
+
+    private void showMagnetNoMetadataDialog(final String rawMagnet, final String torrentTitle) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        TextView title = new TextView(this);
+        title.setText("🧲 Magnet link");
+        title.setTextColor(cMint());
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        title.setPadding(0, 0, 0, dp(4));
+        box.addView(title);
+
+        TextView tvSub = new TextView(this);
+        tvSub.setText((TextUtils.isEmpty(torrentTitle) ? "Magnet URI" : torrentTitle)
+                + "\nDirect peer/metadata stream is not available in WebView without a BitTorrent client.");
+        tvSub.setTextColor(cMuted());
+        tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tvSub.setPadding(0, 0, 0, dp(10));
+        box.addView(tvSub);
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        addMenuActionRow(box, "🔗   Copy magnet link", cMint(), v -> {
+            dialog.dismiss();
+            copyToClipboard("Magnet link", rawMagnet);
+            Toast.makeText(MainActivity.this, "Magnet link copied", Toast.LENGTH_SHORT).show();
+        });
+
+        addMenuActionRow(box, "❖   Open in external torrent app", cSys(), v -> {
+            dialog.dismiss();
+            try {
+                Intent ext = new Intent(Intent.ACTION_VIEW, Uri.parse(rawMagnet));
+                ext.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(ext);
+            } catch (Exception e) {
+                Toast.makeText(MainActivity.this, "No torrent client app installed on device", Toast.LENGTH_LONG).show();
+            }
+        });
+
+        Button btnClose = makePillActionButton("Close", cSurfaceAlt(), cText());
+        btnClose.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        cLp.setMargins(0, dp(8), 0, 0);
+        box.addView(btnClose, cLp);
+
+        dialog.show();
+        styleBottomSheetDialog(dialog);
     }
 
     private void openMagnetLink(Uri uri) {

@@ -4490,3 +4490,55 @@
   })();
 
 })();
+
+
+(function(){
+  function hudUnstickCmpModal(){
+    try{
+      var host = (location.hostname || '').toLowerCase();
+      var txt = (document.body && document.body.innerText) ? document.body.innerText : '';
+      if(txt.indexOf('We Care About Your Privacy') === -1 && host.indexOf('seriouseats.com') === -1) return;
+      var btns = Array.prototype.slice.call(document.querySelectorAll('button, [role="button"], a'));
+      var rejectBtn = btns.find(function(b){
+        var t = (b.innerText || b.textContent || '').trim().toLowerCase();
+        return t === 'reject all' || t === 'decline all' || t === 'do not sell';
+      });
+      var acceptBtn = btns.find(function(b){
+        var t = (b.innerText || b.textContent || '').trim().toLowerCase();
+        return t === 'accept all' || t === 'agree';
+      });
+      var target = rejectBtn || acceptBtn;
+      if(target && !target.dataset.hudCmpClicked){
+        target.dataset.hudCmpClicked = '1';
+        target.click();
+      }
+      // Remove/hide stuck full-screen privacy backdrops & unlock scroll/pointer-events
+      var all = document.querySelectorAll('div, section, aside, dialog, [class*="consent"], [class*="privacy"], [id*="onetrust"], [id*="sp_message"]');
+      for(var i=0;i<all.length;i++){
+        var el = all[i];
+        var st = window.getComputedStyle(el);
+        var r = el.getBoundingClientRect();
+        var isFullOverlay = (st.position === 'fixed' || st.position === 'sticky') && r.width > window.innerWidth * 0.75 && r.height > window.innerHeight * 0.65;
+        if(isFullOverlay){
+          el.style.setProperty('display', 'none', 'important');
+          el.style.setProperty('pointer-events', 'none', 'important');
+        }
+      }
+      document.documentElement.style.setProperty('overflow', 'auto', 'important');
+      document.documentElement.style.setProperty('overflow-y', 'auto', 'important');
+      document.documentElement.style.setProperty('position', 'static', 'important');
+      if(document.body){
+        document.body.style.setProperty('overflow', 'auto', 'important');
+        document.body.style.setProperty('overflow-y', 'auto', 'important');
+        document.body.style.setProperty('position', 'static', 'important');
+        document.body.style.setProperty('pointer-events', 'auto', 'important');
+      }
+    }catch(e){}
+  }
+  if(document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', function(){ setTimeout(hudUnstickCmpModal, 400); });
+  }else{
+    setTimeout(hudUnstickCmpModal, 400);
+  }
+  setInterval(hudUnstickCmpModal, 1800);
+})();
