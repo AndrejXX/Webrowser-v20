@@ -6832,8 +6832,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private static boolean isSafeCosmeticSelector(String selector) {
-        if (TextUtils.isEmpty(selector) || selector.length() > 140) return false;
-        if (selector.contains(":has(") || selector.contains(":-abp-") || selector.contains("+js(")
+        if (TextUtils.isEmpty(selector) || selector.length() > 160) return false;
+        if (selector.contains(":-abp-") || selector.contains("+js(")
                 || selector.contains(":xpath(") || selector.contains(":matches-css(") || selector.indexOf(123) >= 0) {
             return false;
         }
@@ -7041,7 +7041,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         return low.contains("/pagead/") || low.contains("/gampad/")
                 || low.contains("/pcs/activeview") || low.contains("/safeframe/")
                 || low.contains("/adserver/") || low.contains("/doubleclick/")
-                || low.contains("/adsystem/") || low.contains("/prebid");
+                || low.contains("/adsystem/") || low.contains("/prebid")
+                || low.contains("/gpt/pubads") || low.contains("googlesyndication.com/sodar")
+                || low.contains("/adunit/") || low.contains("/ad-slot/")
+                || low.contains("/nativead") || low.contains("/sponsored-widget")
+                || low.contains("ad-delivery") || low.contains("ad_delivery")
+                || low.contains("criteo.com/delivery") || low.contains("taboola.com/libtrc")
+                || low.contains("outbrain.com/widgets") || low.contains("mgid.com/");
     }
 
     private JSONArray getCosmeticCssForHost(String host) {

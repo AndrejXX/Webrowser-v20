@@ -4542,3 +4542,107 @@
   }
   setInterval(hudUnstickCmpModal, 1800);
 })();
+
+
+(function(){
+  if (window.__hudNativeAdCleanerInstalled) return;
+  window.__hudNativeAdCleanerInstalled = true;
+
+  function hudCleanNativeAndStickyAds(){
+    try {
+      if (location.protocol === 'file:') return;
+      var adEnabled = true;
+      try {
+        if (window.HudBridge && typeof window.HudBridge.isAdblockActiveForPage === 'function') {
+          adEnabled = !!window.HudBridge.isAdblockActiveForPage();
+        }
+      } catch (e) {}
+      if (!adEnabled) return;
+
+      // 1. Hide standard ad containers, Google GPT slots, SafeFrames & sticky bottom ad wrappers
+      var staticSel = [
+        'ins.adsbygoogle',
+        'div[id^="div-gpt-ad"]',
+        'div[id^="google_ads_iframe"]',
+        'iframe[id^="google_ads_iframe"]',
+        'iframe[src*="safeframe.googlesyndication.com"]',
+        'iframe[src*="doubleclick.net"]',
+        '[data-google-query-id]',
+        '[data-ad-slot]',
+        '[data-ad-unit]',
+        '.adsbygoogle',
+        '.sticky-ad',
+        '.ad-sticky',
+        '.bottom-ad-banner',
+        '[class*="sticky-ad"]',
+        '[id*="sticky-ad"]'
+      ].join(',');
+
+      var nodes = document.querySelectorAll(staticSel);
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (el && !el.dataset.hudAdHidden) {
+          el.dataset.hudAdHidden = '1';
+          el.style.setProperty('display', 'none', 'important');
+          el.style.setProperty('visibility', 'hidden', 'important');
+          el.style.setProperty('height', '0px', 'important');
+          el.style.setProperty('min-height', '0px', 'important');
+        }
+      }
+
+      // 2. Detect native/carousel ad cards (e.g., Temu / AdChoices / "Kupite odmah" / "Shop now" + adchoices badge)
+      var adChoiceLinks = document.querySelectorAll(
+        'a[href*="adssettings.google.com"], a[href*="doubleclick.net"], a[href*="googleadservices.com"], ' +
+        'a[href*="temu.com"], a[aria-label*="AdChoices"], [title*="AdChoices"], [alt*="AdChoices"]'
+      );
+      for (var j = 0; j < adChoiceLinks.length; j++) {
+        var link = adChoiceLinks[j];
+        // Walk up to find the enclosing ad card or fixed/sticky banner container (bounded so we never hide body/main)
+        var cur = link;
+        var targetBox = null;
+        for (var depth = 0; depth < 8 && cur && cur !== document.body && cur !== document.documentElement; depth++) {
+          var tag = (cur.tagName || '').toLowerCase();
+          if (tag === 'article' || tag === 'main') break;
+          var st = window.getComputedStyle(cur);
+          var rect = cur.getBoundingClientRect();
+          if (rect.width > 180 && rect.height > 80 && rect.height < window.innerHeight * 0.78) {
+            if (st.position === 'fixed' || st.position === 'sticky' ||
+                cur.hasAttribute('data-google-query-id') ||
+                /ad|banner|sponsor|promo|widget|slot|dfp|gpt|outbrain|taboola|criteo/i.test((cur.id || '') + ' ' + (cur.className || ''))) {
+              targetBox = cur;
+            } else if (!targetBox && depth >= 2) {
+              targetBox = cur;
+            }
+          }
+          cur = cur.parentElement;
+        }
+        if (targetBox && !targetBox.dataset.hudAdHidden) {
+          targetBox.dataset.hudAdHidden = '1';
+          targetBox.style.setProperty('display', 'none', 'important');
+          targetBox.style.setProperty('visibility', 'hidden', 'important');
+          targetBox.style.setProperty('height', '0px', 'important');
+        }
+      }
+    } catch (e) {}
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function(){ setTimeout(hudCleanNativeAndStickyAds, 350); });
+  } else {
+    setTimeout(hudCleanNativeAndStickyAds, 350);
+  }
+  setTimeout(hudCleanNativeAndStickyAds, 1200);
+  setTimeout(hudCleanNativeAndStickyAds, 2800);
+
+  var obsTimer = null;
+  var mo = new MutationObserver(function(){
+    if (obsTimer) return;
+    obsTimer = setTimeout(function(){
+      obsTimer = null;
+      hudCleanNativeAndStickyAds();
+    }, 450);
+  });
+  if (document.documentElement) {
+    mo.observe(document.documentElement, { childList: true, subtree: true });
+  }
+})();
