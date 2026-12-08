@@ -4729,3 +4729,70 @@
   setTimeout(collapseEmptyAdPlaceholders, 1300);
   setTimeout(collapseEmptyAdPlaceholders, 3000);
 })();
+
+
+(function(){
+  if (window.__hudBottomPromoCleanerInstalled) return;
+  window.__hudBottomPromoCleanerInstalled = true;
+
+  function hudCleanFloatingAndBottomBanners() {
+    try {
+      if (location.protocol === 'file:') return;
+      var adEnabled = true;
+      try {
+        if (window.HudBridge && typeof window.HudBridge.isAdblockActiveForPage === 'function') {
+          adEnabled = !!window.HudBridge.isAdblockActiveForPage();
+        }
+      } catch (e) {}
+      if (!adEnabled) return;
+
+      var vw = Math.max(240, window.innerWidth || document.documentElement.clientWidth || 360);
+      var vh = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 640);
+
+      // Scan fixed / sticky elements near bottom of viewport (common for floating guide pills & bottom banners)
+      var all = document.querySelectorAll('div, section, aside, footer, a');
+      for (var i = 0; i < all.length; i++) {
+        var el = all[i];
+        if (!el || el.dataset.hudBottomBannerHidden) continue;
+        if (el.id === '__hud_picker_bar' || (el.closest && el.closest('#__hud_picker_bar'))) continue;
+        var tag = (el.tagName || '').toLowerCase();
+        if (tag === 'body' || tag === 'html' || tag === 'main' || tag === 'article') continue;
+
+        var st = window.getComputedStyle(el);
+        if (st.position !== 'fixed' && st.position !== 'sticky') continue;
+
+        var r = el.getBoundingClientRect();
+        // Exclude full-screen modals/drawers and main bottom/top browser chrome
+        if (r.width < 120 || r.height < 28 || r.height > vh * 0.45) continue;
+
+        var nearBottom = (r.bottom >= vh - 96) || (r.top >= vh * 0.62);
+        if (!nearBottom) continue;
+
+        var txt = ((el.innerText || el.textContent || '') + '').trim();
+        var clsAndId = ((el.id || '') + ' ' + (el.className || '')).toLowerCase();
+        var hasCloseBtn = Boolean(el.querySelector('button[aria-label*="close" i], button[class*="close" i], [class*="close-btn" i], [class*="dismiss" i]'))
+                          || /(?:^|\s|×|✕|✖|x)(?=\s|$)/i.test(txt.split('\n')[0] || '');
+
+        var isPromoOrAdText = /gastronomski vodič|sponzorirano|oglas|reklama|promo|sponsored|adchoices|kupite odmah/i.test(txt)
+                              || /banner|promo|ad-|ads|sticky|floating|popup|modal|guide|vodic/i.test(clsAndId);
+
+        if (isPromoOrAdText || (hasCloseBtn && r.height < 160)) {
+          el.dataset.hudBottomBannerHidden = '1';
+          el.style.setProperty('display', 'none', 'important');
+          el.style.setProperty('visibility', 'hidden', 'important');
+          el.style.setProperty('opacity', '0', 'important');
+          el.style.setProperty('pointer-events', 'none', 'important');
+        }
+      }
+    } catch (e) {}
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function(){ setTimeout(hudCleanFloatingAndBottomBanners, 300); });
+  } else {
+    setTimeout(hudCleanFloatingAndBottomBanners, 300);
+  }
+  setTimeout(hudCleanFloatingAndBottomBanners, 1000);
+  setTimeout(hudCleanFloatingAndBottomBanners, 2500);
+  setInterval(hudCleanFloatingAndBottomBanners, 2200);
+})();
