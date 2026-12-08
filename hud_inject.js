@@ -3007,6 +3007,30 @@
     try {
       hit = document.elementFromPoint(clientX, clientY);
     } catch (e) {}
+    if (!hit || hit === document.body || hit === document.documentElement || isHudOwnEl(hit)) {
+      // Fallback: find the smallest visible or empty placeholder block under (clientX, clientY)
+      // even if it has pointer-events:none (e.g. collapsed/empty ad slot containers on telegram.hr)
+      try {
+        var bestBox = null;
+        var bestArea = Infinity;
+        var allEls = document.querySelectorAll('div, section, aside, header, figure, ins, iframe');
+        for (var i = 0; i < allEls.length; i++) {
+          var cand = allEls[i];
+          if (!cand || isHudOwnEl(cand) || cand === document.body || cand === document.documentElement) continue;
+          var r = cand.getBoundingClientRect();
+          if (r.width < 24 || r.height < 24) continue;
+          if (r.width >= window.innerWidth * 0.99 && r.height >= window.innerHeight * 0.95) continue;
+          if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+            var area = r.width * r.height;
+            if (area < bestArea) {
+              bestArea = area;
+              bestBox = cand;
+            }
+          }
+        }
+        if (bestBox) hit = bestBox;
+      } catch (e) {}
+    }
     if (hit && !isHudOwnEl(hit) && hit !== document.body && hit !== document.documentElement) {
       pickedEl = hit;
       updatePickerHighlight();
@@ -4645,4 +4669,63 @@
   if (document.documentElement) {
     mo.observe(document.documentElement, { childList: true, subtree: true });
   }
+})();
+
+
+(function(){
+  if (window.__hudEmptyAdCollapserInstalled) return;
+  window.__hudEmptyAdCollapserInstalled = true;
+
+  function collapseEmptyAdPlaceholders() {
+    try {
+      if (location.protocol === 'file:') return;
+      var adEnabled = true;
+      try {
+        if (window.HudBridge && typeof window.HudBridge.isAdblockActiveForPage === 'function') {
+          adEnabled = !!window.HudBridge.isAdblockActiveForPage();
+        }
+      } catch (e) {}
+      if (!adEnabled) return;
+
+      // Collapse reserved ad wrappers (billboard, dfp, banner, oglas, ad-container) that have no visible text/images
+      var adContainers = document.querySelectorAll(
+        '[id*="billboard"], [class*="billboard"], [id*="dfp"], [class*="dfp"], ' +
+        '[id*="oglas"], [class*="oglas"], [id*="ad-slot"], [class*="ad-slot"], ' +
+        '[id*="ad-wrap"], [class*="ad-wrap"], [id*="ad-banner"], [class*="ad-banner"], ' +
+        '[id*="banner-ad"], [class*="banner-ad"], [data-ad], [data-dfp], [data-slot]'
+      );
+      for (var i = 0; i < adContainers.length; i++) {
+        var el = adContainers[i];
+        if (!el || el.dataset.hudEmptyCollapsed) continue;
+        var tag = (el.tagName || '').toLowerCase();
+        if (tag === 'body' || tag === 'html' || tag === 'main' || tag === 'article') continue;
+        var rect = el.getBoundingClientRect();
+        if (rect.height < 40) continue;
+        var textLen = (el.innerText || '').trim().length;
+        var visibleImgs = 0;
+        var imgs = el.querySelectorAll('img, video, canvas');
+        for (var k = 0; k < imgs.length; k++) {
+          var ir = imgs[k].getBoundingClientRect();
+          if (ir.width > 20 && ir.height > 20) visibleImgs++;
+        }
+        // If container has no meaningful text and no visible media, it is an empty blocked ad placeholder
+        if (textLen < 8 && visibleImgs === 0) {
+          el.dataset.hudEmptyCollapsed = '1';
+          el.style.setProperty('display', 'none', 'important');
+          el.style.setProperty('height', '0px', 'important');
+          el.style.setProperty('min-height', '0px', 'important');
+          el.style.setProperty('margin', '0px', 'important');
+          el.style.setProperty('padding', '0px', 'important');
+        }
+      }
+    } catch (e) {}
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function(){ setTimeout(collapseEmptyAdPlaceholders, 400); });
+  } else {
+    setTimeout(collapseEmptyAdPlaceholders, 400);
+  }
+  setTimeout(collapseEmptyAdPlaceholders, 1300);
+  setTimeout(collapseEmptyAdPlaceholders, 3000);
 })();

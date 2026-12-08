@@ -217,13 +217,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private static final AdFilterDef[] AD_FILTERS = new AdFilterDef[] {
             new AdFilterDef("user", "User filter", "", true, "USER"),
+            new AdFilterDef("adguard_base", "AdGuard Base filter", "https://filters.adtidy.org/android/filters/2_optimized.txt", false, "AG"),
             new AdFilterDef("easylist", "EasyList", "https://easylist.to/easylist/easylist.txt", false, "ABP"),
-            new AdFilterDef("annoyances", "Annoyances filter", "https://filters.adtidy.org/android/filters/14_optimized.txt", false, "AG"),
-            new AdFilterDef("experimental", "Experimental filter", "https://filters.adtidy.org/android/filters/5_optimized.txt", false, "AG"),
-            new AdFilterDef("unblock_search", "Filter unblocking search ads and self-promotion", "https://filters.adtidy.org/android/filters/10_optimized.txt", false, "AG"),
-            new AdFilterDef("mobile_ads", "Mobile ads filter", "https://filters.adtidy.org/android/filters/11_optimized.txt", false, "AG"),
-            new AdFilterDef("social", "Social media filter", "https://filters.adtidy.org/android/filters/4_optimized.txt", false, "AG"),
-            new AdFilterDef("tracking", "Tracking Protection filter", "https://filters.adtidy.org/android/filters/3_optimized.txt", false, "AG")
+            new AdFilterDef("mobile_ads", "AdGuard Mobile Ads filter", "https://filters.adtidy.org/android/filters/11_optimized.txt", false, "AG"),
+            new AdFilterDef("annoyances", "AdGuard Annoyances filter", "https://filters.adtidy.org/android/filters/14_optimized.txt", false, "AG"),
+            new AdFilterDef("tracking", "AdGuard Tracking Protection filter", "https://filters.adtidy.org/android/filters/3_optimized.txt", false, "AG"),
+            new AdFilterDef("social", "AdGuard Social Media filter", "https://filters.adtidy.org/android/filters/4_optimized.txt", false, "AG"),
+            new AdFilterDef("experimental", "AdGuard Experimental filter", "https://filters.adtidy.org/android/filters/5_optimized.txt", false, "AG"),
+            new AdFilterDef("adguard_dns", "AdGuard DNS filter", "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt", false, "AG"),
+            new AdFilterDef("unblock_search", "Filter unblocking search ads and self-promotion", "https://filters.adtidy.org/android/filters/10_optimized.txt", false, "AG")
     };
 
     private static final Set<String> ANTI_ADBLOCK_SAFELIST = new HashSet<>(Arrays.asList(
@@ -810,7 +812,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         loadCompiledAdFilterCacheSync();
         rebuildAdFilterIndexAsync(this::pushCosmeticCssToOpenTabs);
         registerDownloadCompleteReceiver();
-        uiHandler.postDelayed(this::maybeAutoUpdateAdFilters, 9000L);
+        uiHandler.postDelayed(this::maybeAutoUpdateAdFilters, 1500L);
 
         TimerForegroundService.sAppInForeground = true;
         TimerForegroundService.setUiListener(this);
@@ -6569,11 +6571,16 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private void maybeAutoUpdateAdFilters() {
+        long agBaseTs = prefs.getLong("adfilter_updated_adguard_base", 0L);
+        if (agBaseTs == 0L) {
+            updateAllAdFiltersAsync(false, this::pushCosmeticCssToOpenTabs);
+            return;
+        }
         if (!adblockAutoUpdate) return;
         long lastGlobal = prefs.getLong("adfilter_last_auto_update", 0L);
         long now = System.currentTimeMillis();
         if (now - lastGlobal >= AUTO_UPDATE_INTERVAL_MS) {
-            updateAllAdFiltersAsync(false, null);
+            updateAllAdFiltersAsync(false, this::pushCosmeticCssToOpenTabs);
         }
     }
 
