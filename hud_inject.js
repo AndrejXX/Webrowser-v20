@@ -4796,3 +4796,99 @@
   setTimeout(hudCleanFloatingAndBottomBanners, 2500);
   setInterval(hudCleanFloatingAndBottomBanners, 2200);
 })();
+
+
+(function(){
+  if (window.__hudAdIntentsCleanerInstalled) return;
+  window.__hudAdIntentsCleanerInstalled = true;
+
+  function hudCleanInlineAdIntents() {
+    try {
+      if (location.protocol === 'file:') return;
+      var adEnabled = true;
+      try {
+        if (window.HudBridge && typeof window.HudBridge.isAdblockActiveForPage === 'function') {
+          adEnabled = !!window.HudBridge.isAdblockActiveForPage();
+        }
+      } catch (e) {}
+      if (!adEnabled) return;
+
+      // 1. Google AdSense Auto Ads "Ad Intents" (blue pill chips like "Rezervacija restorana" & dotted underlined inline links)
+      var intentSelectors = [
+        '.google-anno',
+        '.google-anno-t',
+        '.google-anno-v',
+        '[class*="google-anno"]',
+        '[id*="google-anno"]',
+        'ins.adsbygoogle-noablate',
+        '.google-auto-placed',
+        '[data-ad-client]',
+        '[data-ad-slot]',
+        '[data-google-av-cxn]',
+        '[data-vignette-loaded]',
+        'a[href*="/aclk?"]',
+        'a[href*="googleadservices.com/pagead/aclk"]',
+        'a[href*="doubleclick.net/pcs/click"]'
+      ].join(',');
+
+      var els = document.querySelectorAll(intentSelectors);
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (!el || el.dataset.hudIntentCleaned) continue;
+        el.dataset.hudIntentCleaned = '1';
+        var tag = (el.tagName || '').toLowerCase();
+        // If it is a dotted underlined inline word in article text (like "restoranima"), unwrap it to plain text instead of deleting the word!
+        if ((tag === 'a' || tag === 'span') && el.className && /google-anno/i.test(String(el.className))) {
+          var isPillChip = el.querySelector('svg, img') || el.offsetHeight >= 24 && window.getComputedStyle(el).borderRadius !== '0px';
+          if (isPillChip) {
+            el.style.setProperty('display', 'none', 'important');
+          } else {
+            var txtNode = document.createTextNode(el.textContent || '');
+            if (el.parentNode) el.parentNode.replaceChild(txtNode, el);
+          }
+        } else {
+          el.style.setProperty('display', 'none', 'important');
+          el.style.setProperty('visibility', 'hidden', 'important');
+        }
+      }
+
+      // 2. Fallback: catch standalone pill chips injected inside paragraphs (e.g. "Rezervacija restorana" with an inline SVG/icon and rounded blue background)
+      var inlineChips = document.querySelectorAll('p a, p span, p button, article a, article button');
+      for (var j = 0; j < inlineChips.length; j++) {
+        var chip = inlineChips[j];
+        if (!chip || chip.dataset.hudIntentCleaned) continue;
+        var t = (chip.textContent || '').trim();
+        if (!t || t.length > 48) continue;
+        var st = window.getComputedStyle(chip);
+        var bg = st.backgroundColor || '';
+        var br = parseFloat(st.borderRadius) || 0;
+        var hasSvg = Boolean(chip.querySelector('svg'));
+        var isAdIntentPhrase = /^(rezervacija restorana|saznaj više|pogledaj ponudu|kupi odmah|rezerviraj|narudžba|dostava hrane)$/i.test(t);
+        if ((hasSvg && br >= 8 && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') || isAdIntentPhrase) {
+          chip.dataset.hudIntentCleaned = '1';
+          chip.style.setProperty('display', 'none', 'important');
+        }
+      }
+    } catch (e) {}
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function(){ setTimeout(hudCleanInlineAdIntents, 350); });
+  } else {
+    setTimeout(hudCleanInlineAdIntents, 350);
+  }
+  setTimeout(hudCleanInlineAdIntents, 1100);
+  setTimeout(hudCleanInlineAdIntents, 2400);
+
+  var moTimer = null;
+  var mo = new MutationObserver(function(){
+    if (moTimer) return;
+    moTimer = setTimeout(function(){
+      moTimer = null;
+      hudCleanInlineAdIntents();
+    }, 400);
+  });
+  if (document.documentElement) {
+    mo.observe(document.documentElement, { childList: true, subtree: true });
+  }
+})();
