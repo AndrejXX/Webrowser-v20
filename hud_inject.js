@@ -4908,3 +4908,68 @@
     mo.observe(document.documentElement, { childList: true, subtree: true });
   }
 })();
+
+
+(function(){
+  if (window.__hudPodcastCardFixInstalled) return;
+  window.__hudPodcastCardFixInstalled = true;
+
+  function hudFixPodcastAndBrokenArt(){
+    try {
+      if (location.protocol === 'file:') return;
+      var host = (location.hostname || '').toLowerCase();
+      if (host.indexOf('telegram.hr') === -1) return;
+
+      // 1. Hide broken/unloaded artwork images whose alt text wraps narrowly or fails to load
+      var imgs = document.querySelectorAll('img');
+      for (var i = 0; i < imgs.length; i++) {
+        var im = imgs[i];
+        if (!im || im.dataset.hudArtFixed) continue;
+        var alt = (im.getAttribute('alt') || '').trim();
+        var r = im.getBoundingClientRect();
+        var broken = (im.complete && im.naturalWidth === 0) || (!im.src && alt.length > 10);
+        if (broken && (/artwork/i.test(alt) || (r.width > 0 && r.width < 95 && r.height > 90))) {
+          im.dataset.hudArtFixed = '1';
+          im.style.setProperty('display', 'none', 'important');
+        }
+      }
+
+      // 2. Ensure podcast/episode cards have readable dark contrast & clean layout
+      var all = document.querySelectorAll('div, section, article, aside');
+      for (var j = 0; j < all.length; j++) {
+        var el = all[j];
+        if (!el || el.dataset.hudPodcastFixed) continue;
+        var txt = (el.innerText || '').trim();
+        if (txt.indexOf('EPISODE') !== -1 && txt.length < 400) {
+          var st = window.getComputedStyle(el);
+          var bg = st.backgroundColor || '';
+          // If card has a bright/light background (e.g. beige/cream) while text is light/unreadable
+          var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+          if (m) {
+            var lum = 0.299 * parseInt(m[1], 10) + 0.587 * parseInt(m[2], 10) + 0.114 * parseInt(m[3], 10);
+            if (lum > 180) {
+              el.dataset.hudPodcastFixed = '1';
+              el.style.setProperty('background-color', '#1c1f24', 'important');
+              el.style.setProperty('color', '#e5e7eb', 'important');
+              el.style.setProperty('border-color', '#343841', 'important');
+              var kids = el.querySelectorAll('*');
+              for (var k = 0; k < kids.length; k++) {
+                var kd = kids[k];
+                kd.style.setProperty('color', '#e5e7eb', 'important');
+                kd.style.setProperty('max-width', '100%', 'important');
+              }
+            }
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function(){ setTimeout(hudFixPodcastAndBrokenArt, 350); });
+  } else {
+    setTimeout(hudFixPodcastAndBrokenArt, 350);
+  }
+  setTimeout(hudFixPodcastAndBrokenArt, 1200);
+  setTimeout(hudFixPodcastAndBrokenArt, 2600);
+})();
