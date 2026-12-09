@@ -397,8 +397,7 @@ public class MainActivity extends AppCompatActivity {
 
         String configJs = String.format(
                 Locale.US,
-                "window.__HUD_CFG__ = { chromeMode: %b, darken: %b, consent: %b, adblock: %b, host: '%s' };
-",
+                "window.__HUD_CFG__ = { chromeMode: %b, darken: %b, consent: %b, adblock: %b, host: '%s' };\n",
                 chromeMode, darken, consent, adblock, host.replace("'", "")
         );
         view.evaluateJavascript(configJs + lastInjectScript, null);
