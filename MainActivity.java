@@ -2485,8 +2485,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 tile.setClickable(true);
                 tile.setFocusable(true);
                 tile.setOnClickListener(v -> {
-                    dismissUrlOverlayPanel();
-                    navigateCurrentTab(url);
+                    final String destUrl = url;
+                    navigateCurrentTab(destUrl);
+                    v.post(this::dismissUrlOverlayPanel);
                 });
                 tile.setOnLongClickListener(v -> {
                     dismissUrlOverlayPanel();
@@ -5575,9 +5576,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         setBottomBarAutoHidden(false);
         hidePageDarkCover(0L);
         if (!BUILTIN_HOME_URL.equals(finalUrl)) {
+            tab.url = finalUrl;
             if (progressBar != null) {
                 progressBar.setVisibility(View.VISIBLE);
-                progressBar.setProgress(12);
+                progressBar.setProgress(18);
             }
             if (urlInput != null && !urlInput.hasFocus()) {
                 suppressAutocomplete = true;
@@ -5585,8 +5587,19 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 suppressAutocomplete = false;
             }
         }
-        applyPerSiteSettingsBeforeLoad(tab, extractHost(finalUrl));
-        tab.webView.loadUrl(finalUrl);
+        final String targetUrl = finalUrl;
+        final String targetHost = extractHost(targetUrl);
+        if (tab.webView != null) {
+            try { tab.webView.onResume(); } catch (Exception ignored) {}
+            tab.webView.post(() -> {
+                try {
+                    if (tab.webView != null && !isFinishing() && !isDestroyed()) {
+                        applyPerSiteSettingsBeforeLoad(tab, targetHost);
+                        tab.webView.loadUrl(targetUrl);
+                    }
+                } catch (Exception ignored) {}
+            });
+        }
     }
 
     private String normalizeInputToUrl(String raw) {
