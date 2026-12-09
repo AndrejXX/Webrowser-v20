@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HUD Browser UI</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      pointer-events: none;
+    }
+
+    /* Bottom HUD Dock */
+    .hud-dock {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: #14171a;
+      border-top: 1px solid #262b31;
+      padding: 8px 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      pointer-events: auto;
+      z-index: 20;
+    }
+
+    /* Download Notification Banner */
+    .dl-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #1c2126;
+      border: 1px solid #2f3740;
+      border-radius: 12px;
+      padding: 7px 10px;
+      font-size: 13px;
+    }
+    .dl-banner.visible { display: flex; }
+    .dl-text {
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 600;
+      color: #e2e8f0;
+    }
+    .dl-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .dl-chip {
+      background: #283038;
+      color: #f8fafc;
+      border: 1px solid #3a444f;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    /* Navigation Row */
+    .nav-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .nav-icon-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      border: none;
+      background: transparent;
+      color: #e2e8f0;
+      font-size: 18px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .nav-icon-btn:active { background: #23282e; }
+
+    .url-form {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      background: #1e2328;
+      border: 1px solid #323942;
+      border-radius: 999px;
+      padding: 0 12px;
+      height: 38px;
+    }
+    .url-form.chrome-mode-active {
+      border-color: #38bdf8;
+    }
+    .url-input {
+      width: 100%;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: #f8fafc;
+      font-size: 14px;
+    }
+    .chrome-dot {
+      display: none;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #38bdf8;
+      margin-right: 7px;
+      flex-shrink: 0;
+    }
+    .url-form.chrome-mode-active .chrome-dot { display: inline-block; }
+
+    /* Settings Drawer */
+    .settings-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+      pointer-events: auto;
+      z-index: 50;
+    }
+    .settings-backdrop.open { display: flex; }
+    .settings-sheet {
+      width: 100%;
+      max-width: 520px;
+      background: #161a1e;
+      border-top: 1px solid #2d343d;
+      border-radius: 22px 22px 0 0;
+      padding: 18px 16px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-height: 84vh;
+      overflow-y: auto;
+    }
+    .sheet-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sheet-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 800;
+    }
+    .close-btn {
+      background: #232930;
+      color: #e2e8f0;
+      border: 1px solid #353e48;
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .setting-card {
+      background: #1d2228;
+      border: 1px solid #2c333d;
+      border-radius: 16px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .setting-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .setting-name {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    .setting-desc {
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .switch {
+      position: relative;
+      width: 50px;
+      height: 28px;
+      border-radius: 999px;
+      background: #2b323b;
+      border: 1px solid #3e4754;
+      cursor: pointer;
+      flex: 0 0 50px;
+      transition: background 0.18s ease;
+    }
+    .switch.on {
+      background: #10b981;
+      border-color: #10b981;
+    }
+    .switch.chrome.on {
+      background: #0ea5e9;
+      border-color: #0ea5e9;
+    }
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #ffffff;
+      transition: transform 0.18s ease;
+    }
+    .switch.on::after {
+      transform: translateX(22px);
+    }
+    .host-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 4px;
+    }
+    .host-chip {
+      background: rgba(14, 165, 233, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      color: #7dd3fc;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud-dock">
+    <div class="dl-banner" id="dlBanner">
+      <span class="dl-text" id="dlText">✓ Download</span>
+      <div class="dl-actions">
+        <button class="dl-chip" id="dlManagerBtn" type="button">Manager</button>
+        <button class="dl-chip" id="dlCloseBtn" type="button">✕</button>
+      </div>
+    </div>
+
+    <div class="nav-row">
+      <button class="nav-icon-btn" id="backBtn" type="button" title="Natrag">‹</button>
+      <button class="nav-icon-btn" id="homeBtn" type="button" title="Početna">⌂</button>
+
+      <form class="url-form" id="urlForm">
+        <span class="chrome-dot" id="chromeDot" title="Default Chrome mode aktivan"></span>
+        <input class="url-input" id="urlInput" type="text" placeholder="Search or enter URL..." autocomplete="off" />
+      </form>
+
+      <button class="nav-icon-btn" id="reloadBtn" type="button" title="Osvježi">↻</button>
+      <button class="nav-icon-btn" id="settingsBtn" type="button" title="Postavke">⋮</button>
+    </div>
+  </div>
+
+  <!-- Postavke (Settings) Sheet -->
+  <div class="settings-backdrop" id="settingsModal">
+    <div class="settings-sheet">
+      <div class="sheet-header">
+        <h3 class="sheet-title">Postavke</h3>
+        <button class="close-btn" id="closeSettingsBtn" type="button">Zatvori</button>
+      </div>
+
+      <!-- Per-site Default Chrome Mode Switch -->
+      <div class="setting-card">
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-name">Default Chrome mode (<span id="activeHostLabel">-</span>)</span>
+            <span class="setting-desc">Gasi AdBlocker, Darken, Consent i sve modifikacije na ovoj stranici</span>
+          </div>
+          <button class="switch chrome" id="siteChromeSwitch" type="button" aria-label="Default Chrome mode"></button>
+        </div>
+        <div class="host-chips" id="chromeHostsList"></div>
+      </div>
+
+      <!-- Global Toggles -->
+      <div class="setting-card">
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-name">AdBlocker</span>
+            <span class="setting-desc">Blokiranje oglasa i trackera</span>
+          </div>
+          <button class="switch on" id="globalAdblockSwitch" type="button"></button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-name">Darken (Tamni prikaz)</span>
+            <span class="setting-desc">Tamna pozadina uz zaštitu video playera</span>
+          </div>
+          <button class="switch on" id="globalDarkenSwitch" type="button"></button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-name">Auto Consent</span>
+            <span class="setting-desc">Automatsko zatvaranje kolačića i CMP bannera</span>
+          </div>
+          <button class="switch on" id="globalConsentSwitch" type="button"></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const bridge = window.HudBridge || null;
+      const urlForm = document.getElementById("urlForm");
+      const urlInput = document.getElementById("urlInput");
+      const dlBanner = document.getElementById("dlBanner");
+      const dlText = document.getElementById("dlText");
+      const settingsModal = document.getElementById("settingsModal");
+
+      urlForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        urlInput.blur();
+        if (bridge) bridge.navigate(urlInput.value);
+      });
+
+      document.getElementById("backBtn").addEventListener("click", () => bridge && bridge.goBack());
+      document.getElementById("homeBtn").addEventListener("click", () => bridge && bridge.goHome());
+      document.getElementById("reloadBtn").addEventListener("click", () => bridge && bridge.reload());
+      document.getElementById("dlManagerBtn").addEventListener("click", () => bridge && bridge.openDownloadsManager());
+      document.getElementById("dlCloseBtn").addEventListener("click", () => dlBanner.classList.remove("visible"));
+
+      function syncSettingsUI() {
+        if (!bridge) return;
+        try {
+          const data = JSON.parse(bridge.getSettingsJson() || "{}");
+          document.getElementById("activeHostLabel").textContent = data.currentHost || "nema stranice";
+          document.getElementById("siteChromeSwitch").classList.toggle("on", Boolean(data.currentHostChromeMode));
+          document.getElementById("globalAdblockSwitch").classList.toggle("on", Boolean(data.adblock));
+          document.getElementById("globalDarkenSwitch").classList.toggle("on", Boolean(data.darken));
+          document.getElementById("globalConsentSwitch").classList.toggle("on", Boolean(data.consent));
+
+          const listEl = document.getElementById("chromeHostsList");
+          listEl.innerHTML = "";
+          (data.chromeHosts || []).forEach(h => {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "host-chip";
+            chip.textContent = h + " ✕";
+            chip.addEventListener("click", () => {
+              bridge.removeChromeModeHost(h);
+              setTimeout(syncSettingsUI, 80);
+            });
+            listEl.appendChild(chip);
+          });
+        } catch (e) {}
+      }
+
+      document.getElementById("settingsBtn").addEventListener("click", () => {
+        syncSettingsUI();
+        settingsModal.classList.add("open");
+      });
+      document.getElementById("closeSettingsBtn").addEventListener("click", () => settingsModal.classList.remove("open"));
+      settingsModal.addEventListener("click", (e) => {
+        if (e.target === settingsModal) settingsModal.classList.remove("open");
+      });
+
+      document.getElementById("siteChromeSwitch").addEventListener("click", () => {
+        if (!bridge) return;
+        const sw = document.getElementById("siteChromeSwitch");
+        const next = !sw.classList.contains("on");
+        sw.classList.toggle("on", next);
+        bridge.setCurrentSiteChromeMode(next);
+        setTimeout(syncSettingsUI, 100);
+      });
+
+      document.getElementById("globalAdblockSwitch").addEventListener("click", () => {
+        if (!bridge) return;
+        const sw = document.getElementById("globalAdblockSwitch");
+        const next = !sw.classList.contains("on");
+        sw.classList.toggle("on", next);
+        bridge.setGlobalFlag("adblock_enabled", next);
+      });
+
+      document.getElementById("globalDarkenSwitch").addEventListener("click", () => {
+        if (!bridge) return;
+        const sw = document.getElementById("globalDarkenSwitch");
+        const next = !sw.classList.contains("on");
+        sw.classList.toggle("on", next);
+        bridge.setGlobalFlag("darken_enabled", next);
+      });
+
+      document.getElementById("globalConsentSwitch").addEventListener("click", () => {
+        if (!bridge) return;
+        const sw = document.getElementById("globalConsentSwitch");
+        const next = !sw.classList.contains("on");
+        sw.classList.toggle("on", next);
+        bridge.setGlobalFlag("consent_enabled", next);
+      });
+
+      window.onPageStateUpdated = function (url, host, chromeMode) {
+        if (document.activeElement !== urlInput && url && url !== "about:blank") {
+          urlInput.value = url;
+        }
+        urlForm.classList.toggle("chrome-mode-active", Boolean(chromeMode));
+      };
+
+      window.onNativeDownloadStarted = function (fileName) {
+        dlText.textContent = "⬇ Preuzimanje: " + fileName;
+        dlBanner.classList.add("visible");
+      };
+
+      window.onNativeDownloadComplete = function () {
+        if (dlText.textContent.startsWith("⬇")) {
+          dlText.textContent = dlText.textContent.replace("⬇ Preuzimanje:", "✓ Preuzeto:");
+        } else {
+          dlText.textContent = "✓ Download completed";
+        }
+        dlBanner.classList.add("visible");
+      };
+    })();
+  </script>
+</body>
+</html>
