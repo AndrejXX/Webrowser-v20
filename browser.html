@@ -16,8 +16,6 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       pointer-events: none;
     }
-
-    /* Bottom HUD Dock */
     .hud-dock {
       position: fixed;
       left: 0;
@@ -32,8 +30,6 @@
       pointer-events: auto;
       z-index: 20;
     }
-
-    /* Download Notification Banner */
     .dl-banner {
       display: none;
       align-items: center;
@@ -70,8 +66,6 @@
       font-weight: 700;
       cursor: pointer;
     }
-
-    /* Navigation Row */
     .nav-row {
       display: flex;
       align-items: center;
@@ -93,7 +87,6 @@
       flex-shrink: 0;
     }
     .nav-icon-btn:active { background: #23282e; }
-
     .url-form {
       flex: 1;
       display: flex;
@@ -125,8 +118,6 @@
       flex-shrink: 0;
     }
     .url-form.chrome-mode-active .chrome-dot { display: inline-block; }
-
-    /* Settings Drawer */
     .settings-backdrop {
       position: fixed;
       inset: 0;
@@ -155,6 +146,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 8px;
     }
     .sheet-title {
       margin: 0;
@@ -166,9 +158,19 @@
       color: #e2e8f0;
       border: 1px solid #353e48;
       border-radius: 999px;
-      padding: 5px 12px;
-      font-size: 13px;
+      padding: 6px 12px;
+      font-size: 12.5px;
       font-weight: 700;
+      cursor: pointer;
+    }
+    .reset-btn {
+      background: #064e3b;
+      color: #a7f3d0;
+      border: 1px solid #10b981;
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 800;
       cursor: pointer;
     }
     .setting-card {
@@ -275,15 +277,16 @@
     </div>
   </div>
 
-  <!-- Postavke (Settings) Sheet -->
   <div class="settings-backdrop" id="settingsModal">
     <div class="settings-sheet">
       <div class="sheet-header">
         <h3 class="sheet-title">Postavke</h3>
-        <button class="close-btn" id="closeSettingsBtn" type="button">Zatvori</button>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button class="reset-btn" id="resetDefaultsBtn" type="button">Vrati zadano</button>
+          <button class="close-btn" id="closeSettingsBtn" type="button">Zatvori</button>
+        </div>
       </div>
 
-      <!-- Per-site Default Chrome Mode Switch -->
       <div class="setting-card">
         <div class="setting-row">
           <div class="setting-info">
@@ -295,7 +298,6 @@
         <div class="host-chips" id="chromeHostsList"></div>
       </div>
 
-      <!-- Global Toggles -->
       <div class="setting-card">
         <div class="setting-row">
           <div class="setting-info">
@@ -349,11 +351,11 @@
         if (!bridge) return;
         try {
           const data = JSON.parse(bridge.getSettingsJson() || "{}");
-          document.getElementById("activeHostLabel").textContent = data.currentHost || "nema stranice";
+          document.getElementById("activeHostLabel").textContent = data.currentHost || "google.com";
           document.getElementById("siteChromeSwitch").classList.toggle("on", Boolean(data.currentHostChromeMode));
-          document.getElementById("globalAdblockSwitch").classList.toggle("on", Boolean(data.adblock));
-          document.getElementById("globalDarkenSwitch").classList.toggle("on", Boolean(data.darken));
-          document.getElementById("globalConsentSwitch").classList.toggle("on", Boolean(data.consent));
+          document.getElementById("globalAdblockSwitch").classList.toggle("on", data.adblock !== false);
+          document.getElementById("globalDarkenSwitch").classList.toggle("on", data.darken !== false);
+          document.getElementById("globalConsentSwitch").classList.toggle("on", data.consent !== false);
 
           const listEl = document.getElementById("chromeHostsList");
           listEl.innerHTML = "";
@@ -374,6 +376,18 @@
       document.getElementById("settingsBtn").addEventListener("click", () => {
         syncSettingsUI();
         settingsModal.classList.add("open");
+      });
+      document.getElementById("resetDefaultsBtn").addEventListener("click", () => {
+        if (bridge && bridge.resetToOriginalDefaults) {
+          bridge.resetToOriginalDefaults();
+        }
+        document.getElementById("siteChromeSwitch").classList.remove("on");
+        document.getElementById("globalAdblockSwitch").classList.add("on");
+        document.getElementById("globalDarkenSwitch").classList.add("on");
+        document.getElementById("globalConsentSwitch").classList.add("on");
+        document.getElementById("chromeHostsList").innerHTML = "";
+        urlForm.classList.remove("chrome-mode-active");
+        setTimeout(syncSettingsUI, 120);
       });
       document.getElementById("closeSettingsBtn").addEventListener("click", () => settingsModal.classList.remove("open"));
       settingsModal.addEventListener("click", (e) => {

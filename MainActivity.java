@@ -119,7 +119,6 @@ public class MainActivity extends AppCompatActivity {
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         lastInjectScript = loadAssetText("hud-inject.js");
 
-        // Ensure hardware acceleration is active for HTML5 video surfaces
         getWindow().setFlags(
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
@@ -140,7 +139,6 @@ public class MainActivity extends AppCompatActivity {
         rootContainer = new FrameLayout(this);
         rootContainer.setBackgroundColor(darkBg);
 
-        // Layer 1: Content WebView (top area above bottom HUD toolbar)
         webContainer = new FrameLayout(this);
         webContainer.setBackgroundColor(darkBg);
         rootContainer.addView(webContainer, new FrameLayout.LayoutParams(
@@ -148,7 +146,6 @@ public class MainActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // Layer 2: Browser Chrome / HUD Overlay (bottom bar + settings sheet + download toast)
         uiWebView = new WebView(this);
         uiWebView.setBackgroundColor(Color.TRANSPARENT);
         rootContainer.addView(uiWebView, new FrameLayout.LayoutParams(
@@ -156,7 +153,6 @@ public class MainActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // Layer 3: Fullscreen HTML5 Video Surface Container
         fullscreenVideoContainer = new FrameLayout(this);
         fullscreenVideoContainer.setBackgroundColor(Color.BLACK);
         fullscreenVideoContainer.setVisibility(View.GONE);
@@ -195,7 +191,6 @@ public class MainActivity extends AppCompatActivity {
         contentWebView = new WebView(this);
         contentWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         contentWebView.setBackgroundColor(Color.parseColor("#121518"));
-        // Leave bottom margin for the HUD toolbar (74dp)
         int bottomBarPx = Math.round(74 * getResources().getDisplayMetrics().density);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -235,7 +230,6 @@ public class MainActivity extends AppCompatActivity {
                     return true;
                 }
 
-                // If URL looks like a direct binary download, trigger DownloadManager without navigating to a blank page
                 if (isDirectDownloadUrl(url)) {
                     enqueueDownload(url, ws.getUserAgentString(), null, null);
                     return true;
@@ -269,7 +263,6 @@ public class MainActivity extends AppCompatActivity {
                 if (uri == null) return super.shouldInterceptRequest(view, request);
 
                 String pageHost = normalizeHost(lastStablePageUrl);
-                // FIX #2: If Default Chrome Mode is active for this site, bypass adblocker completely!
                 if (isDefaultChromeHost(pageHost) || !prefs.getBoolean(KEY_ADBLOCK_ENABLED, true)) {
                     return super.shouldInterceptRequest(view, request);
                 }
@@ -282,12 +275,10 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        // FIX #1: DownloadListener handles download without leaving WebView on a blank black page
         contentWebView.setDownloadListener(new DownloadListener() {
             @Override
             public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
                 enqueueDownload(url, userAgent, contentDisposition, mimetype);
-                // Prevent blank black screen after download link click
                 contentWebView.post(() -> {
                     String current = contentWebView.getUrl();
                     if (current == null || current.equals("about:blank") || current.equals(url) || isDirectDownloadUrl(current)) {
@@ -301,7 +292,6 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        // FIX #1 & #4: Handle target="_blank" downloads cleanly + HTML5 fullscreen video surface
         contentWebView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
@@ -586,6 +576,22 @@ public class MainActivity extends AppCompatActivity {
                 set.remove(host);
                 prefs.edit().putStringSet(KEY_CHROME_MODE_HOSTS, set).apply();
                 if (host.equals(normalizeHost(lastStablePageUrl))) {
+                    contentWebView.reload();
+                }
+                notifyUiUrlChanged(lastStablePageUrl);
+            });
+        }
+
+        @JavascriptInterface
+        public void resetToOriginalDefaults() {
+            runOnUiThread(() -> {
+                prefs.edit()
+                        .putStringSet(KEY_CHROME_MODE_HOSTS, new HashSet<>())
+                        .putBoolean(KEY_ADBLOCK_ENABLED, true)
+                        .putBoolean(KEY_DARKEN_ENABLED, true)
+                        .putBoolean(KEY_CONSENT_ENABLED, true)
+                        .apply();
+                if (contentWebView != null) {
                     contentWebView.reload();
                 }
                 notifyUiUrlChanged(lastStablePageUrl);
