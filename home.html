@@ -1,253 +1,276 @@
 <!DOCTYPE html>
 <html lang="hr">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
-  <title>Home — Web Browser</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Speed Dial</title>
   <style>
-    :root {
-      --bg: #16181c;
-      --card: #1f2228;
-      --btn: #282c34;
-      --text: #d4d8dc;
-      --accent: #34d399;
-    }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
       margin: 0;
       padding: 0;
+      background: #0f1317;
+      color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       min-height: 100vh;
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, Roboto, sans-serif;
     }
-    .hdr {
+    .wrap {
+      max-width: 520px;
+      margin: 0 auto;
+      padding: 26px 16px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+    .brand {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 16px 18px 8px 18px;
     }
-    .brand {
-      font-size: 16px;
+    .brand h1 {
+      margin: 0;
+      font-size: 22px;
       font-weight: 800;
-      letter-spacing: 0.04em;
+      letter-spacing: -0.02em;
+      color: #f8fafc;
     }
-    .hdr-actions {
+    .add-btn {
+      background: #1a2128;
+      border: 1px solid #2e3844;
+      color: #34d399;
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .search-box {
       display: flex;
       align-items: center;
-      gap: 6px;
-    }
-    .badge {
-      font-size: 11px;
-      font-weight: 700;
-      padding: 4px 10px;
+      background: #171c22;
+      border: 1px solid #2b333e;
       border-radius: 999px;
-      background: var(--btn);
-      color: var(--accent);
+      padding: 4px 14px;
+      height: 46px;
+    }
+    .search-box input {
+      flex: 1;
+      background: transparent;
       border: none;
+      outline: none;
+      color: #f8fafc;
+      font-size: 15px;
     }
-    .dial-grid {
+    .search-box button {
+      background: transparent;
+      border: none;
+      color: #34d399;
+      font-size: 16px;
+      font-weight: 800;
+      cursor: pointer;
+      padding: 6px;
+    }
+    .grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 10px;
-      padding: 10px 16px 8px 16px;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
     }
-    .dial-item {
+    .tile {
+      position: relative;
+      background: #161b21;
+      border: 1px solid #262e38;
+      border-radius: 18px;
+      padding: 14px 8px 12px;
       display: flex;
       flex-direction: column;
       align-items: center;
-      text-decoration: none;
-      color: var(--text);
-      padding: 10px 6px;
-      border-radius: 14px;
-      background: var(--card);
-      user-select: none;
-      -webkit-user-select: none;
-      position: relative;
+      gap: 8px;
+      cursor: pointer;
+      text-align: center;
     }
-    .dial-icon {
-      width: 44px;
-      height: 44px;
-      border-radius: 12px;
+    .tile:active { transform: scale(0.96); border-color: #34d399; }
+    .tile-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 13px;
+      background: #1f2730;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-weight: 800;
       font-size: 18px;
-      color: #ffffff;
-      background: #2563eb;
-      margin-bottom: 6px;
+      font-weight: 800;
+      color: #34d399;
     }
-    .dial-label {
-      font-size: 11px;
-      white-space: nowrap;
+    .tile-name {
+      font-size: 12px;
+      font-weight: 600;
+      color: #cbd5e1;
+      max-width: 100%;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 100%;
+      white-space: nowrap;
     }
+    .tile-del {
+      position: absolute;
+      top: 4px;
+      right: 5px;
+      background: transparent;
+      border: none;
+      color: #64748b;
+      font-size: 12px;
+      cursor: pointer;
+      padding: 2px 4px;
+    }
+    .modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.75);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal.open { display: flex; }
+    .mcard {
+      width: 100%;
+      max-width: 380px;
+      background: #161b21;
+      border: 1px solid #2b3440;
+      border-radius: 20px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .mcard input {
+      width: 100%;
+      background: #0f1317;
+      border: 1px solid #2b3440;
+      border-radius: 12px;
+      padding: 10px 12px;
+      color: #f8fafc;
+      font-size: 14px;
+    }
+    .mactions { display: flex; justify-content: flex-end; gap: 8px; }
+    .btn-sec { background: #222933; color: #e2e8f0; border: 1px solid #323c4a; border-radius: 11px; padding: 8px 14px; font-weight: 700; }
+    .btn-pri { background: #34d399; color: #051610; border: none; border-radius: 11px; padding: 8px 14px; font-weight: 800; }
   </style>
 </head>
 <body>
-  <div class="hdr">
-    <div class="brand">Web Browser</div>
-    <div class="hdr-actions">
-      <button id="__hud_sd_manage_btn" class="badge" type="button" style="color:var(--text);">✎ Prečaci</button>
-      <div id="__hud_adblock_badge" class="badge">AdBlock ON</div>
+  <div class="wrap">
+    <div class="brand">
+      <h1>Speed Dial</h1>
+      <button class="add-btn" id="addTileBtn" type="button">+ Dodaj prečac</button>
+    </div>
+
+    <form class="search-box" id="searchForm">
+      <input id="searchInput" type="text" placeholder="Pretraži Google ili upiši adresu..." autocomplete="off" />
+      <button type="submit">→</button>
+    </form>
+
+    <div class="grid" id="dialGrid"></div>
+  </div>
+
+  <div class="modal" id="tileModal">
+    <div class="mcard">
+      <h3 style="margin:0;font-size:17px;">Novi Speed Dial prečac</h3>
+      <input id="tileTitle" type="text" placeholder="Naziv (npr. Index.hr)" />
+      <input id="tileUrl" type="text" placeholder="URL (npr. https://www.index.hr)" />
+      <div class="mactions">
+        <button class="btn-sec" id="cancelTileBtn" type="button">Odustani</button>
+        <button class="btn-pri" id="saveTileBtn" type="button">Spremi</button>
+      </div>
     </div>
   </div>
-  <div id="speed-dial" class="dial-grid"></div>
+
   <script>
-    function getDialColor(host, title) {
-      var h = (host || '').toLowerCase();
-      if (h.indexOf('google.com') !== -1) return h.indexOf('translate') !== -1 ? '#1a73e8' : '#4285f4';
-      if (h.indexOf('youtube.com') !== -1) return '#ef4444';
-      if (h.indexOf('index.hr') !== -1) return '#d92121';
-      if (h.indexOf('jutarnji.hr') !== -1) return '#0284c7';
-      if (h.indexOf('njuskalo.hr') !== -1) return '#eab308';
-      if (h.indexOf('github.com') !== -1) return '#6366f1';
-      if (h.indexOf('wikipedia.org') !== -1) return '#0d9488';
-      var palette = ['#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316'];
-      var seed = h || title || 'a';
-      var hash = 0;
-      for (var i = 0; i < seed.length; i++) hash = ((hash << 5) - hash) + seed.charCodeAt(i);
-      return palette[Math.abs(hash) % palette.length];
-    }
+    (function () {
+      const KEY = "hud_speed_dial_v1";
+      const DEFAULTS = [
+        { name: "Google", url: "https://www.google.com" },
+        { name: "Index.hr", url: "https://www.index.hr/mobile" },
+        { name: "Jutarnji", url: "https://www.jutarnji.hr" },
+        { name: "YouTube", url: "https://m.youtube.com" },
+        { name: "GitHub", url: "https://github.com" },
+        { name: "Njuškalo", url: "https://www.njuskalo.hr" },
+        { name: "Yr.no", url: "https://www.yr.no" },
+        { name: "Gmail", url: "https://mail.google.com" }
+      ];
 
-    window.__hudRenderSpeedDial = function() {
-      var grid = document.getElementById('speed-dial');
-      if (!grid) return;
-      var items = [];
-      try {
-        if (window.HudBridge && typeof window.HudBridge.getSpeedDial === 'function') {
-          items = JSON.parse(window.HudBridge.getSpeedDial());
+      function loadTiles() {
+        try {
+          const raw = localStorage.getItem(KEY);
+          if (!raw) return DEFAULTS.slice();
+          const arr = JSON.parse(raw);
+          return Array.isArray(arr) && arr.length ? arr : DEFAULTS.slice();
+        } catch (e) {
+          return DEFAULTS.slice();
         }
-      } catch (e) {}
-      if (!Array.isArray(items)) items = [];
-
-      grid.innerHTML = '';
-      items.forEach(function(item, idx) {
-        if (!item || !item.url) return;
-        var a = document.createElement('a');
-        a.className = 'dial-item';
-        a.href = item.url;
-
-        var host = '';
-        try { host = new URL(item.url).hostname.replace(/^www\./, ''); } catch (e) {}
-        var title = item.title || host || item.url;
-        var customIcon = (item.icon || '').trim();
-        var glyph = customIcon || (title.trim().charAt(0) || '?').toUpperCase();
-        var bgCol = /^#[0-9a-fA-F]{6}$/.test((item.color || '').trim())
-          ? item.color.trim()
-          : getDialColor(host, title);
-
-        var iconDiv = document.createElement('div');
-        iconDiv.className = 'dial-icon';
-        iconDiv.style.background = bgCol;
-        if (glyph.length > 2) iconDiv.style.fontSize = '13px';
-        iconDiv.textContent = glyph;
-
-        var lblDiv = document.createElement('div');
-        lblDiv.className = 'dial-label';
-        lblDiv.textContent = title;
-
-        a.appendChild(iconDiv);
-        a.appendChild(lblDiv);
-
-        var pressTimer = null;
-        var longPressed = false;
-        a.addEventListener('touchstart', function() {
-          longPressed = false;
-          pressTimer = setTimeout(function() {
-            longPressed = true;
-            if (window.HudBridge && typeof window.HudBridge.openSpeedDialEditor === 'function') {
-              window.HudBridge.openSpeedDialEditor(idx);
-            }
-          }, 480);
-        }, { passive: true });
-        a.addEventListener('touchmove', function() {
-          if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
-        }, { passive: true });
-        a.addEventListener('touchend', function() {
-          if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
-        }, { passive: true });
-        a.addEventListener('contextmenu', function(ev) {
-          ev.preventDefault();
-          if (window.HudBridge && typeof window.HudBridge.openSpeedDialEditor === 'function') {
-            window.HudBridge.openSpeedDialEditor(idx);
-          }
-        });
-        a.addEventListener('click', function(ev) {
-          if (longPressed) {
-            ev.preventDefault();
-            longPressed = false;
-          }
-        });
-
-        grid.appendChild(a);
-      });
-
-      var addTile = document.createElement('a');
-      addTile.className = 'dial-item';
-      addTile.href = '#';
-      addTile.innerHTML = '<div class="dial-icon" style="background:var(--btn);color:var(--accent);border:1px dashed var(--accent);">+</div><div class="dial-label">Dodaj</div>';
-      addTile.addEventListener('click', function(ev) {
-        ev.preventDefault();
-        if (window.HudBridge && typeof window.HudBridge.openSpeedDialEditor === 'function') {
-          window.HudBridge.openSpeedDialEditor(-1);
-        }
-      });
-      grid.appendChild(addTile);
-    };
-
-    var manageBtn = document.getElementById('__hud_sd_manage_btn');
-    if (manageBtn) {
-      manageBtn.addEventListener('click', function() {
-        if (window.HudBridge && typeof window.HudBridge.openSpeedDialManager === 'function') {
-          window.HudBridge.openSpeedDialManager();
-        }
-      });
-    }
-
-    window.__hudSetUiTheme = function(dark) {
-      if (dark === false) {
-        document.documentElement.style.setProperty('--bg', '#f8fafc');
-        document.documentElement.style.setProperty('--card', '#ffffff');
-        document.documentElement.style.setProperty('--btn', '#e2e8f0');
-        document.documentElement.style.setProperty('--text', '#0f172a');
-      } else {
-        document.documentElement.style.setProperty('--bg', '#16181c');
-        document.documentElement.style.setProperty('--card', '#1f2228');
-        document.documentElement.style.setProperty('--btn', '#282c34');
-        document.documentElement.style.setProperty('--text', '#d4d8dc');
       }
-    };
-    window.__hudSetDarkStyle = function(styleName) {
-      if (styleName === 'black') {
-        document.documentElement.style.setProperty('--bg', '#000000');
-        document.documentElement.style.setProperty('--card', '#0e1013');
-      } else {
-        document.documentElement.style.setProperty('--bg', '#16181c');
-        document.documentElement.style.setProperty('--card', '#1f2228');
-      }
-    };
-    window.__hudSetCustomPalette = function(p) {
-      if (!p) return;
-      if (p.bg) document.documentElement.style.setProperty('--bg', p.bg);
-      if (p.card) document.documentElement.style.setProperty('--card', p.card);
-      if (p.btn) document.documentElement.style.setProperty('--btn', p.btn);
-      if (p.text) document.documentElement.style.setProperty('--text', p.text);
-      if (p.accent) document.documentElement.style.setProperty('--accent', p.accent);
-    };
-    window.__hudSetAdblockBadge = function(enabled) {
-      var b = document.getElementById('__hud_adblock_badge');
-      if (b) b.textContent = enabled ? 'AdBlock ON' : 'AdBlock OFF';
-    };
 
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', window.__hudRenderSpeedDial, { once: true });
-    } else {
-      window.__hudRenderSpeedDial();
-    }
+      let tiles = loadTiles();
+      function saveTiles() {
+        try { localStorage.setItem(KEY, JSON.stringify(tiles)); } catch (e) {}
+      }
+
+      function openTarget(url) {
+        if (window.ContentBridge && window.ContentBridge.openUrl) {
+          window.ContentBridge.openUrl(url);
+        } else {
+          window.location.href = url;
+        }
+      }
+
+      function render() {
+        const grid = document.getElementById("dialGrid");
+        grid.innerHTML = "";
+        tiles.forEach((t, idx) => {
+          const card = document.createElement("div");
+          card.className = "tile";
+          const letter = (t.name || "?").trim().charAt(0).toUpperCase();
+          card.innerHTML = `<button class="tile-del" type="button">✕</button><div class="tile-icon">${letter}</div><div class="tile-name">${t.name}</div>`;
+          card.querySelector(".tile-del").addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            tiles.splice(idx, 1);
+            saveTiles();
+            render();
+          });
+          card.addEventListener("click", () => openTarget(t.url));
+          grid.appendChild(card);
+        });
+      }
+
+      document.getElementById("searchForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const q = (document.getElementById("searchInput").value || "").trim();
+        if (!q) return;
+        const url = (q.startsWith("http://") || q.startsWith("https://"))
+          ? q
+          : (q.includes(".") && !q.includes(" ") ? "https://" + q : "https://www.google.com/search?q=" + encodeURIComponent(q));
+        openTarget(url);
+      });
+
+      const modal = document.getElementById("tileModal");
+      document.getElementById("addTileBtn").addEventListener("click", () => {
+        document.getElementById("tileTitle").value = "";
+        document.getElementById("tileUrl").value = "";
+        modal.classList.add("open");
+      });
+      document.getElementById("cancelTileBtn").addEventListener("click", () => modal.classList.remove("open"));
+      document.getElementById("saveTileBtn").addEventListener("click", () => {
+        const name = (document.getElementById("tileTitle").value || "").trim();
+        let url = (document.getElementById("tileUrl").value || "").trim();
+        if (!name || !url) return;
+        if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://" + url;
+        tiles.push({ name, url });
+        saveTiles();
+        modal.classList.remove("open");
+        render();
+      });
+
+      render();
+    })();
   </script>
 </body>
 </html>

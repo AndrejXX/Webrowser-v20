@@ -40,11 +40,10 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayInputStream;
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -56,10 +55,12 @@ import java.util.Set;
 public class MainActivity extends AppCompatActivity {
 
     private static final String PREFS_NAME = "hud_browser_prefs";
-    private static final String KEY_CHROME_MODE_HOSTS = "default_chrome_hosts";
-    private static final String KEY_ADBLOCK_ENABLED = "adblock_enabled";
-    private static final String KEY_DARKEN_ENABLED = "darken_enabled";
-    private static final String KEY_CONSENT_ENABLED = "consent_enabled";
+    private static final String KEY_ADBLOCK = "adblock_enabled";
+    private static final String KEY_DARKEN = "darken_enabled";
+    private static final String KEY_CONSENT = "consent_enabled";
+    private static final String KEY_DESKTOP = "desktop_mode";
+    private static final String HOME_ASSET_URL = "file:///android_asset/home.html";
+    private static final String DOWNLOADS_ASSET_URL = "file:///android_asset/downloads.html";
 
     private FrameLayout rootContainer;
     private FrameLayout webContainer;
@@ -70,8 +71,8 @@ public class MainActivity extends AppCompatActivity {
     private WebChromeClient.CustomViewCallback customViewCallback;
 
     private SharedPreferences prefs;
-    private String lastStablePageUrl = "https://www.google.com";
-    private String lastInjectScript = "";
+    private String lastStableUrl = HOME_ASSET_URL;
+    private String injectScript = "";
     private ValueCallback<Uri[]> filePathCallback;
 
     private static final Set<String> AD_HOSTS = new HashSet<>(Arrays.asList(
@@ -117,7 +118,7 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        lastInjectScript = loadAssetText("hud-inject.js");
+        injectScript = loadAssetText("hud_inject.js");
 
         getWindow().setFlags(
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
@@ -183,15 +184,16 @@ public class MainActivity extends AppCompatActivity {
                     new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE));
         }
 
-        contentWebView.loadUrl(lastStablePageUrl);
+        contentWebView.loadUrl(HOME_ASSET_URL);
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     private void setupContentWebView() {
         contentWebView = new WebView(this);
         contentWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        contentWebView.setBackgroundColor(Color.parseColor("#121518"));
-        int bottomBarPx = Math.round(74 * getResources().getDisplayMetrics().density);
+        contentWebView.setBackgroundColor(Color.parseColor("#0F1317"));
+
+        int bottomBarPx = Math.round(64 * getResources().getDisplayMetrics().density);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -203,6 +205,7 @@ public class MainActivity extends AppCompatActivity {
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
         ws.setDatabaseEnabled(true);
+        ws.setAllowFileAccess(true);
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setSupportMultipleWindows(true);
         ws.setJavaScriptCanOpenWindowsAutomatically(true);
@@ -212,8 +215,12 @@ public class MainActivity extends AppCompatActivity {
         ws.setBuiltInZoomControls(true);
         ws.setDisplayZoomControls(false);
 
+        applyDesktopMode(prefs.getBoolean(KEY_DESKTOP, false));
+
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(contentWebView, true);
+
+        contentWebView.addJavascriptInterface(new ContentBridge(), "ContentBridge");
 
         contentWebView.setWebViewClient(new WebViewClient() {
             @Override
@@ -223,7 +230,7 @@ public class MainActivity extends AppCompatActivity {
                 String url = uri.toString();
                 String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
 
-                if (!scheme.equals("http") && !scheme.equals("https") && !scheme.equals("about") && !scheme.equals("javascript")) {
+                if (!scheme.equals("http") && !scheme.equals("https") && !scheme.equals("file") && !scheme.equals("about") && !scheme.equals("javascript")) {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, uri));
                     } catch (Exception ignored) {}
@@ -241,32 +248,28 @@ public class MainActivity extends AppCompatActivity {
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 if (url != null && !url.equals("about:blank") && !isDirectDownloadUrl(url)) {
-                    lastStablePageUrl = url;
+                    lastStableUrl = url;
                 }
-                notifyUiUrlChanged(url);
-                injectHudScript(view, url);
+                notifyUiUrl(url);
+                injectPageScript(view, url);
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 if (url != null && !url.equals("about:blank") && !isDirectDownloadUrl(url)) {
-                    lastStablePageUrl = url;
+                    lastStableUrl = url;
                 }
-                notifyUiUrlChanged(url);
-                injectHudScript(view, url);
+                notifyUiUrl(url);
+                injectPageScript(view, url);
             }
 
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                if (uri == null) return super.shouldInterceptRequest(view, request);
-
-                String pageHost = normalizeHost(lastStablePageUrl);
-                if (isDefaultChromeHost(pageHost) || !prefs.getBoolean(KEY_ADBLOCK_ENABLED, true)) {
+                if (uri == null || !prefs.getBoolean(KEY_ADBLOCK, true)) {
                     return super.shouldInterceptRequest(view, request);
                 }
-
                 String reqHost = uri.getHost();
                 if (reqHost != null && !request.isForMainFrame() && isAdDomain(reqHost)) {
                     return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
@@ -275,6 +278,7 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        // FIX #1: Download starts cleanly via DownloadManager without leaving WebView on a blank black page
         contentWebView.setDownloadListener(new DownloadListener() {
             @Override
             public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
@@ -284,14 +288,17 @@ public class MainActivity extends AppCompatActivity {
                     if (current == null || current.equals("about:blank") || current.equals(url) || isDirectDownloadUrl(current)) {
                         if (contentWebView.canGoBack()) {
                             contentWebView.goBack();
-                        } else if (lastStablePageUrl != null && !lastStablePageUrl.equals(url)) {
-                            contentWebView.loadUrl(lastStablePageUrl);
+                        } else if (lastStableUrl != null && !lastStableUrl.equals(url)) {
+                            contentWebView.loadUrl(lastStableUrl);
+                        } else {
+                            contentWebView.loadUrl(HOME_ASSET_URL);
                         }
                     }
                 });
             }
         });
 
+        // FIX #1 & #3: Clean handling for target="_blank" downloads + HTML5 fullscreen video surface
         contentWebView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
@@ -374,33 +381,38 @@ public class MainActivity extends AppCompatActivity {
 
         uiWebView.addJavascriptInterface(new HudBridge(), "HudBridge");
         uiWebView.setWebViewClient(new WebViewClient());
-        uiWebView.loadUrl("file:///android_asset/browser.html");
+        uiWebView.loadDataWithBaseURL("file:///android_asset/", buildHudDockHtml(), "text/html", "UTF-8", null);
     }
 
-    private void injectHudScript(WebView view, String url) {
-        if (view == null || url == null || url.startsWith("file://")) return;
-        String host = normalizeHost(url);
-        boolean chromeMode = isDefaultChromeHost(host);
-        boolean darken = !chromeMode && prefs.getBoolean(KEY_DARKEN_ENABLED, true);
-        boolean consent = !chromeMode && prefs.getBoolean(KEY_CONSENT_ENABLED, true);
-        boolean adblock = !chromeMode && prefs.getBoolean(KEY_ADBLOCK_ENABLED, true);
+    private void applyDesktopMode(boolean desktop) {
+        if (contentWebView == null) return;
+        WebSettings ws = contentWebView.getSettings();
+        if (desktop) {
+            ws.setUserAgentString("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        } else {
+            ws.setUserAgentString(null);
+        }
+    }
 
+    private void injectPageScript(WebView view, String url) {
+        if (view == null || url == null || url.startsWith("file://")) return;
+        boolean darken = prefs.getBoolean(KEY_DARKEN, true);
+        boolean consent = prefs.getBoolean(KEY_CONSENT, true);
+        boolean adblock = prefs.getBoolean(KEY_ADBLOCK, true);
         String configJs = String.format(
                 Locale.US,
-                "window.__HUD_CFG__ = { chromeMode: %b, darken: %b, consent: %b, adblock: %b, host: '%s' };\n",
-                chromeMode, darken, consent, adblock, host.replace("'", "")
+                "window.__HUD_CFG__ = { darken: %b, consent: %b, adblock: %b };\n",
+                darken, consent, adblock
         );
-        view.evaluateJavascript(configJs + lastInjectScript, null);
+        view.evaluateJavascript(configJs + injectScript, null);
     }
 
-    private void notifyUiUrlChanged(String url) {
+    private void notifyUiUrl(String url) {
         if (uiWebView == null || url == null) return;
-        String host = normalizeHost(url);
-        boolean chromeMode = isDefaultChromeHost(host);
-        String safeUrl = url.replace("\\", "\\\\").replace("'", "\\'");
-        String safeHost = host.replace("'", "\\'");
+        String displayUrl = (url.equals(HOME_ASSET_URL) || url.equals(DOWNLOADS_ASSET_URL)) ? "" : url;
+        String safeUrl = displayUrl.replace("\\", "\\\\").replace("'", "\\'");
         uiWebView.post(() -> uiWebView.evaluateJavascript(
-                "window.onPageStateUpdated && window.onPageStateUpdated('" + safeUrl + "', '" + safeHost + "', " + chromeMode + ");",
+                "window.onPageUrlChanged && window.onPageUrlChanged('" + safeUrl + "');",
                 null
         ));
     }
@@ -452,32 +464,6 @@ public class MainActivity extends AppCompatActivity {
         return false;
     }
 
-    private String normalizeHost(String url) {
-        try {
-            Uri u = Uri.parse(url);
-            String h = u.getHost();
-            if (h == null) return "";
-            h = h.toLowerCase(Locale.ROOT);
-            if (h.startsWith("www.")) h = h.substring(4);
-            return h;
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    private Set<String> getChromeModeHosts() {
-        return new HashSet<>(prefs.getStringSet(KEY_CHROME_MODE_HOSTS, new HashSet<>()));
-    }
-
-    private boolean isDefaultChromeHost(String host) {
-        if (host == null || host.isEmpty()) return false;
-        Set<String> set = getChromeModeHosts();
-        for (String item : set) {
-            if (host.equals(item) || host.endsWith("." + item)) return true;
-        }
-        return false;
-    }
-
     private String loadAssetText(String filename) {
         try (InputStream is = getAssets().open(filename);
              BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
@@ -492,6 +478,17 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    public class ContentBridge {
+        @JavascriptInterface
+        public void openUrl(String url) {
+            runOnUiThread(() -> {
+                if (url != null && !url.trim().isEmpty()) {
+                    contentWebView.loadUrl(url.trim());
+                }
+            });
+        }
+    }
+
     public class HudBridge {
         @JavascriptInterface
         public void navigate(String input) {
@@ -499,7 +496,7 @@ public class MainActivity extends AppCompatActivity {
                 String q = input == null ? "" : input.trim();
                 if (q.isEmpty()) return;
                 String target;
-                if (q.startsWith("http://") || q.startsWith("https://")) {
+                if (q.startsWith("http://") || q.startsWith("https://") || q.startsWith("file://")) {
                     target = q;
                 } else if (q.contains(".") && !q.contains(" ")) {
                     target = "https://" + q;
@@ -513,13 +510,17 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void goBack() {
             runOnUiThread(() -> {
-                if (contentWebView.canGoBack()) contentWebView.goBack();
+                if (contentWebView.canGoBack()) {
+                    contentWebView.goBack();
+                } else {
+                    contentWebView.loadUrl(HOME_ASSET_URL);
+                }
             });
         }
 
         @JavascriptInterface
         public void goHome() {
-            runOnUiThread(() -> contentWebView.loadUrl("https://www.google.com"));
+            runOnUiThread(() -> contentWebView.loadUrl(HOME_ASSET_URL));
         }
 
         @JavascriptInterface
@@ -528,7 +529,12 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
-        public void openDownloadsManager() {
+        public void openDownloadsPage() {
+            runOnUiThread(() -> contentWebView.loadUrl(DOWNLOADS_ASSET_URL));
+        }
+
+        @JavascriptInterface
+        public void openAndroidDownloads() {
             runOnUiThread(() -> {
                 try {
                     startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
@@ -540,15 +546,10 @@ public class MainActivity extends AppCompatActivity {
         public String getSettingsJson() {
             try {
                 JSONObject obj = new JSONObject();
-                String currentHost = normalizeHost(lastStablePageUrl);
-                obj.put("currentHost", currentHost);
-                obj.put("currentHostChromeMode", isDefaultChromeHost(currentHost));
-                obj.put("adblock", prefs.getBoolean(KEY_ADBLOCK_ENABLED, true));
-                obj.put("darken", prefs.getBoolean(KEY_DARKEN_ENABLED, true));
-                obj.put("consent", prefs.getBoolean(KEY_CONSENT_ENABLED, true));
-                JSONArray arr = new JSONArray();
-                for (String h : getChromeModeHosts()) arr.put(h);
-                obj.put("chromeHosts", arr);
+                obj.put("adblock", prefs.getBoolean(KEY_ADBLOCK, true));
+                obj.put("darken", prefs.getBoolean(KEY_DARKEN, true));
+                obj.put("consent", prefs.getBoolean(KEY_CONSENT, true));
+                obj.put("desktop", prefs.getBoolean(KEY_DESKTOP, false));
                 return obj.toString();
             } catch (Exception e) {
                 return "{}";
@@ -556,55 +557,107 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
-        public void setCurrentSiteChromeMode(boolean enabled) {
-            runOnUiThread(() -> {
-                String host = normalizeHost(lastStablePageUrl);
-                if (host.isEmpty()) return;
-                Set<String> set = getChromeModeHosts();
-                if (enabled) set.add(host);
-                else set.remove(host);
-                prefs.edit().putStringSet(KEY_CHROME_MODE_HOSTS, set).apply();
-                contentWebView.reload();
-                notifyUiUrlChanged(lastStablePageUrl);
-            });
-        }
-
-        @JavascriptInterface
-        public void removeChromeModeHost(String host) {
-            runOnUiThread(() -> {
-                Set<String> set = getChromeModeHosts();
-                set.remove(host);
-                prefs.edit().putStringSet(KEY_CHROME_MODE_HOSTS, set).apply();
-                if (host.equals(normalizeHost(lastStablePageUrl))) {
-                    contentWebView.reload();
-                }
-                notifyUiUrlChanged(lastStablePageUrl);
-            });
-        }
-
-        @JavascriptInterface
-        public void resetToOriginalDefaults() {
-            runOnUiThread(() -> {
-                prefs.edit()
-                        .putStringSet(KEY_CHROME_MODE_HOSTS, new HashSet<>())
-                        .putBoolean(KEY_ADBLOCK_ENABLED, true)
-                        .putBoolean(KEY_DARKEN_ENABLED, true)
-                        .putBoolean(KEY_CONSENT_ENABLED, true)
-                        .apply();
-                if (contentWebView != null) {
-                    contentWebView.reload();
-                }
-                notifyUiUrlChanged(lastStablePageUrl);
-            });
-        }
-
-        @JavascriptInterface
-        public void setGlobalFlag(String key, boolean enabled) {
+        public void setFlag(String key, boolean enabled) {
             runOnUiThread(() -> {
                 prefs.edit().putBoolean(key, enabled).apply();
-                contentWebView.reload();
+                if (KEY_DESKTOP.equals(key)) {
+                    applyDesktopMode(enabled);
+                }
+                String cur = contentWebView.getUrl();
+                if (cur != null && !cur.startsWith("file://")) {
+                    contentWebView.reload();
+                }
             });
         }
+
+        @JavascriptInterface
+        public void clearCacheAndCookies() {
+            runOnUiThread(() -> {
+                contentWebView.clearCache(true);
+                CookieManager.getInstance().removeAllCookies(null);
+                CookieManager.getInstance().flush();
+            });
+        }
+    }
+
+    private String buildHudDockHtml() {
+        return "<!DOCTYPE html><html lang=\"hr\"><head><meta charset=\"UTF-8\"/>"
+                + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"/>"
+                + "<style>"
+                + "*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}"
+                + "html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;pointer-events:none;}"
+                + ".dock{position:fixed;left:0;right:0;bottom:0;background:#14171a;border-top:1px solid #262b31;padding:7px 10px 9px;display:flex;flex-direction:column;gap:6px;pointer-events:auto;z-index:20;}"
+                + ".dl-bar{display:none;align-items:center;justify-content:space-between;gap:8px;background:#1c2126;border:1px solid #2f3740;border-radius:12px;padding:6px 10px;font-size:12.5px;}"
+                + ".dl-bar.show{display:flex;}"
+                + ".dl-msg{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;}"
+                + ".dl-btn{background:#283038;color:#f8fafc;border:1px solid #3a444f;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700;cursor:pointer;}"
+                + ".row{display:flex;align-items:center;gap:7px;}"
+                + ".ibtn{width:34px;height:34px;border-radius:10px;border:none;background:transparent;color:#e2e8f0;font-size:18px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;}"
+                + ".ibtn:active{background:#23282e;}"
+                + ".uform{flex:1;display:flex;align-items:center;background:#1e2328;border:1px solid #323942;border-radius:999px;padding:0 12px;height:38px;}"
+                + ".uinput{width:100%;background:transparent;border:none;outline:none;color:#f8fafc;font-size:14px;}"
+                + ".backdrop{position:fixed;inset:0;background:rgba(0,0,0,0.65);display:none;align-items:flex-end;justify-content:center;pointer-events:auto;z-index:50;}"
+                + ".backdrop.open{display:flex;}"
+                + ".sheet{width:100%;max-width:520px;background:#161a1e;border-top:1px solid #2d343d;border-radius:22px 22px 0 0;padding:18px 16px 24px;display:flex;flex-direction:column;gap:12px;}"
+                + ".shead{display:flex;align-items:center;justify-content:space-between;}"
+                + ".stitle{margin:0;font-size:18px;font-weight:800;}"
+                + ".cbtn{background:#232930;color:#e2e8f0;border:1px solid #353e48;border-radius:999px;padding:6px 13px;font-size:13px;font-weight:700;cursor:pointer;}"
+                + ".card{background:#1d2228;border:1px solid #2c333d;border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:12px;}"
+                + ".srow{display:flex;align-items:center;justify-content:space-between;gap:12px;}"
+                + ".sname{font-size:14.5px;font-weight:700;color:#f8fafc;}"
+                + ".sdesc{font-size:12px;color:#94a3b8;margin-top:2px;}"
+                + ".sw{position:relative;width:50px;height:28px;border-radius:999px;background:#2b323b;border:1px solid #3e4754;cursor:pointer;flex:0 0 50px;}"
+                + ".sw.on{background:#10b981;border-color:#10b981;}"
+                + ".sw::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .18s;}"
+                + ".sw.on::after{transform:translateX(22px);}"
+                + "</style></head><body>"
+                + "<div class=\"dock\">"
+                + "<div class=\"dl-bar\" id=\"dlBar\"><span class=\"dl-msg\" id=\"dlMsg\">Download</span>"
+                + "<div style=\"display:flex;gap:6px;\"><button class=\"dl-btn\" id=\"dlMgr\" type=\"button\">Manager</button>"
+                + "<button class=\"dl-btn\" id=\"dlCls\" type=\"button\">✕</button></div></div>"
+                + "<div class=\"row\">"
+                + "<button class=\"ibtn\" id=\"bBack\" type=\"button\">‹</button>"
+                + "<button class=\"ibtn\" id=\"bHome\" type=\"button\">⌂</button>"
+                + "<form class=\"uform\" id=\"uForm\"><input class=\"uinput\" id=\"uIn\" type=\"text\" placeholder=\"Search or enter URL...\" autocomplete=\"off\"/></form>"
+                + "<button class=\"ibtn\" id=\"bDl\" type=\"button\">↓</button>"
+                + "<button class=\"ibtn\" id=\"bSet\" type=\"button\">⋮</button>"
+                + "</div></div>"
+                + "<div class=\"backdrop\" id=\"sMod\"><div class=\"sheet\">"
+                + "<div class=\"shead\"><h3 class=\"stitle\">Postavke</h3><button class=\"cbtn\" id=\"sCls\" type=\"button\">Zatvori</button></div>"
+                + "<div class=\"card\">"
+                + "<div class=\"srow\"><div><div class=\"sname\">AdBlocker</div><div class=\"sdesc\">Blokiranje oglasa i trackera</div></div><button class=\"sw on\" id=\"swAd\" type=\"button\"></button></div>"
+                + "<div class=\"srow\"><div><div class=\"sname\">Darken (Tamni prikaz)</div><div class=\"sdesc\">Tamna pozadina uz zaštitu video playera</div></div><button class=\"sw on\" id=\"swDk\" type=\"button\"></button></div>"
+                + "<div class=\"srow\"><div><div class=\"sname\">Auto Consent</div><div class=\"sdesc\">Automatsko zatvaranje kolačića i CMP bannera</div></div><button class=\"sw on\" id=\"swCs\" type=\"button\"></button></div>"
+                + "<div class=\"srow\"><div><div class=\"sname\">Desktop mode</div><div class=\"sdesc\">Prikaz stolne verzije stranice</div></div><button class=\"sw\" id=\"swDt\" type=\"button\"></button></div>"
+                + "</div>"
+                + "<div style=\"display:flex;gap:8px;justify-content:flex-end;\">"
+                + "<button class=\"cbtn\" id=\"bClr\" type=\"button\">Očisti cache</button>"
+                + "<button class=\"cbtn\" id=\"bSysDl\" type=\"button\">Preuzimanja</button>"
+                + "</div></div></div>"
+                + "<script>"
+                + "(function(){const B=window.HudBridge,uF=document.getElementById('uForm'),uI=document.getElementById('uIn'),sM=document.getElementById('sMod'),dlB=document.getElementById('dlBar'),dlT=document.getElementById('dlMsg');"
+                + "uF.addEventListener('submit',e=>{e.preventDefault();uI.blur();B&&B.navigate(uI.value);});"
+                + "document.getElementById('bBack').onclick=()=>B&&B.goBack();"
+                + "document.getElementById('bHome').onclick=()=>B&&B.goHome();"
+                + "document.getElementById('bDl').onclick=()=>B&&B.openDownloadsPage();"
+                + "document.getElementById('dlMgr').onclick=()=>B&&B.openAndroidDownloads();"
+                + "document.getElementById('dlCls').onclick=()=>dlB.classList.remove('show');"
+                + "document.getElementById('bSysDl').onclick=()=>{sM.classList.remove('open');B&&B.openAndroidDownloads();};"
+                + "document.getElementById('bClr').onclick=()=>{B&&B.clearCacheAndCookies();sM.classList.remove('open');};"
+                + "function sync(){if(!B)return;try{const d=JSON.parse(B.getSettingsJson()||'{}');"
+                + "document.getElementById('swAd').classList.toggle('on',d.adblock!==false);"
+                + "document.getElementById('swDk').classList.toggle('on',d.darken!==false);"
+                + "document.getElementById('swCs').classList.toggle('on',d.consent!==false);"
+                + "document.getElementById('swDt').classList.toggle('on',Boolean(d.desktop));}catch(e){}}"
+                + "document.getElementById('bSet').onclick=()=>{sync();sM.classList.add('open');};"
+                + "document.getElementById('sCls').onclick=()=>sM.classList.remove('open');"
+                + "sM.onclick=e=>{if(e.target===sM)sM.classList.remove('open');};"
+                + "function bindSw(id,key){const el=document.getElementById(id);el.onclick=()=>{const n=!el.classList.contains('on');el.classList.toggle('on',n);B&&B.setFlag(key,n);};}"
+                + "bindSw('swAd','adblock_enabled');bindSw('swDk','darken_enabled');bindSw('swCs','consent_enabled');bindSw('swDt','desktop_mode');"
+                + "window.onPageUrlChanged=u=>{if(document.activeElement!==uI)uI.value=u||'';};"
+                + "window.onNativeDownloadStarted=f=>{dlT.textContent='⬇ Preuzimanje: '+f;dlB.classList.add('show');};"
+                + "window.onNativeDownloadComplete=()=>{dlT.textContent=dlT.textContent.replace('⬇ Preuzimanje:','✓ Preuzeto:');dlB.classList.add('show');};"
+                + "})();</script></body></html>";
     }
 
     @Override
