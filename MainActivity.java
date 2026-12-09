@@ -13882,6 +13882,42 @@ JSONArray tbArr = new JSONArray();
         }
 
         @JavascriptInterface
+        public String addUserFilterRuleFromPicker(String ruleText, String host, String fallbackSelector) {
+            String cleanRule = ruleText == null ? "" : ruleText.trim();
+            if (!TextUtils.isEmpty(cleanRule)) {
+                JSONArray rules = getUserFilterRules();
+                boolean exists = false;
+                for (int i = 0; i < rules.length(); i++) {
+                    if (cleanRule.equals(rules.optString(i, "").trim())) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) {
+                    rules.put(cleanRule);
+                    saveUserFilterRules(rules);
+                }
+            }
+            JSONArray siteArr = getSiteBlockedSelectors(host);
+            if (!TextUtils.isEmpty(fallbackSelector)) {
+                boolean hasSel = false;
+                for (int i = 0; i < siteArr.length(); i++) {
+                    if (fallbackSelector.equals(siteArr.optString(i, "").trim())) {
+                        hasSel = true;
+                        break;
+                    }
+                }
+                if (!hasSel) {
+                    siteArr.put(fallbackSelector);
+                    saveSiteBlockedSelectors(host, siteArr);
+                }
+            }
+            rebuildAdFilterIndexAsync(MainActivity.this::pushCosmeticCssToOpenTabs);
+            runOnUiThread(() -> Toast.makeText(MainActivity.this, "✓ Rule added to User filter", Toast.LENGTH_SHORT).show());
+            return siteArr.toString();
+        }
+
+        @JavascriptInterface
         public String undoBlockedSelector(String host) {
             JSONArray arr = getSiteBlockedSelectors(host);
             JSONArray next = new JSONArray();

@@ -2956,6 +2956,10 @@
     if (blockBtn) {
       blockBtn.style.opacity = pickedEl ? '1' : '0.45';
     }
+    const addRuleBtn = document.getElementById('__hp_add_rule');
+    if (addRuleBtn) {
+      addRuleBtn.style.opacity = pickedEl ? '1' : '0.45';
+    }
     if (!pickedEl || !pickedEl.isConnected) {
       const infoEmpty = document.getElementById('__hud_picker_info');
       if (infoEmpty) infoEmpty.textContent = 'Tap element to highlight red';
@@ -3054,7 +3058,10 @@
   }
 
   function isPickerBarTarget(target) {
-    return Boolean(pickerBar && target && (target === pickerBar || pickerBar.contains(target)));
+    if (!pickerBar || !target) return false;
+    if (target === pickerBar || pickerBar.contains(target)) return true;
+    var el = target.nodeType === 1 ? target : target.parentElement;
+    return Boolean(el && el.closest && el.closest('#__hud_picker_bar'));
   }
 
   function onPickerDocTouchStart(e) {
@@ -3161,12 +3168,25 @@
         '<span id="__hud_picker_info" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:10px;color:#a3a8b0;font-family:monospace;">Drag bar or tap element</span>' +
         '<button id="__hp_dock_toggle" type="button" title="Move Top / Bottom" style="flex:0 0 auto;height:22px;padding:0 7px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">↕</button>' +
       '</div>' +
-      '<div style="display:grid;grid-template-columns:1fr 1fr 1.2fr 0.9fr 0.9fr;gap:5px;">' +
-        '<button id="__hp_parent" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10.5px;font-weight:800;">Broader ↑</button>' +
-        '<button id="__hp_child" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10.5px;font-weight:800;">Narrower ↓</button>' +
-        '<button id="__hp_block" type="button" style="height:33px;border-radius:999px;border:none;background:#ef4444;color:#ffffff;font-size:11px;font-weight:900;opacity:0.45;">Block</button>' +
-        '<button id="__hp_undo" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:10.5px;font-weight:800;">Undo</button>' +
-        '<button id="__hp_done" type="button" style="height:33px;border-radius:999px;border:none;background:#c8ccd0;color:#000000;font-size:10.5px;font-weight:900;">Done</button>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr 1.05fr 1.05fr 0.85fr 0.85fr;gap:4px;">' +
+        '<button id="__hp_parent" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Broader ↑</button>' +
+        '<button id="__hp_child" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Narrower ↓</button>' +
+        '<button id="__hp_block" type="button" style="height:33px;border-radius:999px;border:none;background:#ef4444;color:#ffffff;font-size:10.5px;font-weight:900;opacity:0.45;">Block</button>' +
+        '<button id="__hp_add_rule" type="button" style="height:33px;border-radius:999px;border:1px solid #34d399;background:#102a22;color:#34d399;font-size:10px;font-weight:900;opacity:0.45;">+ Rule</button>' +
+        '<button id="__hp_undo" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:10px;font-weight:800;">Undo</button>' +
+        '<button id="__hp_done" type="button" style="height:33px;border-radius:999px;border:none;background:#c8ccd0;color:#000000;font-size:10px;font-weight:900;">Done</button>' +
+      '</div>' +
+      '<div id="__hp_rule_editor" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #2b2f36;">' +
+        '<div style="display:flex;gap:5px;margin-bottom:6px;align-items:center;">' +
+          '<button id="__hp_mode_url" type="button" style="flex:1;height:26px;border-radius:8px;border:1px solid #34d399;background:#102a22;color:#34d399;font-size:10px;font-weight:800;">URL / Domain rule</button>' +
+          '<button id="__hp_mode_css" type="button" style="flex:1;height:26px;border-radius:8px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:10px;font-weight:800;">CSS selector rule</button>' +
+        '</div>' +
+        '<input id="__hp_rule_input" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" ' +
+          'style="width:100%;box-sizing:border-box;height:34px;border-radius:8px;border:1px solid #4a4e56;background:#14161a;color:#f3f4f6;padding:0 9px;font-size:11.5px;font-family:monospace;margin-bottom:6px;user-select:text;-webkit-user-select:text;" />' +
+        '<div style="display:flex;gap:6px;">' +
+          '<button id="__hp_rule_cancel" type="button" style="flex:1;height:30px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10.5px;font-weight:800;">Cancel</button>' +
+          '<button id="__hp_rule_save" type="button" style="flex:1.4;height:30px;border-radius:999px;border:none;background:#34d399;color:#051b14;font-size:11px;font-weight:900;">Save to AdBlocker</button>' +
+        '</div>' +
       '</div>';
 
     document.documentElement.appendChild(pickerBar);
@@ -3310,6 +3330,145 @@
           applyBlockedSelectors(updated);
         } catch (err) {}
       }
+      pickedEl = null;
+      pickerHistoryStack = [];
+      updatePickerHighlight();
+    }, true);
+
+    function extractUrlRuleForElement(el) {
+      if (!el) return '';
+      var rawUrl = '';
+      try {
+        if (el.tagName === 'A' && el.href) rawUrl = el.href;
+        else if ((el.tagName === 'IMG' || el.tagName === 'IFRAME' || el.tagName === 'SCRIPT' || el.tagName === 'VIDEO' || el.tagName === 'EMBED') && (el.currentSrc || el.src)) {
+          rawUrl = el.currentSrc || el.src;
+        }
+        if (!rawUrl) {
+          var anchor = el.closest ? el.closest('a[href]') : null;
+          if (anchor && anchor.href) rawUrl = anchor.href;
+        }
+        if (!rawUrl) {
+          var innerLink = el.querySelector ? el.querySelector('a[href], img[src], iframe[src]') : null;
+          if (innerLink) rawUrl = innerLink.href || innerLink.currentSrc || innerLink.src || '';
+        }
+      } catch (e) {}
+
+      if (rawUrl && /^https?:\/\//i.test(rawUrl)) {
+        try {
+          var u = new URL(rawUrl);
+          var cleanHost = (u.hostname || '').replace(/^www\./i, '').toLowerCase();
+          var path = (u.pathname || '/');
+          if (path.length > 1 && path.length <= 42) {
+            return '||' + cleanHost + path + '^';
+          }
+          return '||' + cleanHost + '^';
+        } catch (e) {}
+      }
+      var sel = buildCssSelector(el);
+      return sel ? (host + '##' + sel) : '';
+    }
+
+    function extractCssRuleForElement(el) {
+      if (!el) return '';
+      var sel = buildCssSelector(el);
+      return sel ? (host + '##' + sel) : '';
+    }
+
+    const ruleEditorBox = document.getElementById('__hp_rule_editor');
+    const ruleInputEl = document.getElementById('__hp_rule_input');
+    const modeUrlBtn = document.getElementById('__hp_mode_url');
+    const modeCssBtn = document.getElementById('__hp_mode_css');
+
+    function setRuleEditorMode(mode) {
+      if (!pickedEl || !ruleInputEl) return;
+      if (mode === 'css') {
+        ruleInputEl.value = extractCssRuleForElement(pickedEl);
+        if (modeCssBtn) {
+          modeCssBtn.style.borderColor = '#34d399';
+          modeCssBtn.style.background = '#102a22';
+          modeCssBtn.style.color = '#34d399';
+        }
+        if (modeUrlBtn) {
+          modeUrlBtn.style.borderColor = '#4a4e56';
+          modeUrlBtn.style.background = '#161618';
+          modeUrlBtn.style.color = '#a3a8b0';
+        }
+      } else {
+        ruleInputEl.value = extractUrlRuleForElement(pickedEl);
+        if (modeUrlBtn) {
+          modeUrlBtn.style.borderColor = '#34d399';
+          modeUrlBtn.style.background = '#102a22';
+          modeUrlBtn.style.color = '#34d399';
+        }
+        if (modeCssBtn) {
+          modeCssBtn.style.borderColor = '#4a4e56';
+          modeCssBtn.style.background = '#161618';
+          modeCssBtn.style.color = '#a3a8b0';
+        }
+      }
+    }
+
+    document.getElementById('__hp_add_rule').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!pickedEl || !ruleEditorBox || !ruleInputEl) return;
+      ruleEditorBox.style.display = 'block';
+      setRuleEditorMode('url');
+      setTimeout(function() {
+        try {
+          ruleInputEl.focus();
+          ruleInputEl.setSelectionRange(ruleInputEl.value.length, ruleInputEl.value.length);
+        } catch (e) {}
+      }, 40);
+    }, true);
+
+    if (modeUrlBtn) {
+      modeUrlBtn.addEventListener('click', function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setRuleEditorMode('url');
+      }, true);
+    }
+    if (modeCssBtn) {
+      modeCssBtn.addEventListener('click', function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setRuleEditorMode('css');
+      }, true);
+    }
+
+    document.getElementById('__hp_rule_cancel').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ruleEditorBox) ruleEditorBox.style.display = 'none';
+    }, true);
+
+    document.getElementById('__hp_rule_save').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!pickedEl || !ruleInputEl) return;
+      const customRule = (ruleInputEl.value || '').trim();
+      if (!customRule) return;
+      const targetEl = pickedEl;
+      const sel = buildCssSelector(targetEl);
+      if (targetEl.tagName === 'IFRAME') {
+        try {
+          targetEl.setAttribute('data-hud-blocked-embed', '1');
+          if (targetEl.hasAttribute('srcdoc')) targetEl.removeAttribute('srcdoc');
+        } catch (e) {}
+      }
+      if (window.HudBridge && typeof window.HudBridge.addUserFilterRuleFromPicker === 'function') {
+        try {
+          const updated = JSON.parse(window.HudBridge.addUserFilterRuleFromPicker(customRule, host, sel || ''));
+          applyBlockedSelectors(updated);
+        } catch (err) {}
+      } else if (window.HudBridge && typeof window.HudBridge.addBlockedSelector === 'function' && sel) {
+        try {
+          const updated = JSON.parse(window.HudBridge.addBlockedSelector(host, sel));
+          applyBlockedSelectors(updated);
+        } catch (err) {}
+      }
+      if (ruleEditorBox) ruleEditorBox.style.display = 'none';
       pickedEl = null;
       pickerHistoryStack = [];
       updatePickerHighlight();
