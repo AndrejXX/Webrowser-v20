@@ -332,13 +332,54 @@
       '.ad-container:not(:has(video))',
       '.ad-wrapper:not(:has(video))',
       'div[id^="ad-slot-"]',
-      'div[id^="ad_slot_"]'
+      'div[id^="ad_slot_"]',
+      '[class*="sticky-ad" i]',
+      '[id*="sticky-ad" i]',
+      '[class*="sticky_ad" i]',
+      '[class*="floating-ad" i]',
+      '[class*="popup-ad" i]',
+      '[class*="bottom-banner" i]',
+      '[class*="sticky-banner" i]',
+      '.cmplz-cookiebanner',
+      '.pum-overlay',
+      '.pum-container',
+      '.sgpb-popup-dialog-main-div-wrapper',
+      '.sgpb-popup-overlay',
+      '.mailpoet_form_popup_overlay',
+      '.mc-modal',
+      '.mc-modal-bg',
+      '[class*="newsletter-popup" i]',
+      '[id*="newsletter-popup" i]'
     ].join(', ') + ' { display: none !important; visibility: hidden !important; height: 0 !important; min-height: 0 !important; max-height: 0 !important; overflow: hidden !important; pointer-events: none !important; }';
     (document.head || document.documentElement).appendChild(builtinAdCss);
 
     function collapseLateAdSlots(root) {
       const scope = root && root.querySelectorAll ? root : document;
       try {
+        // Hide fixed bottom/floating promotional/ad bars (e.g. plavakamenica.hr sticky promo bar & WordPress popup banners)
+        if (document.body) {
+          const fixedCandidates = document.querySelectorAll('div, aside, section');
+          for (let f = 0; f < fixedCandidates.length && f < 180; f++) {
+            const el = fixedCandidates[f];
+            if (!el || isHudOwnEl(el) || el.getAttribute('data-hud-ad-collapsed') === '1') continue;
+            const cs = getComputedStyle(el);
+            if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
+            const r = el.getBoundingClientRect();
+            if (r.height < 32 || r.height > 340 || r.width < window.innerWidth * 0.65) continue;
+            const isBottomPinned = (window.innerHeight - r.bottom) <= 28 && r.top > window.innerHeight * 0.45;
+            if (!isBottomPinned) continue;
+            if (el.querySelector('nav, input[type="search"], form[role="search"], video, audio')) continue;
+            const hasCloseBtn = Boolean(el.querySelector('button, [role="button"], [class*="close" i], [aria-label*="close" i], [aria-label*="zatvori" i]'));
+            const clsId = ((typeof el.className === 'string' ? el.className : '') + ' ' + (el.id || '')).toLowerCase();
+            const isAdOrPromo = /(ad|banner|promo|sponsor|popup|sticky|float|offer|newsletter|widget|notice|toast)/.test(clsId) || hasCloseBtn;
+            if (isAdOrPromo) {
+              el.setAttribute('data-hud-ad-collapsed', '1');
+              el.style.setProperty('display', 'none', 'important');
+              el.style.setProperty('visibility', 'hidden', 'important');
+              el.style.setProperty('pointer-events', 'none', 'important');
+            }
+          }
+        }
         const adNodes = scope.querySelectorAll(
           'ins.adsbygoogle, [id^="div-gpt-ad"], [data-google-query-id], [data-ad-slot], iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"], iframe[src*="safeframe"], iframe[id^="google_ads_iframe"]'
         );
@@ -981,10 +1022,11 @@
         video.style.setProperty('pointer-events', 'auto', 'important');
         video.style.setProperty('visibility', 'visible', 'important');
         video.style.setProperty('opacity', '1', 'important');
-        if (!video.controls && !hasVisibleCustomControls(video)) {
+        if (!video.controls) {
           video.controls = true;
           video.setAttribute('controls', 'controls');
         }
+        video.removeAttribute('disablepictureinpicture');
         if (!video.dataset.hudAudioHooked) {
           video.dataset.hudAudioHooked = '1';
           video.addEventListener('play', function() {
@@ -1036,8 +1078,9 @@
           for (let i = 0; i < siblings.length; i++) {
             const sib = siblings[i];
             if (sib === video || sib.contains(video) || sib.tagName === 'BUTTON') continue;
-            if (sib.querySelector('button, input[type="range"], .vjs-control-bar, .jw-controls, .brid-controls, [class*="control-bar"]')) {
+            if (sib.matches && sib.matches('.vjs-control-bar, .jw-controls, .plyr__controls, .brid-controls, [class*="control-bar"]') || sib.querySelector('button, input[type="range"], .vjs-control-bar, .jw-controls, .brid-controls, [class*="control-bar"]')) {
               sib.style.setProperty('z-index', '30', 'important');
+              sib.style.setProperty('pointer-events', 'auto', 'important');
               continue;
             }
             const txt = (sib.innerText || '').trim();
@@ -2200,8 +2243,13 @@
     const embedDarkCss = document.createElement('style');
     embedDarkCss.id = '__hud_social_embed_dark';
     embedDarkCss.textContent = [
+      'twitter-widget',
+      'iframe[id^="twitter-widget"]',
+      'iframe[title*="Twitter" i]' + notVideoIframe,
+      'iframe[title*="X Post" i]' + notVideoIframe,
       'iframe[src*="twitter.com"]' + notVideoIframe,
       'iframe[src*="x.com"]' + notVideoIframe,
+      'iframe[src*="twimg.com"]' + notVideoIframe,
       'iframe[src*="instagram.com"]' + notVideoIframe,
       'iframe[src*="anketa" i]' + notVideoIframe,
       'iframe[src*="poll" i]' + notVideoIframe,
@@ -2229,13 +2277,17 @@
     [
       'blockquote.twitter-tweet',
       'blockquote.instagram-media',
+      '.twitter-tweet',
       '.twitter-tweet-rendered',
       '.instagram-media-rendered',
+      '[data-tweet-id]',
       '[id*="anketa" i]',
       '[class*="anketa" i]',
       '[id*="poll" i]',
       '[class*="poll" i]'
-    ].join(', ') + ' { color-scheme: dark !important; background-color: #16181c !important; color: #dde1e6 !important; border-color: #2c313a !important; }';
+    ].join(', ') + ' { color-scheme: dark !important; background-color: #16181c !important; color: #dde1e6 !important; border-color: #2c313a !important; }
+' +
+    'twitter-widget img, .twitter-tweet-rendered img { filter: invert(1) hue-rotate(180deg) !important; }';
     (document.head || document.documentElement).appendChild(embedDarkCss);
   }
 

@@ -3630,6 +3630,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 saveDownloadsArray(arr);
 
                 runOnUiThread(() -> {
+                    lastCompletedDownloadId = syntheticId;
+                    lastCompletedDownloadMime = TextUtils.isEmpty(mimeType) ? "*/*" : mimeType;
                     downloadBannerMinimized = false;
                     showDownloadProgressStrip("✓ Download completed: " + fileName, 100, false, true);
                     Toast.makeText(MainActivity.this, "✓ Download completed: " + fileName, Toast.LENGTH_LONG).show();
@@ -17703,23 +17705,81 @@ JSONArray tbArr = new JSONArray();
         downloadProgressBanner.setVisibility(View.VISIBLE);
     }
 
-    private void openCompletedDownloadById(long dmId, String mime) {
-        if (dmId <= 0) {
-            showDownloadsDialog();
-            return;
+    private String resolveMimeFromNameOrFallback(String fileName, String mime) {
+        if (!TextUtils.isEmpty(mime) && !"*/*".equals(mime) && !"application/octet-stream".equalsIgnoreCase(mime)) {
+            return mime;
         }
-        try {
-            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-            Uri u = dm != null ? dm.getUriForDownloadedFile(dmId) : null;
-            if (u != null) {
+        if (!TextUtils.isEmpty(fileName)) {
+            int dot = fileName.lastIndexOf('.');
+            if (dot >= 0 && dot < fileName.length() - 1) {
+                String ext = fileName.substring(dot + 1).toLowerCase(Locale.ROOT);
+                String guessed = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+                if (!TextUtils.isEmpty(guessed)) return guessed;
+                if ("apk".equals(ext)) return "application/vnd.android.package-archive";
+                if ("pdf".equals(ext)) return "application/pdf";
+                if ("zip".equals(ext)) return "application/zip";
+                if ("mp4".equals(ext)) return "video/mp4";
+                if ("mht".equals(ext) || "mhtml".equals(ext)) return "multipart/related";
+            }
+        }
+        return TextUtils.isEmpty(mime) ? "*/*" : mime;
+    }
+
+    private void openCompletedDownloadById(long dmId, String mime) {
+        Uri targetUri = null;
+        String resolvedName = "";
+        if (dmId > 0) {
+            try {
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                if (dm != null) {
+                    targetUri = dm.getUriForDownloadedFile(dmId);
+                }
+            } catch (Exception ignored) {}
+        }
+        JSONArray arr = getDownloadsArray();
+        JSONObject matchedItem = null;
+        for (int i = arr.length() - 1; i >= 0; i--) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            if (dmId > 0 && o.optLong("dmId", -1L) == dmId) {
+                matchedItem = o;
+                break;
+            }
+            if (matchedItem == null) {
+                matchedItem = o;
+            }
+        }
+        if (matchedItem != null) {
+            resolvedName = matchedItem.optString("fileName", "");
+            if (TextUtils.isEmpty(mime) || "*/*".equals(mime)) {
+                mime = matchedItem.optString("mimeType", mime);
+            }
+            if (targetUri == null) {
+                targetUri = resolveDownloadedFileUri(matchedItem);
+            }
+            if (targetUri == null && !TextUtils.isEmpty(resolvedName)) {
+                File pubFile = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), resolvedName);
+                if (pubFile.exists()) {
+                    try {
+                        targetUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", pubFile);
+                    } catch (Exception ignored) {}
+                }
+            }
+        }
+        if (targetUri != null) {
+            try {
+                String finalMime = resolveMimeFromNameOrFallback(resolvedName, mime);
                 Intent viewInt = new Intent(Intent.ACTION_VIEW);
-                viewInt.setDataAndType(u, TextUtils.isEmpty(mime) ? "*/*" : mime);
-                viewInt.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                viewInt.setDataAndType(targetUri, finalMime);
+                viewInt.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(Intent.createChooser(viewInt, "Open file..."));
                 return;
+            } catch (Exception e) {
+                Toast.makeText(this, "No app available to open this file", Toast.LENGTH_SHORT).show();
+                return;
             }
-        } catch (Exception ignored) {}
-        showDownloadsDialog();
+        }
+        openChromeDownloadsTab();
     }
 
     private void registerDownloadCompleteReceiver() {
