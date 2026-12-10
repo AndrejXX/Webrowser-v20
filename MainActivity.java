@@ -640,12 +640,16 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
+    private long tabActivitySeq = 0L;
+
     private static class BrowserTab {
         final String id = UUID.randomUUID().toString();
         HudWebView webView;
         boolean incognito;
         String title = "New Tab";
         String url = BUILTIN_HOME_URL;
+        long lastActiveAtMs = System.currentTimeMillis();
+        long lastActivitySeq = 0L;
         int blockedAds = 0;
         boolean isTranslated = false;
         String originalUrlBeforeTranslate = null;
@@ -4371,7 +4375,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 if (t.incognito) continue;
                 snapshot.add(new String[]{
                         TextUtils.isEmpty(t.url) ? getEffectiveHomeUrl() : t.url,
-                        TextUtils.isEmpty(t.title) ? "Tab" : t.title
+                        TextUtils.isEmpty(t.title) ? "Tab" : t.title,
+                        String.valueOf(t.lastActiveAtMs)
                 });
                 if (i == currentTabIndex) savedActive = regIdx;
                 regIdx++;
@@ -4384,6 +4389,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         JSONObject o = new JSONObject();
                         o.put("url", pair[0]);
                         o.put("title", pair[1]);
+                        if (pair.length > 2) {
+                            try { o.put("lastActiveAtMs", Long.parseLong(pair[2])); } catch (Exception ignored) {}
+                        }
                         arr.put(o);
                     }
                     prefs.edit()
@@ -4413,6 +4421,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         lazyTab.incognito = false;
                         lazyTab.url = u;
                         lazyTab.title = TextUtils.isEmpty(title) ? "Tab" : title;
+                        lazyTab.lastActiveAtMs = o.optLong("lastActiveAtMs", System.currentTimeMillis() + i);
+                        lazyTab.lastActivitySeq = ++tabActivitySeq;
                         tabs.add(lazyTab);
                     }
                     if (!tabs.isEmpty()) {
@@ -4901,11 +4911,18 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     // =========================================================================
     // TAB LIFECYCLE, DOCUMENT-START ANTI-FLASH & LONG-PRESS HANDLER
     // =========================================================================
+    private void touchTabActivity(BrowserTab t) {
+        if (t == null) return;
+        t.lastActiveAtMs = System.currentTimeMillis();
+        t.lastActivitySeq = ++tabActivitySeq;
+    }
+
     private void createNewTab(String url, boolean incognito, boolean switchToIt) {
         BrowserTab tab = new BrowserTab();
         tab.incognito = incognito;
         tab.url = url;
         tab.title = incognito ? "Incognito" : "New Tab";
+        touchTabActivity(tab);
         tabs.add(tab);
 
         if (switchToIt || currentTabIndex < 0) {
@@ -4926,6 +4943,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         tab.url = "";
         tab.title = incognito ? "Incognito" : "Loading...";
         tab.openerTabId = openerTabId;
+        touchTabActivity(tab);
         ensureTabWebView(tab);
         if (!TextUtils.isEmpty(parentHost)) {
             applyPerSiteSettingsBeforeLoad(tab, parentHost);
@@ -5189,6 +5207,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             public void onPageStarted(WebView view, String loadedUrl, Bitmap favicon) {
                 String safeUrl = loadedUrl != null ? loadedUrl : "";
                 tab.url = safeUrl;
+                touchTabActivity(tab);
                 tab.detectedVideos.clear();
                 tab.blockedAds = 0;
                 tab.hudInjectedForLoad = false;
@@ -5490,6 +5509,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
         }
         currentTabIndex = index;
+        touchTabActivity(target);
         hidePageDarkCover(0L);
         closeFindBar();
         hideAutocomplete();
@@ -5590,6 +5610,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void navigateCurrentTab(String rawInput) {
         BrowserTab tab = getCurrentTab();
         if (tab == null) return;
+        touchTabActivity(tab);
         ensureTabWebView(tab);
         String finalUrl = normalizeInputToUrl(rawInput);
         String host = extractHost(finalUrl);
@@ -10646,10 +10667,26 @@ JSONArray tbArr = new JSONArray();
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
 
+        List<Integer> sortedTabIndices = new ArrayList<>(tabs.size());
         for (int i = 0; i < tabs.size(); i++) {
-            final int idx = i;
-            BrowserTab t = tabs.get(i);
-            boolean active = (i == currentTabIndex);
+            sortedTabIndices.add(i);
+        }
+        Collections.sort(sortedTabIndices, (a, b) -> {
+            if (a == currentTabIndex && b != currentTabIndex) return -1;
+            if (b == currentTabIndex && a != currentTabIndex) return 1;
+            BrowserTab ta = tabs.get(a);
+            BrowserTab tb = tabs.get(b);
+            int cmpSeq = Long.compare(tb.lastActivitySeq, ta.lastActivitySeq);
+            if (cmpSeq != 0) return cmpSeq;
+            int cmpTime = Long.compare(tb.lastActiveAtMs, ta.lastActiveAtMs);
+            if (cmpTime != 0) return cmpTime;
+            return Integer.compare(b, a);
+        });
+
+        for (int pos = 0; pos < sortedTabIndices.size(); pos++) {
+            final int idx = sortedTabIndices.get(pos);
+            BrowserTab t = tabs.get(idx);
+            boolean active = (idx == currentTabIndex);
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
