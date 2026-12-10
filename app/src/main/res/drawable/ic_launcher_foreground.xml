@@ -1,51 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-
-    <!-- Outer metallic compass bezel -->
+    <!-- Outer neon globe ring -->
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#CBD5E1"
-        android:strokeWidth="4.2"
-        android:pathData="M54,18A36,36 0 1,1 53.98,18Z" />
-
-    <!-- Inner subtle dial ring -->
+        android:pathData="M54,28A26,26 0 1,1 53.99,28Z"
+        android:strokeWidth="3.2"
+        android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="28"
+                android:startY="28"
+                android:endX="80"
+                android:endY="80"
+                android:type="linear">
+                <item android:offset="0" android:color="#38BDF8" />
+                <item android:offset="0.5" android:color="#34D399" />
+                <item android:offset="1" android:color="#818CF8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Meridian arc -->
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#64748B"
-        android:strokeWidth="1.8"
-        android:pathData="M54,25A29,29 0 1,1 53.98,25Z" />
-
-    <!-- Cardinal tick marks (N, E, S, W) -->
+        android:pathData="M54,28C63.5,35 63.5,73 54,80C44.5,73 44.5,35 54,28Z"
+        android:strokeWidth="2.4"
+        android:strokeColor="#34D399"
+        android:fillColor="#00000000" />
+    <!-- Equator & latitude arcs -->
     <path
-        android:fillColor="#E2E8F0"
-        android:pathData="M52.6,18.5h2.8v6.2h-2.8zM52.6,83.3h2.8v6.2h-2.8zM18.5,52.6h6.2v2.8h-6.2zM83.3,52.6h6.2v2.8h-6.2z" />
-
-    <!-- Secondary 4-point star -->
+        android:pathData="M29,54L79,54M33,43C45,46 63,46 75,43M33,65C45,62 63,62 75,65"
+        android:strokeWidth="2.2"
+        android:strokeColor="#38BDF8"
+        android:fillColor="#00000000" />
+    <!-- Sleek compass / speed pointer accent -->
     <path
-        android:fillColor="#64748B"
-        android:pathData="M34,34L51.5,51.5L36,56L51.5,56.5L34,74L51.5,56.5L56,72L56.5,56.5L74,74L56.5,56.5L72,52L56.5,51.5L74,34L56.5,51.5L52,36L51.5,51.5Z" />
-
-    <!-- Primary compass rose points -->
+        android:pathData="M67,37L57,57L41,71L51,51Z"
+        android:fillColor="#34D399" />
     <path
-        android:fillColor="#E2E8F0"
-        android:pathData="M54,27L58.5,54L54,81L49.5,54Z" />
-    <path
-        android:fillColor="#94A3B8"
-        android:pathData="M27,54L54,49.5L81,54L54,58.5Z" />
-
-    <!-- Angled needle accent -->
-    <path
-        android:fillColor="#38BDF8"
-        android:pathData="M71,37L57.5,54L54,54L50.5,54L37,71L50.5,54L54,54L57.5,54Z" />
-
-    <!-- Center pivot cap -->
-    <path
-        android:fillColor="#1E293B"
-        android:strokeColor="#E2E8F0"
-        android:strokeWidth="2.0"
-        android:pathData="M54,49.5A4.5,4.5 0 1,1 53.99,49.5Z" />
+        android:pathData="M54,54m-2.8,0a2.8,2.8 0 1,1 5.6,0a2.8,2.8 0 1,1 -5.6,0"
+        android:fillColor="#FFFFFF" />
 </vector>
