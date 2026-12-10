@@ -332,13 +332,65 @@
       '.ad-container:not(:has(video))',
       '.ad-wrapper:not(:has(video))',
       'div[id^="ad-slot-"]',
-      'div[id^="ad_slot_"]'
+      'div[id^="ad_slot_"]',
+      'ins.adsbygoogle[data-vignette-loaded]',
+      'ins.adsbygoogle[data-ad-status="filled"][style*="position: fixed"]',
+      'div[id^="google_vignette"]',
+      'iframe[id^="aswift_"][style*="position: fixed"]',
+      'iframe[id^="google_esf"]',
+      '[class*="sticky-ad" i]',
+      '[id*="sticky-ad" i]',
+      '[class*="bottom-banner" i]',
+      '[class*="sticky-banner" i]'
     ].join(', ') + ' { display: none !important; visibility: hidden !important; height: 0 !important; min-height: 0 !important; max-height: 0 !important; overflow: hidden !important; pointer-events: none !important; }';
     (document.head || document.documentElement).appendChild(builtinAdCss);
+
+    function dismissGoogleVignetteAndStickyBars() {
+      try {
+        if (location.hash && location.hash.indexOf('google_vignette') !== -1) {
+          history.replaceState(null, '', location.pathname + location.search);
+        }
+        const fixedEls = document.querySelectorAll('ins.adsbygoogle, div, aside, section, iframe');
+        const vw = window.innerWidth || 360;
+        const vh = window.innerHeight || 780;
+        for (let i = 0; i < fixedEls.length; i++) {
+          const el = fixedEls[i];
+          if (!el || isHudOwnEl(el)) continue;
+          const cs = getComputedStyle(el);
+          if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
+          const r = el.getBoundingClientRect();
+          const clsId = ((typeof el.className === 'string' ? el.className : '') + ' ' + (el.id || '')).toLowerCase();
+          // Fullscreen Google Vignette / Interstitial overlay
+          if (r.width >= vw * 0.85 && r.height >= vh * 0.75 && Number(cs.zIndex) >= 100) {
+            if (el.tagName === 'INS' || el.tagName === 'IFRAME' || /(vignette|adsbygoogle|google|interstitial|modal|popup|overlay|ad)/.test(clsId) || el.querySelector('ins.adsbygoogle, iframe[id^="aswift_"], iframe[src*="doubleclick"], iframe[src*="googlesyndication"]')) {
+              el.style.setProperty('display', 'none', 'important');
+              el.style.setProperty('visibility', 'hidden', 'important');
+              el.style.setProperty('pointer-events', 'none', 'important');
+              if (document.documentElement) document.documentElement.style.setProperty('overflow', 'auto', 'important');
+              if (document.body) document.body.style.setProperty('overflow', 'auto', 'important');
+              continue;
+            }
+          }
+          // Bottom floating promo/ad pill bar (e.g. plavakamenica.hr "Gastronomska iskustva" with ×)
+          const isBottomBar = r.width >= vw * 0.65 && r.height >= 34 && r.height <= 220 && (vh - r.bottom) <= 28 && r.top > vh * 0.5;
+          if (isBottomBar && !el.querySelector('nav, input, form, video, audio')) {
+            const hasClose = Boolean(el.querySelector('button, [role="button"], [class*="close" i], [aria-label*="close" i], [aria-label*="zatvori" i]'));
+            if (hasClose || /(ad|banner|promo|sponsor|sticky|float|widget|notice|toast|gastro|tag)/.test(clsId)) {
+              el.style.setProperty('display', 'none', 'important');
+              el.style.setProperty('visibility', 'hidden', 'important');
+              el.style.setProperty('pointer-events', 'none', 'important');
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    window.addEventListener('hashchange', dismissGoogleVignetteAndStickyBars, true);
 
     function collapseLateAdSlots(root) {
       const scope = root && root.querySelectorAll ? root : document;
       try {
+        dismissGoogleVignetteAndStickyBars();
         const adNodes = scope.querySelectorAll(
           'ins.adsbygoogle, [id^="div-gpt-ad"], [data-google-query-id], [data-ad-slot], iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"], iframe[src*="safeframe"], iframe[id^="google_ads_iframe"]'
         );
