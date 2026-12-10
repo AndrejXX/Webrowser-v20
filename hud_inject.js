@@ -972,6 +972,176 @@
       } catch (e) {}
     }
 
+    function formatVidTime(sec) {
+      if (!isFinite(sec) || sec < 0) return '0:00';
+      const s = Math.floor(sec);
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return m + ':' + (r < 10 ? '0' : '') + r;
+    }
+
+    function attachHudVideoControlBar(video) {
+      if (!video || video.tagName !== 'VIDEO' || isYouTubeDomainNow()) return;
+      try {
+        const rect = video.getBoundingClientRect();
+        if (rect.width > 0 && rect.width < 150) return;
+
+        // Find outermost player wrapper so control bar sits cleanly right below the video frame
+        const wrap = video.closest('.video-js, .jwplayer, .plyr, .brid, [class*="brid"], [class*="player-wrapper"], [class*="video-wrapper"], [class*="video-container"]') || video.parentElement || video;
+        if (!wrap || !wrap.parentElement) return;
+
+        let bar = wrap.nextElementSibling;
+        if (!bar || !bar.classList || !bar.classList.contains('__hud_vid_ctrl_bar')) {
+          if (video.dataset.hudCtrlBarAttached === '1') return;
+          video.dataset.hudCtrlBarAttached = '1';
+
+          bar = document.createElement('div');
+          bar.className = '__hud_vid_ctrl_bar notranslate';
+          bar.setAttribute('translate', 'no');
+          bar.style.cssText =
+            'display:flex;align-items:center;gap:6px;margin:6px 0 10px 0;padding:6px 10px;' +
+            'border-radius:12px;background:#1c2026;border:1px solid #323944;color:#e6ecea;' +
+            'font-family:-apple-system,Roboto,sans-serif;font-size:12px;z-index:2147483640;' +
+            'position:relative;pointer-events:auto;box-sizing:border-box;width:100%;';
+
+          const btnStyle =
+            'min-width:32px;height:30px;padding:0 8px;border-radius:8px;border:1px solid #3b4350;' +
+            'background:#262c35;color:#f1f5f9;font-size:12px;font-weight:800;cursor:pointer;' +
+            'display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;';
+
+          const btnPlay = document.createElement('button');
+          btnPlay.type = 'button';
+          btnPlay.style.cssText = btnStyle + 'background:#10b981;border-color:#10b981;color:#04130d;';
+          btnPlay.textContent = video.paused ? '▶' : '⏸';
+          btnPlay.title = 'Play / Pause';
+
+          const btnStop = document.createElement('button');
+          btnStop.type = 'button';
+          btnStop.style.cssText = btnStyle;
+          btnStop.textContent = '⏹';
+          btnStop.title = 'Stop';
+
+          const btnBack = document.createElement('button');
+          btnBack.type = 'button';
+          btnBack.style.cssText = btnStyle;
+          btnBack.textContent = '⏪10s';
+          btnBack.title = 'Back 10s';
+
+          const btnFwd = document.createElement('button');
+          btnFwd.type = 'button';
+          btnFwd.style.cssText = btnStyle;
+          btnFwd.textContent = '10s⏩';
+          btnFwd.title = 'Forward 10s';
+
+          const slider = document.createElement('input');
+          slider.type = 'range';
+          slider.min = '0';
+          slider.max = '1000';
+          slider.value = '0';
+          slider.style.cssText = 'flex:1;min-width:48px;height:20px;accent-color:#10b981;cursor:pointer;';
+
+          const timeLbl = document.createElement('span');
+          timeLbl.style.cssText = 'font-size:10.5px;color:#9aa3b0;white-space:nowrap;font-variant-numeric:tabular-nums;';
+          timeLbl.textContent = '0:00';
+
+          const btnFs = document.createElement('button');
+          btnFs.type = 'button';
+          btnFs.style.cssText = btnStyle;
+          btnFs.textContent = '⛶';
+          btnFs.title = 'Fullscreen';
+
+          function syncBarState() {
+            btnPlay.textContent = video.paused ? '▶' : '⏸';
+            const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+            const cur = isFinite(video.currentTime) ? video.currentTime : 0;
+            if (dur > 0) {
+              slider.value = String(Math.round((cur / dur) * 1000));
+              timeLbl.textContent = formatVidTime(cur) + '/' + formatVidTime(dur);
+            } else {
+              timeLbl.textContent = formatVidTime(cur);
+            }
+          }
+
+          btnPlay.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (video.paused || video.ended) {
+              video.dataset.hudUserMuted = '0';
+              unmuteVideoIfNotUserMuted(video);
+              const p = video.play();
+              if (p && typeof p.catch === 'function') p.catch(function() {});
+            } else {
+              video.pause();
+            }
+            syncBarState();
+          }, true);
+
+          btnStop.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            try { video.pause(); } catch (e) {}
+            try { video.currentTime = 0; } catch (e) {}
+            syncBarState();
+          }, true);
+
+          btnBack.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            try {
+              video.currentTime = Math.max(0, (video.currentTime || 0) - 10);
+            } catch (e) {}
+            syncBarState();
+          }, true);
+
+          btnFwd.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            try {
+              const maxT = (isFinite(video.duration) && video.duration > 0) ? video.duration : ((video.currentTime || 0) + 10);
+              video.currentTime = Math.min(maxT, (video.currentTime || 0) + 10);
+            } catch (e) {}
+            syncBarState();
+          }, true);
+
+          slider.addEventListener('input', function(ev) {
+            ev.stopPropagation();
+            const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+            if (dur > 0) {
+              try { video.currentTime = (Number(slider.value) / 1000) * dur; } catch (e) {}
+            }
+            syncBarState();
+          }, true);
+
+          btnFs.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            try {
+              if (video.requestFullscreen) video.requestFullscreen();
+              else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+              else if (wrap.requestFullscreen) wrap.requestFullscreen();
+            } catch (e) {}
+          }, true);
+
+          video.addEventListener('play', syncBarState, true);
+          video.addEventListener('pause', syncBarState, true);
+          video.addEventListener('timeupdate', syncBarState, true);
+          video.addEventListener('loadedmetadata', syncBarState, true);
+          video.addEventListener('ended', syncBarState, true);
+
+          bar.appendChild(btnPlay);
+          bar.appendChild(btnStop);
+          bar.appendChild(btnBack);
+          bar.appendChild(btnFwd);
+          bar.appendChild(slider);
+          bar.appendChild(timeLbl);
+          bar.appendChild(btnFs);
+
+          wrap.parentElement.insertBefore(bar, wrap.nextSibling);
+          syncBarState();
+        }
+      } catch (e) {}
+    }
+
     function ensureVideoUsable(video) {
       if (!video || video.tagName !== 'VIDEO') return;
       try {
@@ -1024,6 +1194,7 @@
           unmuteVideoIfNotUserMuted(video);
           notifyNativeVideoPlaying();
         }
+        attachHudVideoControlBar(video);
         video.style.setProperty('z-index', '20', 'important');
         video.style.setProperty('filter', 'none', 'important');
         const vRect = video.getBoundingClientRect();
@@ -2200,8 +2371,13 @@
     const embedDarkCss = document.createElement('style');
     embedDarkCss.id = '__hud_social_embed_dark';
     embedDarkCss.textContent = [
+      'twitter-widget:not(:has(iframe))',
+      'iframe[id^="twitter-widget"]',
+      'iframe[title*="Twitter" i]' + notVideoIframe,
+      'iframe[title*="X Post" i]' + notVideoIframe,
       'iframe[src*="twitter.com"]' + notVideoIframe,
       'iframe[src*="x.com"]' + notVideoIframe,
+      'iframe[src*="twimg.com"]' + notVideoIframe,
       'iframe[src*="instagram.com"]' + notVideoIframe,
       'iframe[src*="anketa" i]' + notVideoIframe,
       'iframe[src*="poll" i]' + notVideoIframe,
@@ -2227,15 +2403,19 @@
       '[class*="anketa" i] iframe' + notVideoIframe
     ].join(', ') + ' { color-scheme: dark !important; background-color: #16181c !important; filter: invert(0.91) hue-rotate(180deg) contrast(0.95) !important; }\n' +
     [
+      'twitter-widget',
       'blockquote.twitter-tweet',
       'blockquote.instagram-media',
+      '.twitter-tweet',
       '.twitter-tweet-rendered',
       '.instagram-media-rendered',
+      '[data-tweet-id]',
       '[id*="anketa" i]',
       '[class*="anketa" i]',
       '[id*="poll" i]',
       '[class*="poll" i]'
-    ].join(', ') + ' { color-scheme: dark !important; background-color: #16181c !important; color: #dde1e6 !important; border-color: #2c313a !important; }';
+    ].join(', ') + ' { color-scheme: dark !important; background-color: #16181c !important; color: #dde1e6 !important; border-color: #2c313a !important; }\n' +
+    'blockquote.twitter-tweet img, blockquote.twitter-tweet video, .twitter-tweet img { filter: none !important; }';
     (document.head || document.documentElement).appendChild(embedDarkCss);
   }
 
@@ -2304,6 +2484,30 @@
           'font-size:12px;font-weight:700;text-decoration:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
         if (el.parentNode) {
           el.parentNode.insertBefore(pill, el);
+        }
+      }
+      if (cfg.forceDark && cfg.darkenSocialEmbeds !== false) {
+        const twWidgets = document.querySelectorAll('twitter-widget, iframe[id^="twitter-widget"], .twitter-tweet-rendered');
+        for (let w = 0; w < twWidgets.length; w++) {
+          const tw = twWidgets[w];
+          const sr = tw.shadowRoot || __hudShadowRoots.get(tw);
+          if (sr && !sr.querySelector('#__hud_tw_sr_dark')) {
+            const st = document.createElement('style');
+            st.id = '__hud_tw_sr_dark';
+            st.textContent = ':host, .SandboxRoot, .EmbeddedTweet, article { background-color: #16181c !important; color: #dde1e6 !important; border-color: #2c313a !important; }';
+            sr.appendChild(st);
+          }
+          if (tw.tagName === 'IFRAME') {
+            try {
+              const idoc = tw.contentDocument;
+              if (idoc && idoc.head && !idoc.getElementById('__hud_tw_if_dark')) {
+                const ist = idoc.createElement('style');
+                ist.id = '__hud_tw_if_dark';
+                ist.textContent = 'html, body, .SandboxRoot, .EmbeddedTweet, article { background-color: #16181c !important; color: #dde1e6 !important; border-color: #2c313a !important; }';
+                idoc.head.appendChild(ist);
+              }
+            } catch (ex) {}
+          }
         }
       }
     } catch (e) {}
