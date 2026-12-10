@@ -10698,7 +10698,7 @@ JSONArray tbArr = new JSONArray();
             LinearLayout info = new LinearLayout(this);
             info.setOrientation(LinearLayout.VERTICAL);
             TextView tvTitle = new TextView(this);
-            tvTitle.setText((t.incognito ? "🕵️ " : "") + (TextUtils.isEmpty(t.title) ? "Tab " + (i + 1) : t.title));
+            tvTitle.setText((t.incognito ? "🕵️ " : "") + (TextUtils.isEmpty(t.title) ? "Tab " + (idx + 1) : t.title));
             tvTitle.setTextColor(cText());
             tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
             tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
