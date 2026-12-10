@@ -3308,6 +3308,48 @@
 
   function detectPageSourceLanguage() {
     try {
+      const rawBodyText = (document.body ? (document.body.innerText || '') : '').slice(0, 1600);
+      const lowSample = rawBodyText.toLowerCase();
+
+      // 1. Non-Latin scripts first (Russian / Ukrainian / CJK / Arabic)
+      const cyrMatches = rawBodyText.match(/[а-яёіїєґ]/gi);
+      if (cyrMatches && cyrMatches.length >= 3) {
+        if (/[іїєґ]/i.test(rawBodyText)) return 'uk';
+        return 'ru';
+      }
+      if (/[一-鿿]{2,}/.test(rawBodyText)) return 'zh-CN';
+      if (/[぀-ヿ]{2,}/.test(rawBodyText)) return 'ja';
+      if (/[가-힯]{2,}/.test(rawBodyText)) return 'ko';
+      if (/[؀-ۿ]{3,}/.test(rawBodyText)) return 'ar';
+
+      // 2. Score Latin-script languages from visible text
+      const scores = { en: 0, de: 0, it: 0, fr: 0, es: 0, hr: 0 };
+      const enHit = lowSample.match(/\b(the|and|that|have|with|from|this|which|their|about|are|was|were|for|you|your)\b/g);
+      if (enHit) scores.en = enHit.length;
+      const deHit = lowSample.match(/\b(und|der|die|das|nicht|mit|auf|für|von|sind|ist|ein|eine)\b/g);
+      if (deHit) scores.de = deHit.length;
+      const itHit = lowSample.match(/\b(che|non|per|con|una|sono|della|questo|anche|del|alla)\b/g);
+      if (itHit) scores.it = itHit.length;
+      const frHit = lowSample.match(/\b(les|des|est|pour|dans|que|sur|pas|avec|une|qui|sont)\b/g);
+      if (frHit) scores.fr = frHit.length;
+      const esHit = lowSample.match(/\b(los|las|por|para|con|una|como|pero|más|este|del|que)\b/g);
+      if (esHit) scores.es = esHit.length;
+      const hrHit = lowSample.match(/\b(je|su|sam|smo|ste|koji|koja|koje|nije|nisu|ali|ili|za|od|do|na|kao|što|više)\b/g);
+      if (hrHit) scores.hr = hrHit.length;
+
+      let bestLang = '';
+      let bestScore = 0;
+      Object.keys(scores).forEach(function(k) {
+        if (scores[k] > bestScore) {
+          bestScore = scores[k];
+          bestLang = k;
+        }
+      });
+      if (bestScore >= 2 && bestLang) {
+        return bestLang;
+      }
+
+      // 3. Fallback to HTML lang or locale metadata
       const htmlLang = normLang(document.documentElement ? document.documentElement.getAttribute('lang') : '');
       if (htmlLang && htmlLang !== 'und') return htmlLang;
       const ogLoc = document.querySelector('meta[property="og:locale"], meta[http-equiv="content-language"]');
@@ -3315,19 +3357,7 @@
         const ml = normLang(ogLoc.getAttribute('content') || '');
         if (ml && ml !== 'und') return ml;
       }
-      const sample = (document.body ? (document.body.innerText || '') : '').slice(0, 700).toLowerCase();
-      if (!sample.trim()) return '';
-      if (/[а-яёіїєґ]{4,}/i.test(sample)) return 'ru';
-      if (/[一-鿿]{3,}/.test(sample)) return 'zh-CN';
-      if (/[぀-ヿ]{3,}/.test(sample)) return 'ja';
-      if (/[가-힯]{3,}/.test(sample)) return 'ko';
-      if (/[؀-ۿ]{4,}/.test(sample)) return 'ar';
-      if (/(the|and|that|have|with|from|this|which|their|about)/g.test(sample)) return 'en';
-      if (/(und|der|die|das|nicht|mit|auf|für|von|sind)/g.test(sample)) return 'de';
-      if (/(che|non|per|con|una|sono|della|questo|anche)/g.test(sample)) return 'it';
-      if (/(les|des|est|pour|dans|que|sur|pas|avec|une)/g.test(sample)) return 'fr';
-      if (/(los|las|por|para|con|una|como|pero|más|este)/g.test(sample)) return 'es';
-      if (/(je|su|sam|smo|ste|koji|koja|koje|nije|nisu|ali|ili|za|od|do|na)/g.test(sample)) return 'hr';
+      if (bestLang) return bestLang;
     } catch (e) {}
     return '';
   }
@@ -3642,8 +3672,15 @@
     const srcTab = document.getElementById('__hct_tab_src');
     const dstTab = document.getElementById('__hct_tab_dst');
     const statusDot = document.getElementById('__hct_status');
+    const freshCfg = getConfig();
+    const effectiveTarget = normLang(freshCfg.targetLang || activeTargetLang || 'hr') || 'hr';
+    activeTargetLang = effectiveTarget;
+    if (!pageTranslateActive) {
+      const reDetected = detectPageSourceLanguage();
+      if (reDetected) detectedSourceLang = reDetected;
+    }
     const srcLabel = detectedSourceLang ? langDisplayName(detectedSourceLang) : 'Original';
-    const dstLabel = langDisplayName(activeTargetLang) + (pageTranslateLoading ? ' …' : '');
+    const dstLabel = langDisplayName(effectiveTarget) + (pageTranslateLoading ? ' …' : '');
 
     if (srcTab) {
       srcTab.textContent = srcLabel;
