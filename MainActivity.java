@@ -161,7 +161,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "if(bg){" +
             "var s=document.createElement('style');" +
             "s.id='__hud_pre_dark';" +
-            "s.textContent='html{background-color:'+bg+'!important;color-scheme:dark!important;}body{background-color:'+bg+'!important;opacity:0!important;visibility:hidden!important;}';" +
+            "s.textContent='html{background-color:'+bg+'!important;}body{background-color:'+bg+'!important;opacity:0!important;}';" +
             "(document.head||document.documentElement).appendChild(s);" +
             "setTimeout(function(){try{if(window.__hudRevealDark){window.__hudRevealDark();}else{var e=document.getElementById('__hud_pre_dark');if(e)e.remove();}}catch(ex){}},850);" +
             "}" +
@@ -6361,7 +6361,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 row.setBackground(pillBg(cBg(), cBorder(), 1, 10));
 
                 TextView tvSel = new TextView(this);
-                tvSel.setText((i + 1) + ". " + selector);
+                tvSel.setText((arr.length() - i) + ". " + selector);
                 tvSel.setTextColor(cText());
                 tvSel.setTypeface(Typeface.MONOSPACE);
                 tvSel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
@@ -13929,9 +13929,9 @@ JSONArray tbArr = new JSONArray();
                     boolean stillLoading = tab.isReloading
                             || (tab.webView != null && tab.webView.getProgress() < 100);
                     if (!stillLoading) {
-                        hidePageDarkCover(140L);
+                        hidePageDarkCover(90L);
                     } else {
-                        extendPageDarkCover(850L);
+                        extendPageDarkCover(700L);
                     }
                 }
             });
