@@ -661,6 +661,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         long lastClearUrlAtMs = 0L;
         Boolean lastDesktopScaleApplied = null;
         Boolean lastAlgoDarkApplied = null;
+        boolean pickerTempJsEnabled = false;
         final List<String> detectedVideos = Collections.synchronizedList(new ArrayList<>());
     }
 
@@ -1923,6 +1924,18 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             String h = ct != null ? getEffectiveHostForTab(ct) : "";
             if (ct == null || ct.webView == null || TextUtils.isEmpty(h)) {
                 Toast.makeText(this, "Open a web page first", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (!isSiteJsEnabled(h)) {
+                ct.pickerTempJsEnabled = true;
+                try { ct.webView.getSettings().setJavaScriptEnabled(true); } catch (Exception ignored) {}
+                String startCmd = "if(window.__hudStartPicker){window.__hudStartPicker();}";
+                if (!TextUtils.isEmpty(injectedScriptSource)) {
+                    ct.webView.evaluateJavascript(injectedScriptSource + "\n" + startCmd, null);
+                } else {
+                    ct.webView.evaluateJavascript(startCmd, null);
+                }
+                Toast.makeText(this, "Picker active (JS temporarily ON for " + h + ")", Toast.LENGTH_SHORT).show();
                 return;
             }
             ct.webView.evaluateJavascript("if(window.__hudStartPicker){window.__hudStartPicker();}", null);
@@ -5221,6 +5234,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         hidePageDarkCover(0L);
                         progressBar.setVisibility(View.GONE);
                     } else {
+                        showPageDarkCover(safeUrl);
                         progressBar.setVisibility(View.VISIBLE);
                         if (progressBar.getProgress() < 15) progressBar.setProgress(15);
                     }
@@ -13974,6 +13988,34 @@ JSONArray tbArr = new JSONArray();
             rebuildAdFilterIndexAsync(MainActivity.this::pushCosmeticCssToOpenTabs);
             runOnUiThread(() -> Toast.makeText(MainActivity.this, "✓ Rule added to User filter", Toast.LENGTH_SHORT).show());
             return siteArr.toString();
+        }
+
+        @JavascriptInterface
+        public void onPickerClosed(String host) {
+            runOnUiThread(() -> {
+                BrowserTab ct = getCurrentTab();
+                if (ct != null && ct.pickerTempJsEnabled) {
+                    ct.pickerTempJsEnabled = false;
+                    String h = !TextUtils.isEmpty(host) ? host : getEffectiveHostForTab(ct);
+                    if (!TextUtils.isEmpty(h) && !isSiteJsEnabled(h) && ct.webView != null) {
+                        JSONArray sels = getSiteBlockedSelectors(h);
+                        String applyJs = (sels.length() > 0 && !TextUtils.isEmpty(injectedScriptSource))
+                                ? (injectedScriptSource + "\nif(window.__hudApplySelectors){window.__hudApplySelectors(" + sels.toString() + ");}")
+                                : "";
+                        if (!TextUtils.isEmpty(applyJs)) {
+                            ct.webView.evaluateJavascript(applyJs, val -> {
+                                try {
+                                    if (ct.webView != null && !isSiteJsEnabled(h)) {
+                                        ct.webView.getSettings().setJavaScriptEnabled(false);
+                                    }
+                                } catch (Exception ignored) {}
+                            });
+                        } else {
+                            try { ct.webView.getSettings().setJavaScriptEnabled(false); } catch (Exception ignored) {}
+                        }
+                    }
+                }
+            });
         }
 
         @JavascriptInterface

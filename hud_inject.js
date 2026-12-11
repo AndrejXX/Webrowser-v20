@@ -2974,8 +2974,12 @@
   function updatePickerHighlight() {
     clearPickedOutline();
     const blockBtn = document.getElementById('__hp_block');
+    const userBtn = document.getElementById('__hp_user');
     if (blockBtn) {
       blockBtn.style.opacity = pickedEl ? '1' : '0.45';
+    }
+    if (userBtn) {
+      userBtn.style.opacity = pickedEl ? '1' : '0.45';
     }
     if (!pickedEl || !pickedEl.isConnected) {
       const infoEmpty = document.getElementById('__hud_picker_info');
@@ -3107,6 +3111,11 @@
     }
     if (pickerCss) { pickerCss.remove(); pickerCss = null; }
     if (pickerBar) { pickerBar.remove(); pickerBar = null; }
+    try {
+      if (window.HudBridge && typeof window.HudBridge.onPickerClosed === 'function') {
+        window.HudBridge.onPickerClosed(host);
+      }
+    } catch (e) {}
   };
 
   window.__hudStartPicker = function() {
@@ -3144,12 +3153,13 @@
         '<span id="__hud_picker_info" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:10px;color:#a3a8b0;font-family:monospace;">Drag bar or tap element</span>' +
         '<button id="__hp_dock_toggle" type="button" title="Move Top / Bottom" style="flex:0 0 auto;height:22px;padding:0 7px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">↕</button>' +
       '</div>' +
-      '<div style="display:grid;grid-template-columns:1fr 1fr 1.2fr 0.9fr 0.9fr;gap:5px;">' +
-        '<button id="__hp_parent" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10.5px;font-weight:800;">Broader ↑</button>' +
-        '<button id="__hp_child" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10.5px;font-weight:800;">Narrower ↓</button>' +
-        '<button id="__hp_block" type="button" style="height:33px;border-radius:999px;border:none;background:#ef4444;color:#ffffff;font-size:11px;font-weight:900;opacity:0.45;">Block</button>' +
-        '<button id="__hp_undo" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:10.5px;font-weight:800;">Undo</button>' +
-        '<button id="__hp_done" type="button" style="height:33px;border-radius:999px;border:none;background:#c8ccd0;color:#000000;font-size:10.5px;font-weight:900;">Done</button>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr 1.1fr 1.25fr 0.85fr 0.85fr;gap:4px;">' +
+        '<button id="__hp_parent" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Broader ↑</button>' +
+        '<button id="__hp_child" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Narrower ↓</button>' +
+        '<button id="__hp_block" type="button" style="height:33px;border-radius:999px;border:none;background:#ef4444;color:#ffffff;font-size:10.5px;font-weight:900;opacity:0.45;">Block</button>' +
+        '<button id="__hp_user" type="button" style="height:33px;border-radius:999px;border:1px solid #34d399;background:#132a22;color:#34d399;font-size:10px;font-weight:900;">+ User</button>' +
+        '<button id="__hp_undo" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:10px;font-weight:800;">Undo</button>' +
+        '<button id="__hp_done" type="button" style="height:33px;border-radius:999px;border:none;background:#c8ccd0;color:#000000;font-size:10px;font-weight:900;">Done</button>' +
       '</div>';
 
     document.documentElement.appendChild(pickerBar);
@@ -3290,6 +3300,31 @@
       if (window.HudBridge && typeof window.HudBridge.addBlockedSelector === 'function') {
         try {
           const updated = JSON.parse(window.HudBridge.addBlockedSelector(host, sel));
+          applyBlockedSelectors(updated);
+        } catch (err) {}
+      }
+      pickedEl = null;
+      pickerHistoryStack = [];
+      updatePickerHighlight();
+    }, true);
+
+    document.getElementById('__hp_user').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!pickedEl) return;
+      const targetEl = pickedEl;
+      const sel = buildCssSelector(targetEl);
+      if (!sel) return;
+      const userRule = host ? (host + '##' + sel) : sel;
+      if (targetEl.tagName === 'IFRAME') {
+        try {
+          targetEl.setAttribute('data-hud-blocked-embed', '1');
+          if (targetEl.hasAttribute('srcdoc')) targetEl.removeAttribute('srcdoc');
+        } catch (e) {}
+      }
+      if (window.HudBridge && typeof window.HudBridge.addUserFilterRuleFromPicker === 'function') {
+        try {
+          const updated = JSON.parse(window.HudBridge.addUserFilterRuleFromPicker(userRule, host, sel));
           applyBlockedSelectors(updated);
         } catch (err) {}
       }
