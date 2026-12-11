@@ -857,27 +857,71 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         fileChooserLauncher = registerForActivityResult(
                 new ActivityResultContracts.StartActivityForResult(),
                 result -> {
-                    if (fileUploadCallback == null) return;
-                    Uri[] uris = null;
+                    final ValueCallback<Uri[]> cb = fileUploadCallback;
+                    fileUploadCallback = null;
+                    if (cb == null) return;
+                    final List<Uri> rawUris = new ArrayList<>();
                     if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
                         Intent data = result.getData();
                         if (data.getClipData() != null) {
                             ClipData clip = data.getClipData();
                             int count = clip.getItemCount();
-                            if (count > 0) {
-                                uris = new Uri[count];
-                                for (int i = 0; i < count; i++) {
-                                    uris[i] = clip.getItemAt(i).getUri();
-                                }
+                            for (int i = 0; i < count; i++) {
+                                Uri u = clip.getItemAt(i).getUri();
+                                if (u != null) rawUris.add(u);
                             }
                         } else if (data.getData() != null) {
-                            uris = new Uri[]{ data.getData() };
+                            rawUris.add(data.getData());
                         }
                     }
-                    try {
-                        fileUploadCallback.onReceiveValue(uris);
-                    } catch (Exception ignored) {}
-                    fileUploadCallback = null;
+                    if (rawUris.isEmpty()) {
+                        try { cb.onReceiveValue(null); } catch (Exception ignored) {}
+                        return;
+                    }
+                    bgExecutor.execute(() -> {
+                        List<Uri> staged = new ArrayList<>();
+                        File stageDir = new File(getCacheDir(), "upload_staging");
+                        if (!stageDir.exists()) stageDir.mkdirs();
+                        for (int i = 0; i < rawUris.size(); i++) {
+                            Uri src = rawUris.get(i);
+                            if (src == null) continue;
+                            if ("file".equalsIgnoreCase(src.getScheme())) {
+                                staged.add(src);
+                                continue;
+                            }
+                            try {
+                                String dispName = "upload_" + System.currentTimeMillis() + "_" + i;
+                                try (Cursor c = getContentResolver().query(src, null, null, null, null)) {
+                                    if (c != null && c.moveToFirst()) {
+                                        int idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                                        if (idx >= 0) {
+                                            String dn = c.getString(idx);
+                                            if (!TextUtils.isEmpty(dn)) {
+                                                dispName = dn.replaceAll("[\\/:*?\"<>|]", "_");
+                                            }
+                                        }
+                                    }
+                                }
+                                File outFile = new File(stageDir, dispName);
+                                try (InputStream is = getContentResolver().openInputStream(src);
+                                     FileOutputStream fos = new FileOutputStream(outFile)) {
+                                    if (is != null) {
+                                        byte[] buf = new byte[16384];
+                                        int n;
+                                        while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
+                                        fos.flush();
+                                        staged.add(Uri.fromFile(outFile));
+                                        continue;
+                                    }
+                                }
+                            } catch (Exception ignored) {}
+                            staged.add(src);
+                        }
+                        final Uri[] finalArr = staged.toArray(new Uri[0]);
+                        runOnUiThread(() -> {
+                            try { cb.onReceiveValue(finalArr); } catch (Exception ignored) {}
+                        });
+                    });
                 }
         );
 
@@ -5491,9 +5535,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 }
                 fileUploadCallback = filePathCallback;
                 try {
-                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
                     intent.setType("*/*");
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         try {
                             Uri downloadDirUri = DocumentsContract.buildDocumentUri(
