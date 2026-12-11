@@ -11149,7 +11149,7 @@ JSONArray tbArr = new JSONArray();
             case "site_dark": return "Force Dark on this domain";
             case "site_adblock": return "AdBlock on this domain";
             case "site_embeds": return "Block applets on this domain";
-            case "site_js": return "JavaScript on this domain";
+            case "site_js": return "Block Javascript on this domain";
             case "site_autotrans": return "Auto-translate domain";
             case "offer_translate": return "Offer to translate pages";
             case "translate_settings": return "Translate settings (" + getShortLanguageName(translateTargetLang) + ")";
@@ -12088,10 +12088,11 @@ JSONArray tbArr = new JSONArray();
                 });
                 break;
             case "site_js":
-                addMinimalTopToggle(parent, icon, label, hasHost && isSiteJsEnabled(host), v -> {
+                addMinimalTopToggle(parent, icon, label, hasHost && !isSiteJsEnabled(host), v -> {
                     dialog.dismiss();
                     if (hasHost) {
-                        setSiteJsEnabled(host, !isSiteJsEnabled(host));
+                        boolean currentlyBlocked = !isSiteJsEnabled(host);
+                        setSiteJsEnabled(host, currentlyBlocked);
                         applyPerSiteSettingsBeforeLoad(tab, host);
                         updateBottomBarUi();
                         tab.webView.reload();
@@ -12676,8 +12677,8 @@ JSONArray tbArr = new JSONArray();
                 break;
             case "site_js":
                 if (hasHost) {
-                    addMinimalSwitchRow(list, "JS", lbl, isSiteJsEnabled(host), checked -> {
-                        setSiteJsEnabled(host, checked);
+                    addMinimalSwitchRow(list, "JS", lbl, !isSiteJsEnabled(host), checked -> {
+                        setSiteJsEnabled(host, !checked);
                         applyPerSiteSettingsBeforeLoad(tab, host);
                         updateBottomBarUi();
                         tab.webView.reload();
