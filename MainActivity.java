@@ -6361,7 +6361,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 row.setBackground(pillBg(cBg(), cBorder(), 1, 10));
 
                 TextView tvSel = new TextView(this);
-                tvSel.setText((arr.length() - i) + ". " + selector);
+                tvSel.setText((i + 1) + ". " + selector);
                 tvSel.setTextColor(cText());
                 tvSel.setTypeface(Typeface.MONOSPACE);
                 tvSel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
