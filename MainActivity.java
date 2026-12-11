@@ -189,7 +189,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private static final List<String> DEFAULT_MENU_LIST_ORDER = Arrays.asList(
             "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab",
-            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "font_size", "grid_icon_size", "block_embeds", "js_enabled",
+            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "font_size", "grid_icon_size",
             "save_offline", "download_video", "reader_mode", "tts_reader", "news_feed", "export_pdf", "blocked_elements", "add_speed_dial",
             "site_dark", "site_adblock", "site_embeds", "site_js", "site_autotrans", "offer_translate", "translate_settings", "site_clear_data",
             "ad_filters", "ad_whitelist", "bottom_bar_icons", "home_page",
