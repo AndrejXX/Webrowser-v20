@@ -4469,7 +4469,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         pageCoverView.setBackgroundColor(useStylerCover ? parseHexColorSafe(stylerBg, cBg()) : cBg());
         pageCoverView.setVisibility(View.VISIBLE);
 
-        long maxWaitMs = isSiteJsEnabled(host) ? 950L : 260L;
+        long maxWaitMs = isSiteJsEnabled(host) ? 1600L : 400L;
         hideCoverRunnable = () -> {
             if (pageCoverView != null) pageCoverView.setVisibility(View.GONE);
             hideCoverRunnable = null;
@@ -5137,6 +5137,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         }
                         if (request.isForMainFrame()) {
                             applyPerSiteSettingsBeforeLoad(tab, extractHost(target));
+                            if (tab == getCurrentTab()) {
+                                showPageDarkCover(target);
+                            }
                         }
                         return false;
                     }
@@ -13898,9 +13901,11 @@ JSONArray tbArr = new JSONArray();
             runOnUiThread(() -> {
                 if (tab == getCurrentTab()) {
                     boolean stillLoading = tab.isReloading
-                            || (tab.webView != null && tab.webView.getProgress() < 85);
+                            || (tab.webView != null && tab.webView.getProgress() < 100);
                     if (!stillLoading) {
-                        hidePageDarkCover(24L);
+                        hidePageDarkCover(90L);
+                    } else {
+                        extendPageDarkCover(700L);
                     }
                 }
             });
