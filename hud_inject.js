@@ -125,6 +125,8 @@
 
   const host = (location.hostname || '').replace(/^www\./, '');
   const isInternal = location.protocol === 'file:' || (!host && !isSubFrame);
+  const isGitHubHost = /(^|\.)github\.com$/i.test(location.hostname || '');
+  if (isGitHubHost) return;
 
   function getConfig() {
     try {
