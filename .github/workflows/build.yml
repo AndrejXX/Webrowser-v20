@@ -1,4 +1,5 @@
 name: Build Android Release APK
+
 on:
   push:
     branches:
@@ -24,7 +25,9 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Prepare sources and root icons
+      - name: Prepare sources, icons, and keystore
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           mkdir -p app/src/main/java/hr/hudbrowser/app
           mkdir -p app/src/main/assets
@@ -72,6 +75,14 @@ jobs:
               cp -f "ic_launcher_round_${d}.png" "app/src/main/res/mipmap-${d}/ic_launcher_round.png"
             fi
           done
+
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | tr -d '[:space:]' | base64 -d > app/hudbrowser-release.jks || true
+          fi
+
+          if [ ! -s "app/hudbrowser-release.jks" ]; then
+            keytool -genkeypair -v -keystore app/hudbrowser-release.jks               -storepass hudbrowser123 -keypass hudbrowser123 -alias hudbrowser               -keyalg RSA -keysize 2048 -validity 10000               -dname "CN=WebBrowser, OU=Dev, O=HudBrowser, L=Split, ST=SD, C=HR"
+          fi
 
       - name: Build Release APK
         run: gradle assembleRelease
