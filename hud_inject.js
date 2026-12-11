@@ -3077,10 +3077,11 @@
     const blockBtn = document.getElementById('__hp_block');
     const userBtn = document.getElementById('__hp_user');
     if (blockBtn) {
-      blockBtn.style.background = '#ef4444';
+      blockBtn.style.background = pickedEl ? '#ef4444' : '#2a0b0e';
       blockBtn.style.color = '#ffffff';
+      blockBtn.style.border = '2px solid #ef4444';
       blockBtn.style.borderColor = '#ef4444';
-      blockBtn.style.opacity = pickedEl ? '1' : '0.72';
+      blockBtn.style.opacity = pickedEl ? '1' : '0.88';
     }
     if (userBtn) {
       userBtn.style.opacity = pickedEl ? '1' : '0.45';
@@ -3264,7 +3265,7 @@
       '<div style="display:grid;grid-template-columns:1fr 1fr 1.1fr 1.25fr 0.85fr 0.85fr;gap:4px;">' +
         '<button id="__hp_parent" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Broader ↑</button>' +
         '<button id="__hp_child" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Narrower ↓</button>' +
-        '<button id="__hp_block" type="button" style="height:33px;border-radius:999px;border:1px solid #ef4444;background:#ef4444;color:#ffffff;font-size:10.5px;font-weight:900;opacity:0.85;">Block</button>' +
+        '<button id="__hp_block" type="button" style="height:33px;border-radius:999px;border:2px solid #ef4444;background:#2a0b0e;color:#ffffff;font-size:10.5px;font-weight:900;opacity:0.95;">Block</button>' +
         '<button id="__hp_user" type="button" style="height:33px;border-radius:999px;border:1px solid #34d399;background:#132a22;color:#34d399;font-size:10px;font-weight:900;">+ User</button>' +
         '<button id="__hp_undo" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:10px;font-weight:800;">Undo</button>' +
         '<button id="__hp_done" type="button" style="height:33px;border-radius:999px;border:none;background:#c8ccd0;color:#000000;font-size:10px;font-weight:900;">Done</button>' +
@@ -3417,16 +3418,39 @@
     }, true);
 
     function extractElementLinkUrl(el) {
-      if (!el) return '';
+      if (!el || el === document.body || el === document.documentElement) return '';
       try {
-        if (el.tagName === 'A' && el.href) return el.href;
+        if (el.tagName === 'A') {
+          const rawHref = (el.getAttribute('href') || el.href || '').trim();
+          if (rawHref && !rawHref.startsWith('#') && !/^javascript:/i.test(rawHref)) {
+            return el.href || rawHref;
+          }
+        }
         const anc = el.closest ? el.closest('a[href]') : null;
-        if (anc && anc.href) return anc.href;
+        if (anc) {
+          const rawAnc = (anc.getAttribute('href') || anc.href || '').trim();
+          if (rawAnc && !rawAnc.startsWith('#') && !/^javascript:/i.test(rawAnc)) {
+            return anc.href || rawAnc;
+          }
+        }
         const dataLink = el.getAttribute && (el.getAttribute('data-href') || el.getAttribute('data-url') || el.getAttribute('data-link'));
-        if (dataLink && dataLink.trim()) return dataLink.trim();
-        if (el.src && /^https?:\/\//i.test(el.src)) return el.src;
+        if (dataLink && dataLink.trim()) {
+          try {
+            return new URL(dataLink.trim(), location.href).href;
+          } catch (uErr) {
+            return dataLink.trim();
+          }
+        }
+        if ((el.tagName === 'IMG' || el.tagName === 'IFRAME' || el.tagName === 'VIDEO' || el.tagName === 'SOURCE') && el.src && /^https?:\/\//i.test(el.src)) {
+          return el.src;
+        }
         const innerA = el.querySelector ? el.querySelector('a[href]') : null;
-        if (innerA && innerA.href) return innerA.href;
+        if (innerA) {
+          const rawInner = (innerA.getAttribute('href') || innerA.href || '').trim();
+          if (rawInner && !rawInner.startsWith('#') && !/^javascript:/i.test(rawInner)) {
+            return innerA.href || rawInner;
+          }
+        }
       } catch (e) {}
       return '';
     }
