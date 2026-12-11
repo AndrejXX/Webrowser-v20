@@ -73,33 +73,13 @@ jobs:
           fi
 
           if [ ! -s "app/hudbrowser-release.jks" ] && [ -f "app/build.gradle" ]; then
-            python3 - << 'PYEOF'
-import re, subprocess
-
-with open("app/build.gradle", "r", encoding="utf-8") as f:
-    txt = f.read()
-
-# Extract storePassword, keyAlias, keyPassword from app/build.gradle if hardcoded or fallback
-sp_m = re.search(r'storePassword\s+["']([^"']+)["']', txt)
-ka_m = re.search(r'keyAlias\s+["']([^"']+)["']', txt)
-kp_m = re.search(r'keyPassword\s+["']([^"']+)["']', txt)
-
-spass = sp_m.group(1) if sp_m else "hudbrowser123"
-kalias = ka_m.group(1) if ka_m else "hudbrowser"
-kpass = kp_m.group(1) if kp_m else spass
-
-cmd = [
-    "keytool", "-genkeypair", "-v",
-    "-keystore", "app/hudbrowser-release.jks",
-    "-storepass", spass,
-    "-keypass", kpass,
-    "-alias", kalias,
-    "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
-    "-dname", "CN=WebBrowser, OU=Dev, O=HudBrowser, L=Split, ST=SD, C=HR"
-]
-subprocess.run(cmd, check=True)
-print("Generated keystore matching app/build.gradle for alias:", kalias)
-PYEOF
+            SPASS=$(grep -oE 'storePassword[[:space:]]+["'][^"']+["']' app/build.gradle | head -n 1 | sed -E 's/.*["']([^"']+)["']//')
+            KALIAS=$(grep -oE 'keyAlias[[:space:]]+["'][^"']+["']' app/build.gradle | head -n 1 | sed -E 's/.*["']([^"']+)["']//')
+            KPASS=$(grep -oE 'keyPassword[[:space:]]+["'][^"']+["']' app/build.gradle | head -n 1 | sed -E 's/.*["']([^"']+)["']//')
+            SPASS="${SPASS:-hudbrowser123}"
+            KALIAS="${KALIAS:-hudbrowser}"
+            KPASS="${KPASS:-$SPASS}"
+            keytool -genkeypair -v -keystore app/hudbrowser-release.jks               -storepass "$SPASS" -keypass "$KPASS" -alias "$KALIAS"               -keyalg RSA -keysize 2048 -validity 10000               -dname "CN=WebBrowser, OU=Dev, O=HudBrowser, L=Split, ST=SD, C=HR"
           fi
 
       - name: Setup Gradle 8.7
