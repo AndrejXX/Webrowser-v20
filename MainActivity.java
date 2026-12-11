@@ -5805,8 +5805,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             for (int i = 0; i < sels.length(); i++) {
                 String s = sels.optString(i, "").trim();
                 if (!TextUtils.isEmpty(s)) {
-                    sb.append(s).append(" { display: none !important; visibility: hidden !important; pointer-events: none !important; }
-");
+                    sb.append(s).append(" { display: none !important; visibility: hidden !important; pointer-events: none !important; }\n");
                 }
             }
             JSONArray uRules = getUserFilterRules();
@@ -5817,8 +5816,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     String doms = r.substring(0, idx).toLowerCase(Locale.ROOT);
                     String sel = r.substring(idx + 2).trim();
                     if (!TextUtils.isEmpty(sel) && (doms.contains(host) || host.endsWith("." + doms.replace("www.", "")))) {
-                        sb.append(sel).append(" { display: none !important; visibility: hidden !important; pointer-events: none !important; }
-");
+                        sb.append(sel).append(" { display: none !important; visibility: hidden !important; pointer-events: none !important; }\n");
                     }
                 }
             }
@@ -5826,8 +5824,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             for (int i = 0; i < cosCss.length(); i++) {
                 String c = cosCss.optString(i, "").trim();
                 if (!TextUtils.isEmpty(c)) {
-                    sb.append(c).append(" { display: none !important; }
-");
+                    sb.append(c).append(" { display: none !important; }\n");
                 }
             }
             if (sb.length() == 0) return;
