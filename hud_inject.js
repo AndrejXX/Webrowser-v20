@@ -2309,6 +2309,8 @@
   function applyDarkToTwitterEmbeds() {
     if (isInternal || isSubFrame || !cfg.forceDark || cfg.darkenSocialEmbeds === false) return;
     ensureSocialEmbedDarkStyle();
+    const darkSurf = hudDarkBgStyle === 'gray' ? '#1b1e24' : '#0b0c0e';
+    const darkBg = hudDarkBgStyle === 'gray' ? '#16181c' : '#000000';
     try {
       const twNodes = document.querySelectorAll(
         'blockquote.twitter-tweet, blockquote.twitter-video, .twitter-tweet, .twitter-tweet-rendered, [data-twttr-rendered], [data-tweet-id], iframe[src*="twitter.com"], iframe[src*="x.com"]'
@@ -2321,18 +2323,39 @@
         }
         if (el.tagName === 'IFRAME') {
           el.style.setProperty('color-scheme', 'dark', 'important');
-          el.style.setProperty('background-color', hudDarkBgStyle === 'gray' ? '#16181c' : '#000000', 'important');
+          el.style.setProperty('background-color', darkBg, 'important');
           el.style.setProperty('filter', 'invert(0.92) hue-rotate(180deg) contrast(0.94)', 'important');
         } else {
           el.style.setProperty('color-scheme', 'dark', 'important');
-          el.style.setProperty('background-color', hudDarkBgStyle === 'gray' ? '#1b1e24' : '#0b0c0e', 'important');
+          el.style.setProperty('background-color', darkSurf, 'important');
           el.style.setProperty('color', '#e2e6ec', 'important');
-          const p = el.parentElement;
-          if (p && p !== document.body && p !== document.documentElement) {
-            const pBg = parseRgba(getComputedStyle(p).backgroundColor);
-            if (pBg && pBg.lum > 150) {
-              p.style.setProperty('background-color', hudDarkBgStyle === 'gray' ? '#16181c' : '#000000', 'important');
+          el.style.setProperty('border-color', '#2f3540', 'important');
+          // Darken light child cards/quote boxes inside the tweet embed (e.g. quoted link preview card)
+          const innerBoxes = el.querySelectorAll('div, article, a, p, span');
+          for (let j = 0; j < innerBoxes.length && j < 60; j++) {
+            const sub = innerBoxes[j];
+            if (!sub || sub.tagName === 'IMG' || sub.tagName === 'VIDEO') continue;
+            const sc = getComputedStyle(sub);
+            const sbg = parseRgba(sc.backgroundColor);
+            if (sbg && sbg.lum > 155 && sbg.a >= 0.35) {
+              sub.style.setProperty('background-color', darkSurf, 'important');
             }
+            const sfg = parseRgba(sc.color);
+            if (sfg && sfg.lum < 140) {
+              sub.style.setProperty('color', '#e2e6ec', 'important');
+            }
+          }
+          // Un-invert images/avatars inside dark-surfaced tweet blocks so portraits & photos stay natural
+          const imgs = el.querySelectorAll('img');
+          for (let k = 0; k < imgs.length; k++) {
+            imgs[k].style.setProperty('filter', 'none', 'important');
+          }
+        }
+        const p = el.parentElement;
+        if (p && p !== document.body && p !== document.documentElement) {
+          const pBg = parseRgba(getComputedStyle(p).backgroundColor);
+          if (pBg && pBg.lum > 150) {
+            p.style.setProperty('background-color', darkBg, 'important');
           }
         }
       }
@@ -2418,8 +2441,6 @@
         const pill = document.createElement('a');
         pill.id = '__hud_social_link_' + i;
         pill.href = postUrl;
-        pill.target = '_blank';
-        pill.rel = 'noopener noreferrer';
         pill.textContent = (isInsta ? '↗ Otvori objavu na Instagramu: ' : '↗ Otvori objavu na X / Twitter: ')
           + postUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 46);
         pill.style.cssText =
@@ -2427,6 +2448,13 @@
           'border-radius:999px;border:1px solid #303640;background:#1a1d23;color:#38bdf8;' +
           'font-family:-apple-system,Roboto,sans-serif;font-size:12px;font-weight:700;text-decoration:none;' +
           'max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        pill.addEventListener('click', function(ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          try {
+            window.location.href = postUrl;
+          } catch (err) {}
+        }, true);
         if (el.parentNode) {
           el.parentNode.insertBefore(pill, el);
         }
