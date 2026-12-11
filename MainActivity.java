@@ -6434,6 +6434,39 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 tvSel.setEllipsize(TextUtils.TruncateAt.END);
                 row.addView(tvSel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+                TextView editBtn = makeBarButton("✎", 15, cMint());
+                editBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 9));
+                editBtn.setOnClickListener(v -> {
+                    dialog.dismiss();
+                    AlertDialog.Builder eb = new AlertDialog.Builder(this);
+                    eb.setTitle("Uredi blokirani URL / selektor");
+                    final EditText etEdit = new EditText(this);
+                    etEdit.setText(selector);
+                    etEdit.setTextColor(cText());
+                    etEdit.setSingleLine(false);
+                    etEdit.setSelection(etEdit.getText().length());
+                    eb.setView(etEdit);
+                    eb.setPositiveButton("Spremi", (d2, w2) -> {
+                        String nextVal = etEdit.getText() != null ? etEdit.getText().toString().trim() : "";
+                        if (!TextUtils.isEmpty(nextVal)) {
+                            try {
+                                arr.put(idx, nextVal);
+                                saveSiteBlockedSelectors(host, arr);
+                                if (tab != null && tab.webView != null) {
+                                    tab.webView.evaluateJavascript("if(window.__hudApplySelectors){window.__hudApplySelectors(" + arr.toString() + ");}", null);
+                                }
+                                Toast.makeText(this, "Ažurirano pravilo", Toast.LENGTH_SHORT).show();
+                            } catch (Exception ignored) {}
+                        }
+                        showBlockedElementsDialog(tab, host);
+                    });
+                    eb.setNegativeButton("Odustani", (d2, w2) -> showBlockedElementsDialog(tab, host));
+                    eb.show();
+                });
+                LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+                eLp.setMargins(dp(6), 0, 0, 0);
+                row.addView(editBtn, eLp);
+
                 TextView delBtn = makeBarButton("×", 19, cDanger());
                 delBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 9));
                 delBtn.setOnClickListener(v -> {
@@ -6450,7 +6483,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     if (updated.length() > 0) showBlockedElementsDialog(tab, host);
                 });
                 LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(34), dp(34));
-                dLp.setMargins(dp(8), 0, 0, 0);
+                dLp.setMargins(dp(6), 0, 0, 0);
                 row.addView(delBtn, dLp);
 
                 list.addView(row, marginBottom(dp(6)));
