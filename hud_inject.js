@@ -3185,18 +3185,7 @@
     if (hit && !isHudOwnEl(hit) && hit !== document.body && hit !== document.documentElement) {
       pickedEl = hit;
       updatePickerHighlight();
-      // If user tapped a link while Picker is active, open that link in the same view/picker
-      const tappedLink = extractElementLinkUrl(hit);
-      if (tappedLink && /^https?:\/\//i.test(tappedLink) && tappedLink !== window.location.href) {
-        try {
-          sessionStorage.setItem('__hud_reopen_picker_on_load', '1');
-        } catch (sErr) {}
-        try {
-          window.location.assign(tappedLink);
-        } catch (lErr) {
-          window.location.href = tappedLink;
-        }
-      }
+      // In Picker mode, selecting an element should only highlight it for blocking (never auto-navigate on tap/miss)
     }
   }
 
