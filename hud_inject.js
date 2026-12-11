@@ -3308,29 +3308,114 @@
       updatePickerHighlight();
     }, true);
 
+    function extractElementLinkUrl(el) {
+      if (!el) return '';
+      try {
+        if (el.tagName === 'A' && el.href) return el.href;
+        const anc = el.closest ? el.closest('a[href]') : null;
+        if (anc && anc.href) return anc.href;
+        const dataLink = el.getAttribute && (el.getAttribute('data-href') || el.getAttribute('data-url') || el.getAttribute('data-link'));
+        if (dataLink && dataLink.trim()) return dataLink.trim();
+        if (el.src && /^https?:\/\//i.test(el.src)) return el.src;
+        const innerA = el.querySelector ? el.querySelector('a[href]') : null;
+        if (innerA && innerA.href) return innerA.href;
+      } catch (e) {}
+      return '';
+    }
+
+    function openPickerUserFilterEditor(targetEl, sel) {
+      const existingModal = document.getElementById('__hp_user_editor_modal');
+      if (existingModal) existingModal.remove();
+
+      const extractedUrl = extractElementLinkUrl(targetEl);
+      const defaultCssRule = host ? (host + '##' + sel) : sel;
+
+      const backdrop = document.createElement('div');
+      backdrop.id = '__hp_user_editor_modal';
+      backdrop.style.cssText =
+        'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.72);' +
+        'display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;' +
+        'font-family:-apple-system,Roboto,sans-serif;color:#d4d8dc;';
+
+      const card = document.createElement('div');
+      card.style.cssText =
+        'width:100%;max-width:460px;background:#16181c;border:1px solid #34d399;border-radius:14px;' +
+        'padding:14px;box-sizing:border-box;box-shadow:0 14px 36px rgba(0,0,0,0.95);';
+
+      card.innerHTML =
+        '<div style="font-size:12px;font-weight:900;color:#34d399;letter-spacing:0.05em;margin-bottom:8px;">UREDI LINK / PRAVILO ZA USER FILTER</div>' +
+        '<label style="display:block;font-size:11px;color:#9aa0a6;margin-bottom:4px;">Link / URL (možeš urediti prije dodavanja):</label>' +
+        '<input id="__hp_edit_link_input" type="text" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:10px;border:1px solid #343942;background:#0d0f12;color:#e5e7eb;font-size:12px;font-family:monospace;margin-bottom:10px;" />' +
+        '<label style="display:block;font-size:11px;color:#9aa0a6;margin-bottom:4px;">Pravilo za User filter:</label>' +
+        '<input id="__hp_edit_rule_input" type="text" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:10px;border:1px solid #343942;background:#0d0f12;color:#34d399;font-size:12px;font-family:monospace;margin-bottom:12px;" />' +
+        '<div style="display:flex;gap:8px;justify-content:flex-end;">' +
+          '<button id="__hp_edit_cancel" type="button" style="height:36px;padding:0 14px;border-radius:999px;border:1px solid #4a4e56;background:#1f2228;color:#d4d8dc;font-size:12px;font-weight:800;">Odustani</button>' +
+          '<button id="__hp_edit_save" type="button" style="height:36px;padding:0 16px;border-radius:999px;border:none;background:#34d399;color:#000000;font-size:12px;font-weight:900;">Dodaj u User filter</button>' +
+        '</div>';
+
+      backdrop.appendChild(card);
+      document.documentElement.appendChild(backdrop);
+
+      const linkInp = document.getElementById('__hp_edit_link_input');
+      const ruleInp = document.getElementById('__hp_edit_rule_input');
+      const cancelBtn = document.getElementById('__hp_edit_cancel');
+      const saveBtn = document.getElementById('__hp_edit_save');
+
+      linkInp.value = extractedUrl;
+      ruleInp.value = extractedUrl ? ('||' + extractedUrl.replace(/^https?:\/\//i, '') + '^') : defaultCssRule;
+
+      linkInp.addEventListener('input', function() {
+        const val = (linkInp.value || '').trim();
+        if (val) {
+          const stripped = val.replace(/^https?:\/\//i, '');
+          ruleInp.value = '||' + stripped + '^';
+        } else {
+          ruleInp.value = defaultCssRule;
+        }
+      });
+
+      function closeModal() {
+        if (backdrop && backdrop.parentNode) backdrop.remove();
+      }
+
+      cancelBtn.addEventListener('click', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeModal();
+      }, true);
+
+      saveBtn.addEventListener('click', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const finalRule = (ruleInp.value || '').trim();
+        closeModal();
+        if (!finalRule) return;
+        if (targetEl && targetEl.tagName === 'IFRAME') {
+          try {
+            targetEl.setAttribute('data-hud-blocked-embed', '1');
+            if (targetEl.hasAttribute('srcdoc')) targetEl.removeAttribute('srcdoc');
+          } catch (err) {}
+        }
+        if (window.HudBridge && typeof window.HudBridge.addUserFilterRuleFromPicker === 'function') {
+          try {
+            const updated = JSON.parse(window.HudBridge.addUserFilterRuleFromPicker(finalRule, host, sel));
+            applyBlockedSelectors(updated);
+          } catch (err) {}
+        }
+        pickedEl = null;
+        pickerHistoryStack = [];
+        updatePickerHighlight();
+      }, true);
+    }
+
     document.getElementById('__hp_user').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
       if (!pickedEl) return;
       const targetEl = pickedEl;
       const sel = buildCssSelector(targetEl);
-      if (!sel) return;
-      const userRule = host ? (host + '##' + sel) : sel;
-      if (targetEl.tagName === 'IFRAME') {
-        try {
-          targetEl.setAttribute('data-hud-blocked-embed', '1');
-          if (targetEl.hasAttribute('srcdoc')) targetEl.removeAttribute('srcdoc');
-        } catch (e) {}
-      }
-      if (window.HudBridge && typeof window.HudBridge.addUserFilterRuleFromPicker === 'function') {
-        try {
-          const updated = JSON.parse(window.HudBridge.addUserFilterRuleFromPicker(userRule, host, sel));
-          applyBlockedSelectors(updated);
-        } catch (err) {}
-      }
-      pickedEl = null;
-      pickerHistoryStack = [];
-      updatePickerHighlight();
+      if (!sel && !extractElementLinkUrl(targetEl)) return;
+      openPickerUserFilterEditor(targetEl, sel);
     }, true);
 
     document.getElementById('__hp_undo').addEventListener('click', function(ev) {
