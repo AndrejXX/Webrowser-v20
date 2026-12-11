@@ -7709,7 +7709,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             empty.setPadding(dp(6), dp(14), dp(6), dp(14));
             list.addView(empty);
         } else {
-            for (int i = 0; i < rules.length(); i++) {
+            for (int i = rules.length() - 1; i >= 0; i--) {
                 final int idx = i;
                 String r = rules.optString(i, "");
                 LinearLayout row = new LinearLayout(this);

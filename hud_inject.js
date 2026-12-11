@@ -3382,6 +3382,14 @@
         '<button id="__hp_user" type="button" style="height:33px;border-radius:999px;border:1px solid #34d399;background:#132a22;color:#34d399;font-size:10px;font-weight:900;">+ User</button>' +
         '<button id="__hp_undo" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:10px;font-weight:800;">Undo</button>' +
         '<button id="__hp_done" type="button" style="height:33px;border-radius:999px;border:none;background:#c8ccd0;color:#000000;font-size:10px;font-weight:900;">Done</button>' +
+      '</div>' +
+      '<div id="__hp_inline_editor" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #2c313a;">' +
+        '<div style="font-size:10px;color:#34d399;font-weight:800;margin-bottom:4px;">UREDI URL / PRAVILO ZA USER FILTER:</div>' +
+        '<div style="display:flex;gap:5px;align-items:center;">' +
+          '<input id="__hp_inline_url_input" type="text" placeholder="URL ili pravilo..." style="flex:1;min-width:0;height:32px;padding:0 9px;border-radius:9px;border:1px solid #343942;background:#121418;color:#e5e7eb;font-size:11.5px;font-family:monospace;box-sizing:border-box;" />' +
+          '<button id="__hp_inline_confirm" type="button" style="height:32px;padding:0 11px;border-radius:999px;border:none;background:#34d399;color:#000000;font-size:10.5px;font-weight:900;white-space:nowrap;">Dodaj</button>' +
+          '<button id="__hp_inline_cancel" type="button" style="height:32px;padding:0 8px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:11px;font-weight:800;">×</button>' +
+        '</div>' +
       '</div>';
 
     document.documentElement.appendChild(pickerBar);
@@ -3568,32 +3576,30 @@
       return '';
     }
 
-    function addUserRuleDirectlyInPicker(targetEl, sel) {
+    let pendingUserTargetEl = null;
+    let pendingUserSelector = '';
+
+    function closeInlineUserField() {
+      pendingUserTargetEl = null;
+      pendingUserSelector = '';
+      const box = document.getElementById('__hp_inline_editor');
+      if (box) box.style.display = 'none';
+    }
+
+    function openInlineUserFieldInPicker(targetEl, sel) {
+      pendingUserTargetEl = targetEl;
+      pendingUserSelector = sel || '';
       const extractedUrl = extractElementLinkUrl(targetEl);
-      const finalRule = extractedUrl
+      const defaultValue = extractedUrl
         ? ('||' + extractedUrl.replace(/^https?:\/\//i, '') + '^')
         : (host ? (host + '##' + sel) : sel);
-      if (!finalRule) return;
-      if (targetEl && targetEl.tagName === 'IFRAME') {
-        try {
-          targetEl.setAttribute('data-hud-blocked-embed', '1');
-          if (targetEl.hasAttribute('srcdoc')) targetEl.removeAttribute('srcdoc');
-        } catch (err) {}
+      const box = document.getElementById('__hp_inline_editor');
+      const inp = document.getElementById('__hp_inline_url_input');
+      if (box && inp) {
+        box.style.display = 'block';
+        inp.value = defaultValue || '';
+        inp.focus();
       }
-      if (window.HudBridge && typeof window.HudBridge.addUserFilterRuleFromPicker === 'function') {
-        try {
-          const updated = JSON.parse(window.HudBridge.addUserFilterRuleFromPicker(finalRule, host, sel));
-          applyBlockedSelectors(updated);
-        } catch (err) {}
-      }
-      const info = document.getElementById('__hud_picker_info');
-      if (info) {
-        const shortRule = finalRule.length > 36 ? (finalRule.slice(0, 36) + '…') : finalRule;
-        info.textContent = '+User: ' + shortRule;
-      }
-      pickedEl = null;
-      pickerHistoryStack = [];
-      updatePickerHighlight();
     }
 
     document.getElementById('__hp_user').addEventListener('click', function(ev) {
@@ -3603,7 +3609,36 @@
       const targetEl = pickedEl;
       const sel = buildCssSelector(targetEl);
       if (!sel && !extractElementLinkUrl(targetEl)) return;
-      addUserRuleDirectlyInPicker(targetEl, sel);
+      openInlineUserFieldInPicker(targetEl, sel);
+    }, true);
+
+    document.getElementById('__hp_inline_confirm').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const inp = document.getElementById('__hp_inline_url_input');
+      const finalRule = (inp && inp.value ? inp.value : '').trim();
+      const sel = pendingUserSelector;
+      if (!finalRule) return;
+      if (window.HudBridge && typeof window.HudBridge.addUserFilterRuleFromPicker === 'function') {
+        try {
+          window.HudBridge.addUserFilterRuleFromPicker(finalRule, host, sel);
+        } catch (err) {}
+      }
+      const info = document.getElementById('__hud_picker_info');
+      if (info) {
+        const shortRule = finalRule.length > 36 ? (finalRule.slice(0, 36) + '…') : finalRule;
+        info.textContent = '+User: ' + shortRule;
+      }
+      closeInlineUserField();
+      pickedEl = null;
+      pickerHistoryStack = [];
+      updatePickerHighlight();
+    }, true);
+
+    document.getElementById('__hp_inline_cancel').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeInlineUserField();
     }, true);
 
     document.getElementById('__hp_undo').addEventListener('click', function(ev) {
