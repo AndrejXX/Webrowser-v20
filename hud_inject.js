@@ -2976,7 +2976,10 @@
     const blockBtn = document.getElementById('__hp_block');
     const userBtn = document.getElementById('__hp_user');
     if (blockBtn) {
-      blockBtn.style.opacity = pickedEl ? '1' : '0.45';
+      blockBtn.style.background = '#ef4444';
+      blockBtn.style.color = '#ffffff';
+      blockBtn.style.borderColor = '#ef4444';
+      blockBtn.style.opacity = pickedEl ? '1' : '0.72';
     }
     if (userBtn) {
       userBtn.style.opacity = pickedEl ? '1' : '0.45';
@@ -3041,7 +3044,11 @@
   }
 
   function isPickerBarTarget(target) {
-    return Boolean(pickerBar && target && (target === pickerBar || pickerBar.contains(target)));
+    if (!target) return false;
+    if (pickerBar && (target === pickerBar || pickerBar.contains(target))) return true;
+    const modal = document.getElementById('__hp_user_editor_modal');
+    if (modal && (target === modal || modal.contains(target))) return true;
+    return false;
   }
 
   function onPickerDocTouchStart(e) {
@@ -3156,7 +3163,7 @@
       '<div style="display:grid;grid-template-columns:1fr 1fr 1.1fr 1.25fr 0.85fr 0.85fr;gap:4px;">' +
         '<button id="__hp_parent" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Broader ↑</button>' +
         '<button id="__hp_child" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Narrower ↓</button>' +
-        '<button id="__hp_block" type="button" style="height:33px;border-radius:999px;border:none;background:#ef4444;color:#ffffff;font-size:10.5px;font-weight:900;opacity:0.45;">Block</button>' +
+        '<button id="__hp_block" type="button" style="height:33px;border-radius:999px;border:1px solid #ef4444;background:#ef4444;color:#ffffff;font-size:10.5px;font-weight:900;opacity:0.85;">Block</button>' +
         '<button id="__hp_user" type="button" style="height:33px;border-radius:999px;border:1px solid #34d399;background:#132a22;color:#34d399;font-size:10px;font-weight:900;">+ User</button>' +
         '<button id="__hp_undo" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:10px;font-weight:800;">Undo</button>' +
         '<button id="__hp_done" type="button" style="height:33px;border-radius:999px;border:none;background:#c8ccd0;color:#000000;font-size:10px;font-weight:900;">Done</button>' +
@@ -3378,16 +3385,20 @@
         if (backdrop && backdrop.parentNode) backdrop.remove();
       }
 
-      cancelBtn.addEventListener('click', function(e) {
-        e.preventDefault();
-        e.stopPropagation();
-        closeModal();
-      }, true);
+      let modalActionDone = false;
 
-      saveBtn.addEventListener('click', function(e) {
-        e.preventDefault();
-        e.stopPropagation();
-        const finalRule = (ruleInp.value || '').trim();
+      function handleCancelModal(e) {
+        if (e) { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); }
+        if (modalActionDone) return;
+        modalActionDone = true;
+        closeModal();
+      }
+
+      function handleSaveModal(e) {
+        if (e) { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); }
+        if (modalActionDone) return;
+        modalActionDone = true;
+        const finalRule = (ruleInp && ruleInp.value ? ruleInp.value : '').trim();
         closeModal();
         if (!finalRule) return;
         if (targetEl && targetEl.tagName === 'IFRAME') {
@@ -3405,7 +3416,13 @@
         pickedEl = null;
         pickerHistoryStack = [];
         updatePickerHighlight();
-      }, true);
+      }
+
+      cancelBtn.addEventListener('touchend', handleCancelModal, { capture: true, passive: false });
+      cancelBtn.addEventListener('click', handleCancelModal, true);
+
+      saveBtn.addEventListener('touchend', handleSaveModal, { capture: true, passive: false });
+      saveBtn.addEventListener('click', handleSaveModal, true);
     }
 
     document.getElementById('__hp_user').addEventListener('click', function(ev) {
