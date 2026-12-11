@@ -4191,6 +4191,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 }
                 BrowserTab tab = getCurrentTab();
                 if (tab != null && tab.webView != null && tab.webView.canGoBack()) {
+                    String prevUrl = "";
+                    try {
+                        WebBackForwardList list = tab.webView.copyBackForwardList();
+                        if (list != null && list.getCurrentIndex() > 0) {
+                            WebHistoryItem prevItem = list.getItemAtIndex(list.getCurrentIndex() - 1);
+                            if (prevItem != null) prevUrl = prevItem.getUrl();
+                        }
+                    } catch (Exception ignored) {}
+                    showPageDarkCover(!TextUtils.isEmpty(prevUrl) ? prevUrl : getEffectiveHomeUrl());
                     tab.webView.goBack();
                 } else if (tabs.size() > 1) {
                     closeTab(currentTabIndex);
@@ -5320,7 +5329,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         view.evaluateJavascript("if(window.__hudRefreshDark){window.__hudRefreshDark();}", null);
                     }
                     tab.isReloading = false;
-                    if (tab == getCurrentTab()) hidePageDarkCover(48L);
+                    if (tab == getCurrentTab()) {
+                        long finishHideDelay = isSiteForceDark(finHost) ? 220L : 60L;
+                        hidePageDarkCover(finishHideDelay);
+                    }
                     if (extIpWhoisEnabled && !TextUtils.isEmpty(finHost) && toolbarOrder.contains("ip_whois")) {
                         lookupServerGeoAsync(finHost);
                     }
@@ -13937,7 +13949,7 @@ JSONArray tbArr = new JSONArray();
                     boolean stillLoading = tab.isReloading
                             || (tab.webView != null && tab.webView.getProgress() < 100);
                     if (!stillLoading) {
-                        hidePageDarkCover(140L);
+                        hidePageDarkCover(160L);
                     } else {
                         extendPageDarkCover(850L);
                     }
