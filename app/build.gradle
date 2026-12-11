@@ -1,7 +1,6 @@
 plugins {
     id 'com.android.application'
 }
-
 android {
     namespace 'hr.hudbrowser.app'
     compileSdk 35
