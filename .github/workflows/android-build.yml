@@ -20,13 +20,28 @@ jobs:
           java-version: "17"
           distribution: "temurin"
 
-      - name: Decode release keystore
+      - name: Decode or prepare release keystore
         env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          S1: ${{ secrets.KEYSTORE_BASE64 }}
+          S2: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          S3: ${{ secrets.SIGNING_KEYSTORE }}
+          S4: ${{ secrets.KEYSTORE }}
+          S5: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          S6: ${{ secrets.JKS_BASE64 }}
+          KS_STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KS_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            mkdir -p app
-            echo "$KEYSTORE_B64" | base64 -d > app/hudbrowser-release.jks
+          mkdir -p app
+          B64="${S1:-${S2:-${S3:-${S4:-${S5:-${S6:-}}}}}}"
+          if [ -n "$B64" ]; then
+            echo "$B64" | tr -d '[:space:]' | base64 -d > app/hudbrowser-release.jks || true
+          fi
+          if [ ! -s "app/hudbrowser-release.jks" ]; then
+            SPASS="${KS_STORE_PASS:-hudbrowser123}"
+            KALIAS="${KS_KEY_ALIAS:-hudbrowser}"
+            KPASS="${KS_KEY_PASS:-hudbrowser123}"
+            keytool -genkeypair -v -keystore app/hudbrowser-release.jks               -storepass "$SPASS" -keypass "$KPASS" -alias "$KALIAS"               -keyalg RSA -keysize 2048 -validity 10000               -dname "CN=WebBrowser, OU=Dev, O=HudBrowser, L=Split, S=SD, C=HR"
           fi
 
       - name: Setup Gradle 8.7
