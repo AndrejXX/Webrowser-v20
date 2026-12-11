@@ -4467,6 +4467,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             hideCoverRunnable = null;
         }
         pageCoverView.setBackgroundColor(useStylerCover ? parseHexColorSafe(stylerBg, cBg()) : cBg());
+        pageCoverView.bringToFront();
         pageCoverView.setVisibility(View.VISIBLE);
 
         long maxWaitMs = isSiteJsEnabled(host) ? 1600L : 400L;
@@ -5540,6 +5541,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (needsInitialLoad && target.webView != null) {
             String initUrl = TextUtils.isEmpty(target.url) ? getEffectiveHomeUrl() : target.url;
             applyPerSiteSettingsBeforeLoad(target, extractHost(initUrl));
+            if (target == getCurrentTab()) {
+                showPageDarkCover(initUrl);
+            }
             target.webView.loadUrl(initUrl);
         }
         updateBottomBarUi();
@@ -12667,6 +12671,7 @@ JSONArray tbArr = new JSONArray();
                     addMinimalSwitchRow(list, "⊞", lbl, isSiteBlockEmbeds(host), checked -> {
                         setSiteBlockEmbeds(host, checked);
                         updateBottomBarUi();
+                        Toast.makeText(MainActivity.this, checked ? ("Block applets ON for " + host) : ("Block applets OFF for " + host), Toast.LENGTH_SHORT).show();
                         if (checked) {
                             tab.webView.evaluateJavascript("if(window.__hudSetBlockEmbeds){window.__hudSetBlockEmbeds(true);}", null);
                         } else {
@@ -12681,6 +12686,7 @@ JSONArray tbArr = new JSONArray();
                         setSiteJsEnabled(host, !checked);
                         applyPerSiteSettingsBeforeLoad(tab, host);
                         updateBottomBarUi();
+                        Toast.makeText(MainActivity.this, checked ? ("Block Javascript ON for " + host) : ("Block Javascript OFF for " + host), Toast.LENGTH_SHORT).show();
                         tab.webView.reload();
                     });
                 }
