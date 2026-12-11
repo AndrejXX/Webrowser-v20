@@ -7757,7 +7757,39 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
                 row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+                TextView editBtn = makeBarButton("✎", 15, cMint());
+                editBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 9));
+                editBtn.setOnClickListener(v -> {
+                    dialog.dismiss();
+                    AlertDialog.Builder eb = new AlertDialog.Builder(this);
+                    eb.setTitle("Uredi User filter pravilo / URL");
+                    final EditText etEdit = new EditText(this);
+                    etEdit.setText(r);
+                    etEdit.setTextColor(cText());
+                    etEdit.setSingleLine(false);
+                    etEdit.setSelection(etEdit.getText().length());
+                    eb.setView(etEdit);
+                    eb.setPositiveButton("Spremi", (d2, w2) -> {
+                        String nextVal = etEdit.getText() != null ? etEdit.getText().toString().trim() : "";
+                        if (!TextUtils.isEmpty(nextVal)) {
+                            try {
+                                rules.put(idx, nextVal);
+                                saveUserFilterRules(rules);
+                                rebuildAdFilterIndexAsync(null);
+                                Toast.makeText(this, "Ažurirano User filter pravilo", Toast.LENGTH_SHORT).show();
+                            } catch (Exception ignored) {}
+                        }
+                        showUserFilterRulesListDialog();
+                    });
+                    eb.setNegativeButton("Odustani", (d2, w2) -> showUserFilterRulesListDialog());
+                    eb.show();
+                });
+                LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+                eLp.setMargins(dp(6), 0, 0, 0);
+                row.addView(editBtn, eLp);
+
                 TextView del = makeBarButton("×", 18, cDanger());
+                del.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 9));
                 del.setOnClickListener(v -> {
                     JSONArray next = new JSONArray();
                     for (int k = 0; k < rules.length(); k++) {
@@ -7768,7 +7800,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     dialog.dismiss();
                     showUserFilterRulesListDialog();
                 });
-                row.addView(del, new LinearLayout.LayoutParams(dp(32), dp(32)));
+                LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+                dLp.setMargins(dp(6), 0, 0, 0);
+                row.addView(del, dLp);
                 list.addView(row, marginBottom(dp(5)));
             }
         }
