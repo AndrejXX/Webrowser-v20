@@ -2247,13 +2247,22 @@
     || /anketa|poll|widget|embed/i.test(location.pathname || '');
   const shouldForceDarkHere = (cfg.forceDark || (isSubFrame && !isVideoHost && cfg.darkenSocialEmbeds !== false)) && !isInternal;
 
-  if (!isInternal && !isSubFrame && cfg.forceDark && cfg.darkenSocialEmbeds !== false) {
+  function ensureSocialEmbedDarkStyle() {
+    if (isInternal || isSubFrame) return;
+    if (!cfg.forceDark || cfg.darkenSocialEmbeds === false) return;
     const notVideoIframe = ':not([data-hud-same-origin-frame="1"]):not([src*="youtube"]):not([src*="youtu.be"]):not([src*="vimeo"]):not([src*="dailymotion"]):not([src*="twitch"]):not([src*="brid.tv"]):not([src*="jwplayer"]):not([src*="cloudflarestream"]):not([src*="videodelivery"]):not([src*="video"])';
-    const embedDarkCss = document.createElement('style');
-    embedDarkCss.id = '__hud_social_embed_dark';
+    const bgHex = hudDarkBgStyle === 'gray' ? '#16181c' : '#000000';
+    const cardHex = hudDarkBgStyle === 'gray' ? '#1b1e24' : '#0b0c0e';
+    let embedDarkCss = document.getElementById('__hud_social_embed_dark');
+    if (!embedDarkCss) {
+      embedDarkCss = document.createElement('style');
+      embedDarkCss.id = '__hud_social_embed_dark';
+      (document.head || document.documentElement).appendChild(embedDarkCss);
+    }
     embedDarkCss.textContent = [
       'iframe[src*="twitter.com"]' + notVideoIframe,
       'iframe[src*="x.com"]' + notVideoIframe,
+      'iframe[src*="twimg.com"]' + notVideoIframe,
       'iframe[src*="instagram.com"]' + notVideoIframe,
       'iframe[src*="anketa" i]' + notVideoIframe,
       'iframe[src*="poll" i]' + notVideoIframe,
@@ -2277,18 +2286,81 @@
       '[class*="embed"] iframe' + notVideoIframe,
       '[class*="poll" i] iframe' + notVideoIframe,
       '[class*="anketa" i] iframe' + notVideoIframe
-    ].join(', ') + ' { color-scheme: dark !important; background-color: #16181c !important; filter: invert(0.91) hue-rotate(180deg) contrast(0.95) !important; }\n' +
+    ].join(', ') + ' { color-scheme: dark !important; background-color: ' + bgHex + ' !important; filter: invert(0.92) hue-rotate(180deg) contrast(0.94) !important; border-radius: 12px !important; }\n' +
     [
       'blockquote.twitter-tweet',
+      'blockquote.twitter-video',
       'blockquote.instagram-media',
+      '.twitter-tweet',
       '.twitter-tweet-rendered',
       '.instagram-media-rendered',
+      '[data-twttr-rendered]',
+      '[data-tweet-id]',
+      '[class*="twitter" i]',
+      '[id*="twitter" i]',
       '[id*="anketa" i]',
       '[class*="anketa" i]',
       '[id*="poll" i]',
       '[class*="poll" i]'
-    ].join(', ') + ' { color-scheme: dark !important; background-color: #16181c !important; color: #dde1e6 !important; border-color: #2c313a !important; }';
-    (document.head || document.documentElement).appendChild(embedDarkCss);
+    ].join(', ') + ' { color-scheme: dark !important; background-color: ' + cardHex + ' !important; color: #e2e6ec !important; border-color: #2f3540 !important; }\n' +
+    'blockquote.twitter-tweet a, .twitter-tweet-rendered a, [class*="twitter" i] a { color: #38bdf8 !important; }';
+  }
+
+  function applyDarkToTwitterEmbeds() {
+    if (isInternal || isSubFrame || !cfg.forceDark || cfg.darkenSocialEmbeds === false) return;
+    ensureSocialEmbedDarkStyle();
+    try {
+      const twNodes = document.querySelectorAll(
+        'blockquote.twitter-tweet, blockquote.twitter-video, .twitter-tweet, .twitter-tweet-rendered, [data-twttr-rendered], [data-tweet-id], iframe[src*="twitter.com"], iframe[src*="x.com"]'
+      );
+      for (let i = 0; i < twNodes.length; i++) {
+        const el = twNodes[i];
+        if (!el || isHudOwnEl(el)) continue;
+        if (el.tagName === 'BLOCKQUOTE' && el.getAttribute('data-theme') !== 'dark') {
+          el.setAttribute('data-theme', 'dark');
+        }
+        if (el.tagName === 'IFRAME') {
+          el.style.setProperty('color-scheme', 'dark', 'important');
+          el.style.setProperty('background-color', hudDarkBgStyle === 'gray' ? '#16181c' : '#000000', 'important');
+          el.style.setProperty('filter', 'invert(0.92) hue-rotate(180deg) contrast(0.94)', 'important');
+        } else {
+          el.style.setProperty('color-scheme', 'dark', 'important');
+          el.style.setProperty('background-color', hudDarkBgStyle === 'gray' ? '#1b1e24' : '#0b0c0e', 'important');
+          el.style.setProperty('color', '#e2e6ec', 'important');
+          const p = el.parentElement;
+          if (p && p !== document.body && p !== document.documentElement) {
+            const pBg = parseRgba(getComputedStyle(p).backgroundColor);
+            if (pBg && pBg.lum > 150) {
+              p.style.setProperty('background-color', hudDarkBgStyle === 'gray' ? '#16181c' : '#000000', 'important');
+            }
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  if (!isInternal && !isSubFrame && cfg.forceDark && cfg.darkenSocialEmbeds !== false) {
+    ensureSocialEmbedDarkStyle();
+    document.addEventListener('DOMContentLoaded', applyDarkToTwitterEmbeds, { once: true });
+    window.addEventListener('load', function() {
+      applyDarkToTwitterEmbeds();
+      setTimeout(applyDarkToTwitterEmbeds, 700);
+      setTimeout(applyDarkToTwitterEmbeds, 1900);
+      setTimeout(applyDarkToTwitterEmbeds, 3800);
+    }, { once: true });
+    if (document.documentElement) {
+      let twObsTimer = null;
+      const twObs = new MutationObserver(function() {
+        if (twObsTimer) return;
+        twObsTimer = setTimeout(function() {
+          twObsTimer = null;
+          applyDarkToTwitterEmbeds();
+          enhanceSocialEmbedsWithClickableLinks();
+        }, 180);
+      });
+      twObs.observe(document.documentElement, { childList: true, subtree: true });
+      setTimeout(function() { twObs.disconnect(); }, 15000);
+    }
   }
 
   // Add clickable dark link pills to embedded Twitter/X and Instagram posts
@@ -2351,9 +2423,10 @@
         pill.textContent = (isInsta ? '↗ Otvori objavu na Instagramu: ' : '↗ Otvori objavu na X / Twitter: ')
           + postUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 46);
         pill.style.cssText =
-          'display:inline-flex;align-items:center;gap:6px;margin:6px 0 4px 0;padding:7px 12px;' +
-          'border-radius:999px;background:#1f2228;color:#38bdf8;font-family:-apple-system,Roboto,sans-serif;' +
-          'font-size:12px;font-weight:700;text-decoration:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+          'display:inline-flex;align-items:center;gap:6px;margin:8px 0 6px 0;padding:8px 13px;' +
+          'border-radius:999px;border:1px solid #303640;background:#1a1d23;color:#38bdf8;' +
+          'font-family:-apple-system,Roboto,sans-serif;font-size:12px;font-weight:700;text-decoration:none;' +
+          'max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
         if (el.parentNode) {
           el.parentNode.insertBefore(pill, el);
         }
