@@ -2513,6 +2513,25 @@
     }, { once: true });
   }
 
+  window.addEventListener('pageshow', function(ev) {
+    try {
+      if (hudDarkDesired && !isInternal && document.body) {
+        if (typeof window.__hudRefreshDark === 'function') {
+          window.__hudRefreshDark();
+        } else if (typeof window.__hudSetForceDark === 'function') {
+          window.__hudSetForceDark(true, hudDarkSmart);
+        }
+      }
+    } catch (e) {}
+  }, true);
+  window.addEventListener('popstate', function() {
+    try {
+      if (hudDarkDesired && !isInternal && document.body && typeof window.__hudRefreshDark === 'function') {
+        setTimeout(function() { window.__hudRefreshDark(); }, 20);
+      }
+    } catch (e) {}
+  }, true);
+
   if (shouldForceDarkHere) {
     window.__hudSetForceDark(true, (isSubFrame || isSocialOrPollHost) ? false : (cfg.forceDarkSmart !== false));
     if (document.readyState === 'loading') {

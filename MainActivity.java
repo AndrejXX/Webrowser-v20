@@ -3971,6 +3971,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void triggerBackAction() {
         BrowserTab t = getCurrentTab();
         if (t != null && t.webView != null && t.webView.canGoBack()) {
+            String prevUrl = "";
+            try {
+                WebBackForwardList list = t.webView.copyBackForwardList();
+                if (list != null && list.getCurrentIndex() > 0) {
+                    WebHistoryItem prevItem = list.getItemAtIndex(list.getCurrentIndex() - 1);
+                    if (prevItem != null) prevUrl = prevItem.getUrl();
+                }
+            } catch (Exception ignored) {}
+            showPageDarkCover(!TextUtils.isEmpty(prevUrl) ? prevUrl : getEffectiveHomeUrl());
             t.webView.goBack();
         } else if (t != null && !TextUtils.isEmpty(t.openerTabId) && tabs.size() > 1) {
             closeTab(currentTabIndex);
@@ -4453,13 +4462,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     // NATIVE ANTI-WHITE-FLASH TRANSITION COVER
     // =========================================================================
     private void showPageDarkCover(String targetUrl) {
-        if (pageCoverView == null || TextUtils.isEmpty(targetUrl)) return;
-        if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) return;
+        if (pageCoverView == null) return;
+        if (!TextUtils.isEmpty(targetUrl) && (targetUrl.startsWith("file://") || "about:blank".equals(targetUrl))) return;
         String host = extractHost(targetUrl);
-        if (TextUtils.isEmpty(host)) return;
-        String stylerBg = getActiveStylusBgForHost(host);
+        String stylerBg = !TextUtils.isEmpty(host) ? getActiveStylusBgForHost(host) : "";
         boolean useStylerCover = !TextUtils.isEmpty(stylerBg);
-        boolean useDarkCover = !useStylerCover && isSiteForceDark(host);
+        boolean useDarkCover = !useStylerCover && (!TextUtils.isEmpty(host) ? isSiteForceDark(host) : globalForceDark);
         if (!useStylerCover && !useDarkCover) return;
 
         if (hideCoverRunnable != null) {
@@ -4470,7 +4478,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         pageCoverView.bringToFront();
         pageCoverView.setVisibility(View.VISIBLE);
 
-        long maxWaitMs = isSiteJsEnabled(host) ? 1600L : 400L;
+        long maxWaitMs = (TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 1800L : 450L;
         hideCoverRunnable = () -> {
             if (pageCoverView != null) pageCoverView.setVisibility(View.GONE);
             hideCoverRunnable = null;
