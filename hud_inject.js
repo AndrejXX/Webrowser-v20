@@ -2452,8 +2452,13 @@
           ev.preventDefault();
           ev.stopPropagation();
           try {
-            window.location.href = postUrl;
-          } catch (err) {}
+            if (pickerActive) {
+              sessionStorage.setItem('__hud_reopen_picker_on_load', '1');
+            }
+            window.location.assign(postUrl);
+          } catch (err) {
+            try { window.location.href = postUrl; } catch (e2) {}
+          }
         }, true);
         if (el.parentNode) {
           el.parentNode.insertBefore(pill, el);
@@ -3060,6 +3065,44 @@
   let pickerTouchMoved = false;
   let pickerLastTouchTs = 0;
 
+  function extractElementLinkUrl(el) {
+    if (!el || el === document.body || el === document.documentElement) return '';
+    try {
+      if (el.tagName === 'A') {
+        const rawHref = (el.getAttribute('href') || el.href || '').trim();
+        if (rawHref && !rawHref.startsWith('#') && !/^javascript:/i.test(rawHref)) {
+          return el.href || rawHref;
+        }
+      }
+      const anc = el.closest ? el.closest('a[href]') : null;
+      if (anc) {
+        const rawAnc = (anc.getAttribute('href') || anc.href || '').trim();
+        if (rawAnc && !rawAnc.startsWith('#') && !/^javascript:/i.test(rawAnc)) {
+          return anc.href || rawAnc;
+        }
+      }
+      const dataLink = el.getAttribute && (el.getAttribute('data-href') || el.getAttribute('data-url') || el.getAttribute('data-link'));
+      if (dataLink && dataLink.trim()) {
+        try {
+          return new URL(dataLink.trim(), location.href).href;
+        } catch (uErr) {
+          return dataLink.trim();
+        }
+      }
+      if ((el.tagName === 'IMG' || el.tagName === 'IFRAME' || el.tagName === 'VIDEO' || el.tagName === 'SOURCE') && el.src && /^https?:\/\//i.test(el.src)) {
+        return el.src;
+      }
+      const innerA = el.querySelector ? el.querySelector('a[href]') : null;
+      if (innerA) {
+        const rawInner = (innerA.getAttribute('href') || innerA.href || '').trim();
+        if (rawInner && !rawInner.startsWith('#') && !/^javascript:/i.test(rawInner)) {
+          return innerA.href || rawInner;
+        }
+      }
+    } catch (e) {}
+    return '';
+  }
+
   function clearPickedOutline() {
     if (highlightedEl) {
       try { highlightedEl.removeAttribute('data-hud-picked'); } catch (e) {}
@@ -3142,6 +3185,18 @@
     if (hit && !isHudOwnEl(hit) && hit !== document.body && hit !== document.documentElement) {
       pickedEl = hit;
       updatePickerHighlight();
+      // If user tapped a link while Picker is active, open that link in the same view/picker
+      const tappedLink = extractElementLinkUrl(hit);
+      if (tappedLink && /^https?:\/\//i.test(tappedLink) && tappedLink !== window.location.href) {
+        try {
+          sessionStorage.setItem('__hud_reopen_picker_on_load', '1');
+        } catch (sErr) {}
+        try {
+          window.location.assign(tappedLink);
+        } catch (lErr) {
+          window.location.href = tappedLink;
+        }
+      }
     }
   }
 
@@ -3226,6 +3281,19 @@
       }
     } catch (e) {}
   };
+
+  if (!isInternal) {
+    try {
+      if (sessionStorage.getItem('__hud_reopen_picker_on_load') === '1') {
+        sessionStorage.removeItem('__hud_reopen_picker_on_load');
+        setTimeout(function() {
+          if (typeof window.__hudStartPicker === 'function') {
+            window.__hudStartPicker();
+          }
+        }, 120);
+      }
+    } catch (e) {}
+  }
 
   window.__hudStartPicker = function() {
     if (isInternal) return;
