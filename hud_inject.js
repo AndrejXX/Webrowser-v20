@@ -1796,6 +1796,17 @@
       darkQueueIdx = 0;
       return;
     }
+    if (performance.now() < hudScrollPauseUntil) {
+      if (!hudScrollResumeTimer) {
+        hudScrollResumeTimer = setTimeout(function() {
+          hudScrollResumeTimer = null;
+          if (hudDarkApplied && darkQueue.length > darkQueueIdx && !darkQueueRaf) {
+            darkQueueRaf = requestAnimationFrame(processDarkQueue);
+          }
+        }, 170);
+      }
+      return;
+    }
     const et = document.getElementById('__hud_early_text');
     const wasEtEnabled = Boolean(et && !et.disabled);
     if (wasEtEnabled) et.disabled = true;
@@ -1917,12 +1928,36 @@
     }
   }
 
+  let hudScrollPauseUntil = 0;
+  let hudScrollResumeTimer = null;
+  let hudScrollHooked = false;
+  function markHudUserScrolling() {
+    hudScrollPauseUntil = performance.now() + 140;
+    if (!hudScrollResumeTimer) {
+      hudScrollResumeTimer = setTimeout(function() {
+        hudScrollResumeTimer = null;
+        if (hudDarkApplied && darkQueue.length > darkQueueIdx && !darkQueueRaf) {
+          darkQueueRaf = requestAnimationFrame(processDarkQueue);
+        }
+      }, 170);
+    }
+  }
+  function ensureHudScrollPauseHook() {
+    if (hudScrollHooked) return;
+    hudScrollHooked = true;
+    try {
+      window.addEventListener('scroll', markHudUserScrolling, { capture: true, passive: true });
+      window.addEventListener('touchmove', markHudUserScrolling, { capture: true, passive: true });
+    } catch (e) {}
+  }
+
   function enqueueDarkSubtree(rootEl, inheritedColored) {
     if (!rootEl || rootEl.nodeType !== 1) return;
     if (SKIP_TAGS.has(rootEl.tagName) || isHudOwnEl(rootEl)) return;
-    if (darkQueue.length > 25000) return;
+    ensureHudScrollPauseHook();
+    if (darkQueue.length > 8000) return;
     darkQueue.push([rootEl, Boolean(inheritedColored)]);
-    if (!darkQueueRaf) {
+    if (!darkQueueRaf && performance.now() >= hudScrollPauseUntil) {
       darkQueueRaf = requestAnimationFrame(processDarkQueue);
     }
   }
