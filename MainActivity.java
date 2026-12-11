@@ -5287,6 +5287,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     if (tab == getCurrentTab()) hidePageDarkCover(0L);
                 } else {
                     String finHost = extractHost(safeUrl);
+                    if (!isSiteJsEnabled(finHost) && !tab.pickerTempJsEnabled) {
+                        injectCssRulesWhenJsDisabled(tab, view, finHost);
+                    }
                     if (isSiteJsEnabled(finHost) && !tab.hudInjectedForLoad) {
                         tab.hudInjectedForLoad = true;
                         if (tab.hasDocStartScript) {
@@ -5786,6 +5789,41 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             btnStylus.setAlpha(hasStyles ? 1.0f : 0.75f);
             btnStylus.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
         }
+    }
+
+    private void injectCssRulesWhenJsDisabled(final BrowserTab tab, final WebView view, final String host) {
+        if (tab == null || view == null || TextUtils.isEmpty(host) || isSiteJsEnabled(host)) return;
+        try {
+            JSONArray sels = getSiteBlockedSelectors(host);
+            JSONArray cosCss = getCosmeticCssForHost(host);
+            JSONArray all = new JSONArray();
+            for (int i = 0; i < sels.length(); i++) {
+                String s = sels.optString(i, "").trim();
+                if (!TextUtils.isEmpty(s)) all.put(s + " { display: none !important; visibility: hidden !important; pointer-events: none !important; }");
+            }
+            for (int i = 0; i < cosCss.length(); i++) {
+                String c = cosCss.optString(i, "").trim();
+                if (!TextUtils.isEmpty(c)) all.put(c + " { display: none !important; }");
+            }
+            if (all.length() == 0) return;
+            final String cssPayload = JSONObject.quote(all.toString().substring(1, all.toString().length() - 1).replace("","", " "));
+            final String jsSnippet =
+                    "(function(){" +
+                    "try{" +
+                    "var st=document.getElementById('__hud_nojs_block_css');" +
+                    "if(!st){st=document.createElement('style');st.id='__hud_nojs_block_css';(document.head||document.documentElement).appendChild(st);}" +
+                    "st.textContent=" + cssPayload + ";" +
+                    "}catch(e){}" +
+                    "})();";
+            view.getSettings().setJavaScriptEnabled(true);
+            view.evaluateJavascript(jsSnippet, val -> {
+                try {
+                    if (tab.webView != null && !tab.pickerTempJsEnabled && !isSiteJsEnabled(host)) {
+                        tab.webView.getSettings().setJavaScriptEnabled(false);
+                    }
+                } catch (Exception ignored) {}
+            });
+        } catch (Exception ignored) {}
     }
 
     private void injectHudScript(BrowserTab tab) {
