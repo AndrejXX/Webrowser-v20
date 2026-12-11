@@ -20,17 +20,12 @@ jobs:
           java-version: "17"
           distribution: "temurin"
 
-      - name: Prepare sources, root icons, and release signing
-        env:
-          S1: ${{ secrets.KEYSTORE_BASE64 }}
-          S2: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          S3: ${{ secrets.SIGNING_KEYSTORE }}
-          S4: ${{ secrets.KEYSTORE }}
-          S5: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          S6: ${{ secrets.JKS_BASE64 }}
-          KS_STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
-          KS_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KS_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Prepare sources and root icons
         run: |
           mkdir -p app/src/main/java/hr/hudbrowser/app
           mkdir -p app/src/main/assets
@@ -44,10 +39,18 @@ jobs:
 
           find app/src/main/res -type f -name "dummy*" -delete
 
-          [ -f "MainActivity.java" ] && cp -f "MainActivity.java" "app/src/main/java/hr/hudbrowser/app/MainActivity.java"
-          [ -f "hud_inject.js" ] && cp -f "hud_inject.js" "app/src/main/assets/hud_inject.js"
-          [ -f "home.html" ] && cp -f "home.html" "app/src/main/assets/home.html"
-          [ -f "downloads.html" ] && cp -f "downloads.html" "app/src/main/assets/downloads.html"
+          if [ -f "MainActivity.java" ]; then
+            cp -f "MainActivity.java" "app/src/main/java/hr/hudbrowser/app/MainActivity.java"
+          fi
+          if [ -f "hud_inject.js" ]; then
+            cp -f "hud_inject.js" "app/src/main/assets/hud_inject.js"
+          fi
+          if [ -f "home.html" ]; then
+            cp -f "home.html" "app/src/main/assets/home.html"
+          fi
+          if [ -f "downloads.html" ]; then
+            cp -f "downloads.html" "app/src/main/assets/downloads.html"
+          fi
 
           if [ -f "apply_root_icons.sh" ]; then
             bash apply_root_icons.sh
@@ -63,29 +66,13 @@ jobs:
           fi
 
           for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
-            [ -f "ic_launcher_${d}.png" ] && cp -f "ic_launcher_${d}.png" "app/src/main/res/mipmap-${d}/ic_launcher.png"
-            [ -f "ic_launcher_round_${d}.png" ] && cp -f "ic_launcher_round_${d}.png" "app/src/main/res/mipmap-${d}/ic_launcher_round.png"
+            if [ -f "ic_launcher_${d}.png" ]; then
+              cp -f "ic_launcher_${d}.png" "app/src/main/res/mipmap-${d}/ic_launcher.png"
+            fi
+            if [ -f "ic_launcher_round_${d}.png" ]; then
+              cp -f "ic_launcher_round_${d}.png" "app/src/main/res/mipmap-${d}/ic_launcher_round.png"
+            fi
           done
-
-          B64="${S1:-${S2:-${S3:-${S4:-${S5:-${S6:-}}}}}}"
-          if [ -n "$B64" ]; then
-            echo "$B64" | tr -d '[:space:]' | base64 -d > app/hudbrowser-release.jks || true
-          fi
-
-          if [ ! -s "app/hudbrowser-release.jks" ] && [ -f "app/build.gradle" ]; then
-            SPASS=$(grep -oE 'storePassword[[:space:]]+["'][^"']+["']' app/build.gradle | head -n 1 | sed -E 's/.*["']([^"']+)["']//')
-            KALIAS=$(grep -oE 'keyAlias[[:space:]]+["'][^"']+["']' app/build.gradle | head -n 1 | sed -E 's/.*["']([^"']+)["']//')
-            KPASS=$(grep -oE 'keyPassword[[:space:]]+["'][^"']+["']' app/build.gradle | head -n 1 | sed -E 's/.*["']([^"']+)["']//')
-            SPASS="${SPASS:-hudbrowser123}"
-            KALIAS="${KALIAS:-hudbrowser}"
-            KPASS="${KPASS:-$SPASS}"
-            keytool -genkeypair -v -keystore app/hudbrowser-release.jks               -storepass "$SPASS" -keypass "$KPASS" -alias "$KALIAS"               -keyalg RSA -keysize 2048 -validity 10000               -dname "CN=WebBrowser, OU=Dev, O=HudBrowser, L=Split, ST=SD, C=HR"
-          fi
-
-      - name: Setup Gradle 8.7
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.7"
 
       - name: Build Release APK
         run: gradle assembleRelease
