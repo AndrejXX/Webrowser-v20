@@ -20,7 +20,7 @@ jobs:
           java-version: "17"
           distribution: "temurin"
 
-      - name: Decode or prepare release keystore
+      - name: Prepare sources, root icons, and release signing
         env:
           S1: ${{ secrets.KEYSTORE_BASE64 }}
           S2: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -31,25 +31,6 @@ jobs:
           KS_STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
           KS_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KS_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          mkdir -p app
-          B64="${S1:-${S2:-${S3:-${S4:-${S5:-${S6:-}}}}}}"
-          if [ -n "$B64" ]; then
-            echo "$B64" | tr -d '[:space:]' | base64 -d > app/hudbrowser-release.jks || true
-          fi
-          if [ ! -s "app/hudbrowser-release.jks" ]; then
-            SPASS="${KS_STORE_PASS:-hudbrowser123}"
-            KALIAS="${KS_KEY_ALIAS:-hudbrowser}"
-            KPASS="${KS_KEY_PASS:-hudbrowser123}"
-            keytool -genkeypair -v -keystore app/hudbrowser-release.jks               -storepass "$SPASS" -keypass "$KPASS" -alias "$KALIAS"               -keyalg RSA -keysize 2048 -validity 10000               -dname "CN=WebBrowser, OU=Dev, O=HudBrowser, L=Split, S=SD, C=HR"
-          fi
-
-      - name: Setup Gradle 8.7
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.7"
-
-      - name: Prepare sources and root icons
         run: |
           mkdir -p app/src/main/java/hr/hudbrowser/app
           mkdir -p app/src/main/assets
@@ -85,6 +66,46 @@ jobs:
             [ -f "ic_launcher_${d}.png" ] && cp -f "ic_launcher_${d}.png" "app/src/main/res/mipmap-${d}/ic_launcher.png"
             [ -f "ic_launcher_round_${d}.png" ] && cp -f "ic_launcher_round_${d}.png" "app/src/main/res/mipmap-${d}/ic_launcher_round.png"
           done
+
+          B64="${S1:-${S2:-${S3:-${S4:-${S5:-${S6:-}}}}}}"
+          if [ -n "$B64" ]; then
+            echo "$B64" | tr -d '[:space:]' | base64 -d > app/hudbrowser-release.jks || true
+          fi
+
+          if [ ! -s "app/hudbrowser-release.jks" ] && [ -f "app/build.gradle" ]; then
+            python3 - << 'PYEOF'
+import re, subprocess
+
+with open("app/build.gradle", "r", encoding="utf-8") as f:
+    txt = f.read()
+
+# Extract storePassword, keyAlias, keyPassword from app/build.gradle if hardcoded or fallback
+sp_m = re.search(r'storePassword\s+["']([^"']+)["']', txt)
+ka_m = re.search(r'keyAlias\s+["']([^"']+)["']', txt)
+kp_m = re.search(r'keyPassword\s+["']([^"']+)["']', txt)
+
+spass = sp_m.group(1) if sp_m else "hudbrowser123"
+kalias = ka_m.group(1) if ka_m else "hudbrowser"
+kpass = kp_m.group(1) if kp_m else spass
+
+cmd = [
+    "keytool", "-genkeypair", "-v",
+    "-keystore", "app/hudbrowser-release.jks",
+    "-storepass", spass,
+    "-keypass", kpass,
+    "-alias", kalias,
+    "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
+    "-dname", "CN=WebBrowser, OU=Dev, O=HudBrowser, L=Split, ST=SD, C=HR"
+]
+subprocess.run(cmd, check=True)
+print("Generated keystore matching app/build.gradle for alias:", kalias)
+PYEOF
+          fi
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
 
       - name: Build Release APK
         run: gradle assembleRelease
