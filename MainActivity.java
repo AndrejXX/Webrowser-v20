@@ -5809,7 +5809,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 if (!TextUtils.isEmpty(c)) all.put(c + " { display: none !important; }");
             }
             if (all.length() == 0) return;
-            final String cssPayload = JSONObject.quote(all.toString().substring(1, all.toString().length() - 1).replace("","", " "));
+            final String cssPayload = JSONObject.quote(all.toString().substring(1, all.toString().length() - 1).replace("\",\"", " "));
             final String jsSnippet =
                     "(function(){" +
                     "try{" +
