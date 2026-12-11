@@ -5254,7 +5254,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 } else {
                     String host = extractHost(safeUrl);
                     if (!isSiteJsEnabled(host)) {
-                        if (tab == getCurrentTab()) hidePageDarkCover(0L);
+                        if (!tab.pickerTempJsEnabled) {
+                            injectCssRulesWhenJsDisabled(tab, view, host);
+                        }
+                        if (tab == getCurrentTab()) hidePageDarkCover(60L);
                     } else {
                         if (tab == getCurrentTab()) {
                             showPageDarkCover(safeUrl);
@@ -5797,19 +5800,38 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void injectCssRulesWhenJsDisabled(final BrowserTab tab, final WebView view, final String host) {
         if (tab == null || view == null || TextUtils.isEmpty(host) || isSiteJsEnabled(host)) return;
         try {
+            StringBuilder sb = new StringBuilder();
             JSONArray sels = getSiteBlockedSelectors(host);
-            JSONArray cosCss = getCosmeticCssForHost(host);
-            JSONArray all = new JSONArray();
             for (int i = 0; i < sels.length(); i++) {
                 String s = sels.optString(i, "").trim();
-                if (!TextUtils.isEmpty(s)) all.put(s + " { display: none !important; visibility: hidden !important; pointer-events: none !important; }");
+                if (!TextUtils.isEmpty(s)) {
+                    sb.append(s).append(" { display: none !important; visibility: hidden !important; pointer-events: none !important; }
+");
+                }
             }
+            JSONArray uRules = getUserFilterRules();
+            for (int i = 0; i < uRules.length(); i++) {
+                String r = uRules.optString(i, "").trim();
+                int idx = r.indexOf("##");
+                if (idx > 0) {
+                    String doms = r.substring(0, idx).toLowerCase(Locale.ROOT);
+                    String sel = r.substring(idx + 2).trim();
+                    if (!TextUtils.isEmpty(sel) && (doms.contains(host) || host.endsWith("." + doms.replace("www.", "")))) {
+                        sb.append(sel).append(" { display: none !important; visibility: hidden !important; pointer-events: none !important; }
+");
+                    }
+                }
+            }
+            JSONArray cosCss = getCosmeticCssForHost(host);
             for (int i = 0; i < cosCss.length(); i++) {
                 String c = cosCss.optString(i, "").trim();
-                if (!TextUtils.isEmpty(c)) all.put(c + " { display: none !important; }");
+                if (!TextUtils.isEmpty(c)) {
+                    sb.append(c).append(" { display: none !important; }
+");
+                }
             }
-            if (all.length() == 0) return;
-            final String cssPayload = JSONObject.quote(all.toString().substring(1, all.toString().length() - 1).replace("\",\"", " "));
+            if (sb.length() == 0) return;
+            final String cssPayload = JSONObject.quote(sb.toString());
             final String jsSnippet =
                     "(function(){" +
                     "try{" +
