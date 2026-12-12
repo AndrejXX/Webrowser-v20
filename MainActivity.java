@@ -17282,7 +17282,7 @@ JSONArray tbArr = new JSONArray();
         if (tab == null || view == null || TextUtils.isEmpty(loadedUrl)) return;
         String jsCheck =
                 "(function(){" +
-                "  var l = document.querySelector('link[rel~="alternate"][type*="rss"], link[rel~="alternate"][type*="atom"], link[rel~="alternate"][type*="xml"]');" +
+                "  var l = document.querySelector('link[rel~=\\"alternate\\"][type*=\\"rss\\"], link[rel~=\\"alternate\\"][type*=\\"atom\\"], link[rel~=\\"alternate\\"][type*=\\"xml\\"]');" +
                 "  if(!l) return '';" +
                 "  var href = l.getAttribute('href') || '';" +
                 "  try { href = new URL(href, location.href).href; } catch(e){}" +
