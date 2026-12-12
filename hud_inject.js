@@ -2446,13 +2446,46 @@
       );
       for (let i = 0; i < nodes.length; i++) {
         const el = nodes[i];
-        if (!el || el.getAttribute('data-hud-social-linked') === '1') continue;
+        if (!el) continue;
+        const outerWrap = el.closest
+          ? (el.closest('.twitter-tweet-rendered, .twitter-tweet, .instagram-media-rendered, [data-twttr-rendered], [data-tweet-id]') || el)
+          : el;
+        if (outerWrap.tagName === 'IFRAME') {
+          outerWrap.style.setProperty('width', '100%', 'important');
+          outerWrap.style.setProperty('max-width', '100%', 'important');
+          outerWrap.style.setProperty('display', 'block', 'important');
+        } else {
+          outerWrap.style.setProperty('display', 'block', 'important');
+          outerWrap.style.setProperty('width', '100%', 'important');
+          outerWrap.style.setProperty('max-width', '100%', 'important');
+          const innerFrame = outerWrap.querySelector('iframe');
+          if (innerFrame) {
+            innerFrame.style.setProperty('width', '100%', 'important');
+            innerFrame.style.setProperty('max-width', '100%', 'important');
+            innerFrame.style.setProperty('display', 'block', 'important');
+          }
+        }
+        // Remove any stray pill that Twitter's widget script pulled inside the flex wrapper
+        if (outerWrap !== el && outerWrap.querySelector) {
+          const strayInner = outerWrap.querySelectorAll('[id^="__hud_social_link_"]');
+          for (let s = 0; s < strayInner.length; s++) {
+            strayInner[s].remove();
+          }
+        }
+        if (el.getAttribute('data-hud-social-linked') === '1' || outerWrap.getAttribute('data-hud-social-linked') === '1') continue;
+        const prevSib = outerWrap.previousElementSibling;
+        if (prevSib && prevSib.id && prevSib.id.indexOf('__hud_social_link_') === 0) {
+          el.setAttribute('data-hud-social-linked', '1');
+          outerWrap.setAttribute('data-hud-social-linked', '1');
+          continue;
+        }
         const postUrl = extractSocialPostUrl(el);
         if (!postUrl) continue;
         el.setAttribute('data-hud-social-linked', '1');
+        outerWrap.setAttribute('data-hud-social-linked', '1');
         const isInsta = /instagram\.com/i.test(postUrl);
         const pill = document.createElement('a');
-        pill.id = '__hud_social_link_' + i;
+        pill.id = '__hud_social_link_' + Date.now() + '_' + i;
         pill.href = postUrl;
         pill.textContent = (isInsta ? '↗ Otvori objavu na Instagramu: ' : '↗ Otvori objavu na X / Twitter: ')
           + postUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 46);
@@ -2460,7 +2493,7 @@
           'display:inline-flex;align-items:center;gap:6px;margin:8px 0 6px 0;padding:8px 13px;' +
           'border-radius:999px;border:1px solid #303640;background:#1a1d23;color:#38bdf8;' +
           'font-family:-apple-system,Roboto,sans-serif;font-size:12px;font-weight:700;text-decoration:none;' +
-          'max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+          'max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box;';
         pill.addEventListener('click', function(ev) {
           ev.preventDefault();
           ev.stopPropagation();
@@ -2473,8 +2506,8 @@
             try { window.location.href = postUrl; } catch (e2) {}
           }
         }, true);
-        if (el.parentNode) {
-          el.parentNode.insertBefore(pill, el);
+        if (outerWrap.parentNode) {
+          outerWrap.parentNode.insertBefore(pill, outerWrap);
         }
       }
     } catch (e) {}
