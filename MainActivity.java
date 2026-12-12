@@ -175,14 +175,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private static final List<String> ALL_TOOLBAR_IDS = Arrays.asList(
             "back", "refresh", "home", "url", "embeds", "js", "bookmarks", "history", "downloads",
             "offline", "find", "translate", "tts_reader", "adblock", "darken", "googlebot",
-            "fullscreen", "onehand", "picker", "legacy_chromium", "qr_scanner", "qr_generator", "full_screenshot", "auto_reload", "cookie_inspector", "timer", "ip_whois", "clear_urls", "site_notes",
+            "fullscreen", "onehand", "picker", "legacy_chromium", "qr_scanner", "qr_generator", "full_screenshot", "auto_reload", "cookie_inspector", "voice_control", "timer", "ip_whois", "clear_urls", "site_notes",
             "consent_matic", "single_file", "stylus", "tabs", "menu"
     );
 
     private static final List<String> DEFAULT_MENU_TOP_ORDER = Arrays.asList(
             "back", "forward", "refresh", "home", "bookmark", "find",
             "adblock", "translate", "desktop", "history",
-            "fullscreen", "onehand", "picker", "legacy_chromium", "qr_scanner", "qr_generator", "full_screenshot", "auto_reload", "cookie_inspector", "googlebot",
+            "fullscreen", "onehand", "picker", "legacy_chromium", "qr_scanner", "qr_generator", "full_screenshot", "auto_reload", "cookie_inspector", "voice_control", "googlebot",
             "timer", "ip_whois", "clear_urls", "site_notes",
             "consent_matic", "single_file"
     );
@@ -190,7 +190,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private static final List<String> DEFAULT_MENU_LIST_ORDER = Arrays.asList(
             "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab",
             "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
-            "save_offline", "download_video", "reader_mode", "tts_reader", "news_feed", "rss_discover", "export_pdf", "full_screenshot", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "blocked_elements", "add_speed_dial",
+            "save_offline", "download_video", "reader_mode", "tts_reader", "news_feed", "rss_discover", "export_pdf", "full_screenshot", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "voice_control", "blocked_elements", "add_speed_dial",
             "site_dark", "site_adblock", "site_embeds", "site_js", "site_autotrans", "offer_translate", "translate_settings", "site_clear_data",
             "ad_filters", "ad_whitelist", "bottom_bar_icons", "home_page",
             "restore_session", "dark_ui_theme", "cookie_killer", "popup_blocker",
@@ -326,6 +326,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private TextView btnPicker;
     private TextView btnLegacyChromium;
     private TextView btnQrScanner;
+    private TextView btnVoiceCtrl;
     private TextView btnUrlCopy;
     private TextView btnUrlPaste;
     private TextView btnTabsBadge;
@@ -670,6 +671,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         boolean pickerTempJsEnabled = false;
         boolean legacyChromiumMode = false;
         int autoReloadIntervalSec = 0;
+        long autoReloadNextFireMs = 0L;
         Runnable autoReloadRunnable = null;
         final List<String> detectedVideos = Collections.synchronizedList(new ArrayList<>());
     }
@@ -950,6 +952,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 result -> {
                     if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
                         Intent data = result.getData();
+                        java.util.ArrayList<String> speechMatches = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+                        if (speechMatches != null && !speechMatches.isEmpty() && !TextUtils.isEmpty(speechMatches.get(0))) {
+                            handleDecodedQrResult(speechMatches.get(0).trim());
+                            return;
+                        }
                         String scanRes = data.getStringExtra("SCAN_RESULT");
                         if (!TextUtils.isEmpty(scanRes)) {
                             handleDecodedQrResult(scanRes.trim());
@@ -2070,6 +2077,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         btnQrScanner = makeBarButton("⊞", 15f, cText());
         btnQrScanner.setOnClickListener(v -> openQrScannerDialog());
 
+        btnVoiceCtrl = makeBarButton("🎙", 15f, cText());
+        btnVoiceCtrl.setOnClickListener(v -> triggerTapVoiceCommand());
+
         btnTabsBadge = makeBarButton("1", 12, cText());
         btnTabsBadge.setOnClickListener(v -> showTabSwitcherDialog());
 
@@ -2122,7 +2132,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if ("url".equals(id)) return 156;
         if (id.startsWith("flex_spacer_")) return 28;
         if (id.startsWith("spacer_")) return 34;
-        if ("ip_whois".equals(id) || "translate".equals(id) || "legacy_chromium".equals(id) || "qr_scanner".equals(id)) return 39;
+        if ("ip_whois".equals(id) || "translate".equals(id) || "legacy_chromium".equals(id) || "qr_scanner".equals(id) || "voice_control".equals(id)) return 39;
         return 35;
     }
 
@@ -2247,6 +2257,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
             lp.setMargins(dp(2), 0, dp(3), 0);
             targetRow.addView(btnQrScanner, lp);
+        } else if ("voice_control".equals(id)) {
+            detachFromParentSafe(btnVoiceCtrl);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            lp.setMargins(dp(2), 0, dp(3), 0);
+            targetRow.addView(btnVoiceCtrl, lp);
         } else if ("picker".equals(id)) {
             detachFromParentSafe(btnPicker);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(32), dp(34));
@@ -2986,7 +3001,26 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         syncBottomBarVisibility();
     }
 
+    private void saveScrollPositionForUrl(String url, int scrollY) {
+        if (TextUtils.isEmpty(url) || url.startsWith("file://") || "about:blank".equals(url)) return;
+        try {
+            prefs.edit().putInt("scroll_pos_" + url.hashCode(), Math.max(0, scrollY)).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private int getSavedScrollPositionForUrl(String url) {
+        if (TextUtils.isEmpty(url) || url.startsWith("file://") || "about:blank".equals(url)) return 0;
+        try {
+            return Math.max(0, prefs.getInt("scroll_pos_" + url.hashCode(), 0));
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
     private void handleWebViewScroll(BrowserTab tab, int scrollY, int dy) {
+        if (tab != null && !tab.incognito && !TextUtils.isEmpty(tab.url) && !tab.url.startsWith("file://")) {
+            saveScrollPositionForUrl(tab.url, scrollY);
+        }
         if (!autoHideBottomBar || isFullScreenMode || toolbarOrder.isEmpty()) return;
         if (tab != getCurrentTab()) return;
         if (urlInput != null && urlInput.hasFocus()) return;
@@ -5539,6 +5573,19 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     translateTabUrl(tab, safeUrl);
                 }
 
+                if (!tab.incognito && !BUILTIN_HOME_URL.equals(safeUrl) && !safeUrl.startsWith("file://")) {
+                    final int savedY = getSavedScrollPositionForUrl(safeUrl);
+                    if (savedY > 24 && view != null) {
+                        view.postDelayed(() -> {
+                            try {
+                                if (tab.webView == view && view.getScrollY() < 20) {
+                                    view.scrollTo(0, savedY);
+                                }
+                            } catch (Exception ignored) {}
+                        }, 180L);
+                    }
+                    autoDiscoverRssSilently(tab, view, safeUrl);
+                }
                 saveSessionState();
                 if (tab == getCurrentTab()) updateBottomBarUi();
             }
@@ -5989,6 +6036,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (btnQrScanner != null && btnQrScanner.getParent() != null) {
             btnQrScanner.setTextColor(cText());
             btnQrScanner.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
+        }
+        if (btnVoiceCtrl != null && btnVoiceCtrl.getParent() != null) {
+            btnVoiceCtrl.setTextColor(cMint());
+            btnVoiceCtrl.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
         }
         if (btnFullScreen != null && btnFullScreen.getParent() != null) {
             btnFullScreen.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
@@ -8373,6 +8424,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             case "full_screenshot": return "📸 Full-Page Screenshot";
             case "auto_reload": return "↻ Auto-Reload tab";
             case "cookie_inspector": return "🍪 Cookies & Storage";
+            case "voice_control": return "🎙 Voice Control (tap)";
             case "timer": return "⏱ Voice Timer";
             case "ip_whois": return "🌐 Country Flag / IP Whois";
             case "clear_urls": return "✂ ClearURLs";
@@ -10700,6 +10752,7 @@ JSONArray tbArr = new JSONArray();
 
     private void handleDecodedQrResult(final String text) {
         if (TextUtils.isEmpty(text)) return;
+        if (executeVoiceCommandIfMatched(text)) return;
         final boolean looksUrl = text.startsWith("http://") || text.startsWith("https://") || (!text.contains(" ") && text.contains("."));
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle("✓ Skenirani QR kod")
@@ -11013,10 +11066,17 @@ JSONArray tbArr = new JSONArray();
     private void cancelAutoReloadForTab(BrowserTab tab) {
         if (tab == null) return;
         tab.autoReloadIntervalSec = 0;
+        tab.autoReloadNextFireMs = 0L;
         if (tab.autoReloadRunnable != null) {
             uiHandler.removeCallbacks(tab.autoReloadRunnable);
             tab.autoReloadRunnable = null;
         }
+    }
+
+    private int getAutoReloadRemainingSec(BrowserTab tab) {
+        if (tab == null || tab.autoReloadIntervalSec <= 0 || tab.autoReloadNextFireMs <= 0L) return 0;
+        long remMs = tab.autoReloadNextFireMs - System.currentTimeMillis();
+        return Math.max(0, (int) ((remMs + 999L) / 1000L));
     }
 
     private void setAutoReloadForTab(final BrowserTab tab, final int intervalSec) {
@@ -11027,6 +11087,7 @@ JSONArray tbArr = new JSONArray();
             return;
         }
         tab.autoReloadIntervalSec = intervalSec;
+        tab.autoReloadNextFireMs = System.currentTimeMillis() + (intervalSec * 1000L);
         tab.autoReloadRunnable = new Runnable() {
             @Override
             public void run() {
@@ -11037,15 +11098,20 @@ JSONArray tbArr = new JSONArray();
                     tab.isReloading = true;
                     tab.webView.reload();
                 }
+                tab.autoReloadNextFireMs = System.currentTimeMillis() + (tab.autoReloadIntervalSec * 1000L);
                 uiHandler.postDelayed(this, tab.autoReloadIntervalSec * 1000L);
             }
         };
         uiHandler.postDelayed(tab.autoReloadRunnable, intervalSec * 1000L);
-        Toast.makeText(this, "↻ Auto-Reload svake " + intervalSec + " s", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "↻ Auto-Reload: " + intervalSec + " s (sljedeće za " + intervalSec + " s)", Toast.LENGTH_SHORT).show();
     }
 
     private void showAutoReloadDialog(final BrowserTab tab) {
         if (tab == null) return;
+        int remSec = getAutoReloadRemainingSec(tab);
+        String titleStr = tab.autoReloadIntervalSec > 0
+                ? ("↻ Auto-Reload (preostalo: " + remSec + " s)")
+                : "↻ Auto-Reload aktivne kartice";
         final String[] labels = new String[]{
                 "Isključeno (Off)",
                 "Svakih 15 sekundi",
@@ -11060,7 +11126,7 @@ JSONArray tbArr = new JSONArray();
             if (secs[i] == tab.autoReloadIntervalSec) checkedIdx = i;
         }
         new AlertDialog.Builder(this)
-                .setTitle("↻ Auto-Reload aktivne kartice")
+                .setTitle(titleStr)
                 .setSingleChoiceItems(labels, checkedIdx, (d, which) -> {
                     d.dismiss();
                     setAutoReloadForTab(tab, secs[which]);
@@ -12390,6 +12456,7 @@ JSONArray tbArr = new JSONArray();
             case "qr_generator": return "QR Code";
             case "auto_reload": return "Auto-Reload";
             case "cookie_inspector": return "Cookies";
+            case "voice_control": return "Voice Cmd";
             case "blocked_elements": return "Blocked";
             case "add_speed_dial": return "+ Dial";
             case "site_dark": return "Site Dark";
@@ -12461,6 +12528,7 @@ JSONArray tbArr = new JSONArray();
             case "qr_generator": return "▣";
             case "auto_reload": return "↻";
             case "cookie_inspector": return "🍪";
+            case "voice_control": return "🎙";
             case "blocked_elements": return "⊘";
             case "add_speed_dial": return "⊕";
             case "site_dark": return "◐";
@@ -12527,6 +12595,7 @@ JSONArray tbArr = new JSONArray();
             case "qr_generator": return "Generate QR code for URL";
             case "auto_reload": return "Auto-reload active tab";
             case "cookie_inspector": return "Cookie & Storage inspector";
+            case "voice_control": return "Voice command on tap (up/down/back)";
             case "blocked_elements": return "Blocked elements";
             case "add_speed_dial": return "Add to Speed Dial";
             case "site_dark": return "Force Dark on this domain";
@@ -13449,6 +13518,9 @@ JSONArray tbArr = new JSONArray();
             case "cookie_inspector":
                 addMinimalTopAction(parent, icon, label, v -> { dialog.dismiss(); showCookieAndStorageInspectorDialog(); });
                 break;
+            case "voice_control":
+                addMinimalTopAction(parent, icon, label, v -> { dialog.dismiss(); triggerTapVoiceCommand(); });
+                break;
             case "blocked_elements":
                 addMinimalTopAction(parent, icon, label, v -> {
                     dialog.dismiss();
@@ -14019,7 +14091,7 @@ JSONArray tbArr = new JSONArray();
             case "download_video":
                 addMinimalListRow(list, "⬇", lbl, null, v -> {
                     dialog.dismiss();
-                    downloadAllVideosOnPage(tab);
+                    showDetectedVideosListDialog(tab);
                 });
                 break;
             case "reader_mode":
@@ -14082,6 +14154,12 @@ JSONArray tbArr = new JSONArray();
                 addMinimalListRow(list, "🍪", lbl, null, v -> {
                     dialog.dismiss();
                     showCookieAndStorageInspectorDialog();
+                });
+                break;
+            case "voice_control":
+                addMinimalListRow(list, "🎙", lbl, null, v -> {
+                    dialog.dismiss();
+                    triggerTapVoiceCommand();
                 });
                 break;
             case "blocked_elements":
@@ -17196,6 +17274,219 @@ JSONArray tbArr = new JSONArray();
         dialog.show();
         styleBottomSheetDialog(dialog);
     }
+
+    // =========================================================================
+    // FEATURE #4 (AUTO): AUTOMATIC RSS DETECTION ON PAGE LOAD
+    // =========================================================================
+    private void autoDiscoverRssSilently(final BrowserTab tab, final WebView view, final String loadedUrl) {
+        if (tab == null || view == null || TextUtils.isEmpty(loadedUrl)) return;
+        String jsCheck =
+                "(function(){" +
+                "  var l = document.querySelector('link[rel~="alternate"][type*="rss"], link[rel~="alternate"][type*="atom"], link[rel~="alternate"][type*="xml"]');" +
+                "  if(!l) return '';" +
+                "  var href = l.getAttribute('href') || '';" +
+                "  try { href = new URL(href, location.href).href; } catch(e){}" +
+                "  return JSON.stringify({url: href, title: (l.getAttribute('title') || document.title || href).trim()});" +
+                "})();";
+        view.evaluateJavascript(jsCheck, val -> {
+            try {
+                if (val == null || "null".equals(val)) return;
+                String decoded = new JSONArray("[" + val + "]").getString(0);
+                if (TextUtils.isEmpty(decoded)) return;
+                JSONObject info = new JSONObject(decoded);
+                String feedUrl = info.optString("url", "").trim();
+                String feedTitle = info.optString("title", extractHost(feedUrl)).trim();
+                if (TextUtils.isEmpty(feedUrl)) return;
+                JSONArray cur = getRssSourcesArray();
+                for (int i = 0; i < cur.length(); i++) {
+                    JSONObject eo = cur.optJSONObject(i);
+                    if (eo != null && feedUrl.equals(eo.optString("url", ""))) return;
+                }
+                Toast.makeText(
+                        this,
+                        "◉ RSS pronađen (" + extractHost(feedUrl) + ") — otvori izbornik → Discover RSS za dodavanje",
+                        Toast.LENGTH_LONG
+                ).show();
+            } catch (Exception ignored) {}
+        });
+    }
+
+    // =========================================================================
+    // FEATURE #5: QUICK LIST OF ALL DETECTED VIDEOS / STREAMS (.mp4 / .m3u8)
+    // =========================================================================
+    private void showDetectedVideosListDialog(final BrowserTab tab) {
+        if (tab == null || tab.webView == null) {
+            Toast.makeText(this, "Otvori web stranicu prvo", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String pageHost = extractHost(tab.url);
+        String ua = resolveUaString(getEffectiveUaMode(pageHost));
+        final List<String> merged = new ArrayList<>();
+        synchronized (tab.detectedVideos) {
+            for (int i = tab.detectedVideos.size() - 1; i >= 0; i--) {
+                String u = tab.detectedVideos.get(i);
+                if (!TextUtils.isEmpty(u) && !merged.contains(u)) merged.add(u);
+            }
+        }
+        tab.webView.evaluateJavascript("(typeof window.__hudGetAllVideos==='function')?window.__hudGetAllVideos():'[]'", val -> {
+            try {
+                if (val != null && !"null".equals(val)) {
+                    String decoded = new JSONArray("[" + val + "]").getString(0);
+                    JSONArray vids = new JSONArray(decoded);
+                    for (int i = 0; i < vids.length(); i++) {
+                        String u = vids.optString(i, "").trim();
+                        if (u.startsWith("http") && !merged.contains(u)) merged.add(u);
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            if (merged.isEmpty()) {
+                Toast.makeText(this, "Nema detektiranih video/stream linkova na ovoj stranici", Toast.LENGTH_LONG).show();
+                return;
+            }
+
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setBackground(bottomSheetBg());
+            box.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+            TextView hdr = new TextView(this);
+            hdr.setText("🎬 PRONAĐENI VIDEA / STREAMOVI (" + merged.size() + ")");
+            hdr.setTextColor(cMint());
+            hdr.setTypeface(Typeface.DEFAULT_BOLD);
+            hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            hdr.setPadding(0, 0, 0, dp(8));
+            box.addView(hdr);
+
+            AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+            ScrollView scroll = new ScrollView(this);
+            LinearLayout list = new LinearLayout(this);
+            list.setOrientation(LinearLayout.VERTICAL);
+
+            for (int i = 0; i < merged.size(); i++) {
+                final String vidUrl = merged.get(i);
+                final boolean isHls = isHlsPlaylistUrl(vidUrl);
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(10), dp(8), dp(6), dp(8));
+                row.setBackground(pillBg(cBg(), cBorder(), 1, 10));
+
+                LinearLayout info = new LinearLayout(this);
+                info.setOrientation(LinearLayout.VERTICAL);
+                TextView tvT = new TextView(this);
+                tvT.setText((isHls ? "[M3U8/HLS] " : "[MP4/STREAM] ") + "#" + (i + 1));
+                tvT.setTextColor(cText());
+                tvT.setTypeface(Typeface.DEFAULT_BOLD);
+                tvT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+
+                TextView tvU = new TextView(this);
+                tvU.setText(vidUrl);
+                tvU.setTextColor(cMuted());
+                tvU.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                tvU.setMaxLines(2);
+                tvU.setEllipsize(TextUtils.TruncateAt.END);
+
+                info.addView(tvT);
+                info.addView(tvU);
+                row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView copyBtn = makeBarButton("🔗", 14f, cSys());
+                copyBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                copyBtn.setOnClickListener(v -> {
+                    copyToClipboard("Stream URL", vidUrl);
+                    Toast.makeText(this, "Stream URL kopiran", Toast.LENGTH_SHORT).show();
+                });
+                LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+                cpLp.setMargins(dp(4), 0, 0, 0);
+                row.addView(copyBtn, cpLp);
+
+                TextView dlBtn = makeBarButton("⬇", 15f, cMint());
+                dlBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                dlBtn.setOnClickListener(v -> {
+                    dialog.dismiss();
+                    startNativeDownload(vidUrl, ua, "", "video/mp4", tab.url);
+                });
+                LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+                dlLp.setMargins(dp(4), 0, 0, 0);
+                row.addView(dlBtn, dlLp);
+
+                list.addView(row, marginBottom(dp(5)));
+            }
+
+            scroll.addView(list);
+            box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(240)));
+
+            Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
+            btnClose.setOnClickListener(v -> dialog.dismiss());
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+            clp.setMargins(0, dp(8), 0, 0);
+            box.addView(btnClose, clp);
+
+            dialog.show();
+            styleBottomSheetDialog(dialog);
+        });
+    }
+
+    // =========================================================================
+    // TAP-ACTIVATED VOICE CONTROL (up / gore, down / dolje, back / natrag)
+    // =========================================================================
+    private void triggerTapVoiceCommand() {
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, new String[]{android.Manifest.permission.RECORD_AUDIO}, 905);
+            Toast.makeText(this, "Dopusti mikrofon i ponovno dodirni 🎙", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent intent = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "hr-HR");
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Izgovori: up / gore, down / dolje, back / natrag...");
+            qrScanImageLauncher.launch(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "Glasovno prepoznavanje nije dostupno na uređaju", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private boolean executeVoiceCommandIfMatched(final String spokenRaw) {
+        if (TextUtils.isEmpty(spokenRaw)) return false;
+        String cmd = spokenRaw.trim().toLowerCase(Locale.ROOT);
+        BrowserTab tab = getCurrentTab();
+        if ("up".equals(cmd) || "gore".equals(cmd)) {
+            if (tab != null && tab.webView != null) {
+                int step = Math.max(240, (int) (tab.webView.getHeight() * 0.72f));
+                tab.webView.scrollBy(0, -step);
+            }
+            Toast.makeText(this, "🎙 Up", Toast.LENGTH_SHORT).show();
+            return true;
+        }
+        if ("down".equals(cmd) || "dolje".equals(cmd)) {
+            if (tab != null && tab.webView != null) {
+                int step = Math.max(240, (int) (tab.webView.getHeight() * 0.72f));
+                tab.webView.scrollBy(0, step);
+            }
+            Toast.makeText(this, "🎙 Down", Toast.LENGTH_SHORT).show();
+            return true;
+        }
+        if ("back".equals(cmd) || "natrag".equals(cmd)) {
+            Toast.makeText(this, "🎙 Back", Toast.LENGTH_SHORT).show();
+            triggerBackAction();
+            return true;
+        }
+        if ("forward".equals(cmd) || "naprijed".equals(cmd)) {
+            Toast.makeText(this, "🎙 Forward", Toast.LENGTH_SHORT).show();
+            triggerForwardAction();
+            return true;
+        }
+        if ("refresh".equals(cmd) || "osvjezi".equals(cmd) || "osvježi".equals(cmd)) {
+            if (tab != null && tab.webView != null) tab.webView.reload();
+            Toast.makeText(this, "🎙 Refresh", Toast.LENGTH_SHORT).show();
+            return true;
+        }
+        return false;
+    }
+
 
     private void saveCurrentPageAsSingleFileHtml() {
         BrowserTab tab = getCurrentTab();
