@@ -3197,7 +3197,7 @@
       blockBtn.style.opacity = pickedEl ? '1' : '0.88';
     }
     if (userBtn) {
-      userBtn.style.opacity = pickedEl ? '1' : '0.45';
+      userBtn.style.opacity = '1';
     }
     if (!pickedEl || !pickedEl.isConnected) {
       const infoEmpty = document.getElementById('__hud_picker_info');
@@ -3380,8 +3380,7 @@
     pickerBar.style.cssText =
       'position:fixed;top:8px;left:8px;width:calc(100vw - 16px);max-width:540px;z-index:2147483647;' +
       'background:#0a0a0a;border:1px solid #ef4444;border-radius:14px;padding:10px;box-sizing:border-box;' +
-      'touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;' +
-      'font-family:-apple-system,Roboto,sans-serif;color:#c8ccd0;box-shadow:0 10px 30px rgba(0,0,0,0.92);';
+      'cursor:grab;font-family:-apple-system,Roboto,sans-serif;color:#c8ccd0;box-shadow:0 10px 30px rgba(0,0,0,0.92);';
 
     pickerBar.innerHTML =
       '<div id="__hp_drag_handle" style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;cursor:grab;">' +
@@ -3397,12 +3396,12 @@
         '<button id="__hp_undo" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:10px;font-weight:800;">Undo</button>' +
         '<button id="__hp_done" type="button" style="height:33px;border-radius:999px;border:none;background:#c8ccd0;color:#000000;font-size:10px;font-weight:900;">Done</button>' +
       '</div>' +
-      '<div id="__hp_inline_editor" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #2c313a;">' +
+      '<div id="__hp_inline_editor" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #2c313a;touch-action:auto;user-select:text;-webkit-user-select:text;">' +
         '<div style="font-size:10px;color:#34d399;font-weight:800;margin-bottom:4px;">UREDI URL / PRAVILO ZA USER FILTER:</div>' +
         '<div style="display:flex;gap:5px;align-items:center;">' +
-          '<input id="__hp_inline_url_input" type="text" placeholder="URL ili pravilo..." style="flex:1;min-width:0;height:32px;padding:0 9px;border-radius:9px;border:1px solid #343942;background:#121418;color:#e5e7eb;font-size:11.5px;font-family:monospace;box-sizing:border-box;" />' +
-          '<button id="__hp_inline_confirm" type="button" style="height:32px;padding:0 11px;border-radius:999px;border:none;background:#34d399;color:#000000;font-size:10.5px;font-weight:900;white-space:nowrap;">Dodaj</button>' +
-          '<button id="__hp_inline_cancel" type="button" style="height:32px;padding:0 8px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:11px;font-weight:800;">×</button>' +
+          '<input id="__hp_inline_url_input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="URL ili pravilo..." style="flex:1;min-width:0;height:34px;padding:0 9px;border-radius:9px;border:1px solid #34d399;background:#121418;color:#ffffff;font-size:12px;font-family:monospace;box-sizing:border-box;user-select:text;-webkit-user-select:text;touch-action:auto;" />' +
+          '<button id="__hp_inline_confirm" type="button" style="height:34px;padding:0 11px;border-radius:999px;border:none;background:#34d399;color:#000000;font-size:10.5px;font-weight:900;white-space:nowrap;">Dodaj</button>' +
+          '<button id="__hp_inline_cancel" type="button" style="height:34px;padding:0 8px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:11px;font-weight:800;">×</button>' +
         '</div>' +
       '</div>';
 
@@ -3430,7 +3429,7 @@
       }
 
       function beginDrag(clientX, clientY, target) {
-        if (target && target.closest && target.closest('button')) return false;
+        if (target && target.closest && target.closest('button, input, textarea, #__hp_inline_editor')) return false;
         const rect = bar.getBoundingClientRect();
         dragging = true;
         startClientX = clientX;
@@ -3601,28 +3600,31 @@
     }
 
     function openInlineUserFieldInPicker(targetEl, sel) {
-      pendingUserTargetEl = targetEl;
+      pendingUserTargetEl = targetEl || null;
       pendingUserSelector = sel || '';
-      const extractedUrl = extractElementLinkUrl(targetEl);
+      const extractedUrl = targetEl ? extractElementLinkUrl(targetEl) : '';
       const defaultValue = extractedUrl
         ? ('||' + extractedUrl.replace(/^https?:\/\//i, '') + '^')
-        : (host ? (host + '##' + sel) : sel);
+        : (sel ? (host ? (host + '##' + sel) : sel) : (host ? ('||' + host + '^') : ''));
       const box = document.getElementById('__hp_inline_editor');
       const inp = document.getElementById('__hp_inline_url_input');
       if (box && inp) {
         box.style.display = 'block';
         inp.value = defaultValue || '';
-        inp.focus();
+        setTimeout(function() {
+          try {
+            inp.focus();
+            inp.setSelectionRange(inp.value.length, inp.value.length);
+          } catch (e) {}
+        }, 30);
       }
     }
 
     document.getElementById('__hp_user').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
-      if (!pickedEl) return;
       const targetEl = pickedEl;
-      const sel = buildCssSelector(targetEl);
-      if (!sel && !extractElementLinkUrl(targetEl)) return;
+      const sel = targetEl ? buildCssSelector(targetEl) : '';
       openInlineUserFieldInPicker(targetEl, sel);
     }, true);
 
