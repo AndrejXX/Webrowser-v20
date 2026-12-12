@@ -399,7 +399,8 @@
         const adNodes = scope.querySelectorAll(
           'ins.adsbygoogle, [id^="div-gpt-ad"], [data-google-query-id], [data-ad-slot], iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"], iframe[src*="safeframe"], iframe[id^="google_ads_iframe"]'
         );
-        for (let i = 0; i < adNodes.length; i++) {
+        const maxScan = Math.min(adNodes.length, 120);
+        for (let i = 0; i < maxScan; i++) {
           const n = adNodes[i];
           if (!n || n.getAttribute('data-hud-ad-collapsed') === '1') continue;
           n.setAttribute('data-hud-ad-collapsed', '1');
@@ -1322,10 +1323,7 @@
     }, true);
 
     document.addEventListener('DOMContentLoaded', sweepPageVideos, { once: true });
-    window.addEventListener('load', sweepPageVideos, { once: true });
-    setTimeout(sweepPageVideos, 800);
-    setTimeout(sweepPageVideos, 2200);
-    setTimeout(sweepPageVideos, 4500);
+    setTimeout(sweepPageVideos, 1200);
   }
 
   // ---------------------------------------------------------------------------

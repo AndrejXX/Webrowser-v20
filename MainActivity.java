@@ -4685,7 +4685,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         pageCoverView.bringToFront();
         pageCoverView.setVisibility(View.VISIBLE);
 
-        long maxWaitMs = (TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 1800L : 450L;
+        long maxWaitMs = (TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 650L : 220L;
         hideCoverRunnable = () -> {
             if (pageCoverView != null) pageCoverView.setVisibility(View.GONE);
             hideCoverRunnable = null;
@@ -5536,7 +5536,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     }
                     tab.isReloading = false;
                     if (tab == getCurrentTab()) {
-                        long finishHideDelay = isSiteForceDark(finHost) ? 220L : 60L;
+                        long finishHideDelay = isSiteForceDark(finHost) ? 45L : 20L;
                         hidePageDarkCover(finishHideDelay);
                     }
                     if (extIpWhoisEnabled && !TextUtils.isEmpty(finHost) && toolbarOrder.contains("ip_whois")) {
@@ -5554,8 +5554,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     translateTabUrl(tab, safeUrl);
                 }
 
-                if (!tab.incognito && !BUILTIN_HOME_URL.equals(safeUrl) && !safeUrl.startsWith("file://")) {
-                    autoDiscoverRssSilently(tab, view, safeUrl);
+                if (!tab.incognito && !BUILTIN_HOME_URL.equals(safeUrl) && !safeUrl.startsWith("file://") && view != null) {
+                    view.postDelayed(() -> autoDiscoverRssSilently(tab, view, safeUrl), 550L);
                 }
                 saveSessionState();
                 if (tab == getCurrentTab()) updateBottomBarUi();
