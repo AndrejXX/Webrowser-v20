@@ -13348,6 +13348,13 @@ JSONArray tbArr = new JSONArray();
                     showToolbarCustomizerDialog();
                 });
                 break;
+            case "menu_folders":
+                addMinimalListRow(list, "📁", lbl, null, v -> {
+                    dialog.dismiss();
+                    returnToMenuOnClose = true;
+                    showMenuFoldersDialog();
+                });
+                break;
             case "home_page":
                 addMinimalListRow(list, "⌂", lbl, BUILTIN_HOME_URL.equals(customHomeUrl) ? "Speed Dial" : extractHost(customHomeUrl), v -> {
                     dialog.dismiss();
