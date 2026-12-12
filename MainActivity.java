@@ -9119,6 +9119,72 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
+
+    private void showEditBookmarkDialog(final int idx, final String initTitle, final String initUrl) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        TextView title = new TextView(this);
+        title.setText("Uredi Bookmark");
+        title.setTextColor(cPrimary());
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        title.setPadding(0, 0, 0, dp(10));
+        box.addView(title);
+
+        EditText etTitle = styledDialogInput("Naziv bookmarka", initTitle, false);
+        box.addView(etTitle, marginBottom(dp(8)));
+
+        EditText etUrl = styledDialogInput("URL adresa", initUrl, false);
+        box.addView(etUrl, marginBottom(dp(12)));
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button btnCancel = makePillActionButton("Odustani", cSurfaceAlt(), cText());
+        btnCancel.setOnClickListener(v -> {
+            dialog.dismiss();
+            showBookmarksDialog();
+        });
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        cLp.setMargins(0, 0, dp(6), 0);
+        btns.addView(btnCancel, cLp);
+
+        Button btnSave = makePillActionButton("Spremi", cPrimary(), cOnPrimary());
+        btnSave.setOnClickListener(v -> {
+            String newTitle = etTitle.getText() != null ? etTitle.getText().toString().trim() : "";
+            String newUrlRaw = etUrl.getText() != null ? etUrl.getText().toString().trim() : "";
+            if (TextUtils.isEmpty(newUrlRaw)) {
+                Toast.makeText(this, "Unesi URL adresu", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String newUrl = normalizeInputToUrl(newUrlRaw);
+            if (TextUtils.isEmpty(newTitle)) newTitle = extractHost(newUrl);
+            JSONArray arr = getBookmarksArray();
+            try {
+                JSONObject obj = arr.optJSONObject(idx);
+                if (obj == null) obj = new JSONObject();
+                obj.put("title", newTitle);
+                obj.put("url", newUrl);
+                arr.put(idx, obj);
+                saveBookmarksArray(arr);
+                Toast.makeText(this, "Bookmark ažuriran", Toast.LENGTH_SHORT).show();
+            } catch (Exception ignored) {}
+            dialog.dismiss();
+            showBookmarksDialog();
+        });
+        btns.addView(btnSave, new LinearLayout.LayoutParams(0, dp(38), 1f));
+
+        box.addView(btns);
+        dialog.setOnCancelListener(d -> showBookmarksDialog());
+        dialog.show();
+        styleBottomSheetDialog(dialog);
+    }
+
     private void showBookmarksDialog() {
         JSONArray arr = getBookmarksArray();
         LinearLayout box = new LinearLayout(this);
@@ -9180,6 +9246,16 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 info.addView(tvT);
                 info.addView(tvU);
                 row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView editBtn = makeBarButton("✎", 15, cMint());
+                editBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 9));
+                editBtn.setOnClickListener(v -> {
+                    dialog.dismiss();
+                    showEditBookmarkDialog(idx, t, u);
+                });
+                LinearLayout.LayoutParams ebLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+                ebLp.setMargins(dp(6), 0, dp(4), 0);
+                row.addView(editBtn, ebLp);
 
                 TextView del = makeBarButton("×", 18, cDanger());
                 del.setOnClickListener(v -> {
@@ -15678,16 +15754,69 @@ JSONArray tbArr = new JSONArray();
                 "}\n";
     }
 
+    private boolean assetExists(String assetFileName) {
+        try {
+            String[] list = getAssets().list("");
+            if (list != null) {
+                for (String s : list) {
+                    if (assetFileName.equals(s)) return true;
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
     private void openVoiceTimerTab() {
         ensureTimerTtsInitialized();
         for (int i = 0; i < tabs.size(); i++) {
             BrowserTab t = tabs.get(i);
-            if (t.url != null && t.url.contains("timer.html")) {
+            if (t.url != null && (t.url.contains("timer.html") || "Voice Timer".equals(t.title))) {
                 selectTab(i);
                 return;
             }
         }
-        createNewTab("file:///android_asset/timer.html", false, true);
+        if (assetExists("timer.html")) {
+            createNewTab("file:///android_asset/timer.html", false, true);
+            return;
+        }
+        BrowserTab t = new BrowserTab();
+        t.incognito = false;
+        t.url = BUILTIN_HOME_URL;
+        t.title = "Voice Timer";
+        touchTabActivity(t);
+        ensureTabWebView(t);
+        tabs.add(t);
+        selectTab(tabs.size() - 1);
+        String bg = toHexColor(cBg());
+        String card = toHexColor(cSurface());
+        String txt = toHexColor(cText());
+        String acc = toHexColor(cMint());
+        String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                + "<style>body{margin:0;padding:24px;background:" + bg + ";color:" + txt + ";font-family:sans-serif;text-align:center;}"
+                + ".card{max-width:420px;margin:20px auto;padding:22px;border-radius:16px;background:" + card + ";}"
+                + "#disp{font-size:48px;font-weight:700;color:" + acc + ";margin:18px 0;font-variant-numeric:tabular-nums;}"
+                + ".presets{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:16px;}"
+                + "button{padding:10px 16px;border:none;border-radius:10px;font-size:15px;font-weight:700;cursor:pointer;}"
+                + ".p{background:#2a2f3a;color:" + txt + ";}.go{background:" + acc + ";color:#000;}.st{background:#e05252;color:#fff;}"
+                + "</style></head><body><div class='card'><h2>Voice Timer</h2>"
+                + "<div class='presets'><button class='p' onclick='setSec(15)'>15s</button>"
+                + "<button class='p' onclick='setSec(30)'>30s</button><button class='p' onclick='setSec(60)'>1m</button>"
+                + "<button class='p' onclick='setSec(300)'>5m</button></div>"
+                + "<div id='disp'>01:00</div>"
+                + "<div style='display:flex;gap:10px;justify-content:center;'>"
+                + "<button class='go' onclick='startT()'>Start</button>"
+                + "<button class='p' onclick='pauseT()'>Pause</button>"
+                + "<button class='st' onclick='resetT()'>Reset</button></div></div>"
+                + "<script>let rem=60,iv=null;"
+                + "function fmt(){let m=Math.floor(rem/60),s=rem%60;document.getElementById('disp').textContent=(m<10?'0':'')+m+':'+(s<10?'0':'')+s;}"
+                + "function setSec(x){pauseT();rem=x;fmt();}"
+                + "function startT(){if(iv)return;iv=setInterval(()=>{if(rem>0){rem--;fmt();}else{pauseT();if(window.AndroidNative&&AndroidNative.speakText){AndroidNative.speakText('Timer finished');}}},1000);}"
+                + "function pauseT(){if(iv){clearInterval(iv);iv=null;}}"
+                + "function resetT(){pauseT();rem=60;fmt();}"
+                + "fmt();</script></body></html>";
+        if (t.webView != null) {
+            t.webView.loadDataWithBaseURL("https://timer.local/", html, "text/html", "utf-8", null);
+        }
     }
 
     private boolean isYouTubeHost(String h) {
