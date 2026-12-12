@@ -3001,26 +3001,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         syncBottomBarVisibility();
     }
 
-    private void saveScrollPositionForUrl(String url, int scrollY) {
-        if (TextUtils.isEmpty(url) || url.startsWith("file://") || "about:blank".equals(url)) return;
-        try {
-            prefs.edit().putInt("scroll_pos_" + url.hashCode(), Math.max(0, scrollY)).apply();
-        } catch (Exception ignored) {}
-    }
-
-    private int getSavedScrollPositionForUrl(String url) {
-        if (TextUtils.isEmpty(url) || url.startsWith("file://") || "about:blank".equals(url)) return 0;
-        try {
-            return Math.max(0, prefs.getInt("scroll_pos_" + url.hashCode(), 0));
-        } catch (Exception e) {
-            return 0;
-        }
-    }
-
     private void handleWebViewScroll(BrowserTab tab, int scrollY, int dy) {
-        if (tab != null && !tab.incognito && !TextUtils.isEmpty(tab.url) && !tab.url.startsWith("file://")) {
-            saveScrollPositionForUrl(tab.url, scrollY);
-        }
         if (!autoHideBottomBar || isFullScreenMode || toolbarOrder.isEmpty()) return;
         if (tab != getCurrentTab()) return;
         if (urlInput != null && urlInput.hasFocus()) return;
@@ -5574,16 +5555,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 }
 
                 if (!tab.incognito && !BUILTIN_HOME_URL.equals(safeUrl) && !safeUrl.startsWith("file://")) {
-                    final int savedY = getSavedScrollPositionForUrl(safeUrl);
-                    if (savedY > 24 && view != null) {
-                        view.postDelayed(() -> {
-                            try {
-                                if (tab.webView == view && view.getScrollY() < 20) {
-                                    view.scrollTo(0, savedY);
-                                }
-                            } catch (Exception ignored) {}
-                        }, 180L);
-                    }
                     autoDiscoverRssSilently(tab, view, safeUrl);
                 }
                 saveSessionState();
