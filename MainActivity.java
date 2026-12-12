@@ -11087,12 +11087,12 @@ JSONArray tbArr = new JSONArray();
                 "    if(seen[u]) return; seen[u] = 1;" +
                 "    out.push({url: u, title: (t || document.title || u).trim()});" +
                 "  }" +
-                "  document.querySelectorAll('link[rel~="alternate"][type*="rss"], link[rel~="alternate"][type*="atom"], link[rel~="alternate"][type*="xml"]').forEach(function(l){" +
+                "  document.querySelectorAll('link[rel~=\"alternate\"][type*=\"rss\"], link[rel~=\"alternate\"][type*=\"atom\"], link[rel~=\"alternate\"][type*=\"xml\"]').forEach(function(l){" +
                 "    pushFeed(l.getAttribute('href'), l.getAttribute('title') || document.title);" +
                 "  });" +
                 "  document.querySelectorAll('a[href]').forEach(function(a){" +
                 "    var h = a.getAttribute('href') || '';" +
-                "    if(/(\/rss\b|\/feed\b|\.rss$|\.xml$|atom\.xml)/i.test(h) && out.length < 12){" +
+                "    if(/(\\\\/rss\\b|\\\\/feed\\b|\\\\.rss$|\\\\.xml$|atom\\\\.xml)/i.test(h) && out.length < 12){" +
                 "      pushFeed(h, a.innerText || a.getAttribute('title') || h);" +
                 "    }" +
                 "  });" +
