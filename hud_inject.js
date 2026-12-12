@@ -2459,10 +2459,12 @@
           outerWrap.style.setProperty('width', '100%', 'important');
           outerWrap.style.setProperty('max-width', '100%', 'important');
           outerWrap.style.setProperty('display', 'block', 'important');
+          outerWrap.style.setProperty('clear', 'both', 'important');
         } else {
           outerWrap.style.setProperty('display', 'block', 'important');
           outerWrap.style.setProperty('width', '100%', 'important');
           outerWrap.style.setProperty('max-width', '100%', 'important');
+          outerWrap.style.setProperty('clear', 'both', 'important');
           const innerFrame = outerWrap.querySelector('iframe');
           if (innerFrame) {
             innerFrame.style.setProperty('width', '100%', 'important');
@@ -2492,13 +2494,13 @@
         const pill = document.createElement('a');
         pill.id = '__hud_social_link_' + Date.now() + '_' + i;
         pill.href = postUrl;
-        pill.textContent = (isInsta ? '↗ Otvori objavu na Instagramu: ' : '↗ Otvori objavu na X / Twitter: ')
-          + postUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 46);
+        pill.textContent = (isInsta ? '↗ Otvori na Instagramu: ' : '↗ Otvori na X / Twitter: ')
+          + postUrl.replace(/^https?:\/\/(www\.)?/, '');
         pill.style.cssText =
-          'display:inline-flex;align-items:center;gap:6px;margin:8px 0 6px 0;padding:8px 13px;' +
-          'border-radius:999px;border:1px solid #303640;background:#1a1d23;color:#38bdf8;' +
-          'font-family:-apple-system,Roboto,sans-serif;font-size:12px;font-weight:700;text-decoration:none;' +
-          'max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box;';
+          'display:block;width:100%;margin:10px 0 6px 0;padding:8px 12px;' +
+          'border-radius:10px;border:1px solid #303640;background:#1a1d23;color:#38bdf8;' +
+          'font-family:-apple-system,Roboto,sans-serif;font-size:11.5px;font-weight:700;text-decoration:none;' +
+          'white-space:normal;word-break:break-all;box-sizing:border-box;clear:both;';
         pill.addEventListener('click', function(ev) {
           ev.preventDefault();
           ev.stopPropagation();
