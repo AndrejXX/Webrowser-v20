@@ -175,21 +175,21 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private static final List<String> ALL_TOOLBAR_IDS = Arrays.asList(
             "back", "refresh", "home", "url", "embeds", "js", "bookmarks", "history", "downloads",
             "offline", "find", "translate", "tts_reader", "adblock", "darken", "googlebot",
-            "fullscreen", "onehand", "picker", "timer", "ip_whois", "clear_urls", "site_notes",
+            "fullscreen", "onehand", "picker", "legacy_chromium", "timer", "ip_whois", "clear_urls", "site_notes",
             "consent_matic", "single_file", "stylus", "tabs", "menu"
     );
 
     private static final List<String> DEFAULT_MENU_TOP_ORDER = Arrays.asList(
             "back", "forward", "refresh", "home", "bookmark", "find",
             "adblock", "translate", "desktop", "history",
-            "fullscreen", "onehand", "picker", "googlebot",
+            "fullscreen", "onehand", "picker", "legacy_chromium", "googlebot",
             "timer", "ip_whois", "clear_urls", "site_notes",
             "consent_matic", "single_file"
     );
 
     private static final List<String> DEFAULT_MENU_LIST_ORDER = Arrays.asList(
             "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab",
-            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "font_size", "grid_icon_size",
+            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
             "save_offline", "download_video", "reader_mode", "tts_reader", "news_feed", "export_pdf", "blocked_elements", "add_speed_dial",
             "site_dark", "site_adblock", "site_embeds", "site_js", "site_autotrans", "offer_translate", "translate_settings", "site_clear_data",
             "ad_filters", "ad_whitelist", "bottom_bar_icons", "home_page",
@@ -324,6 +324,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private TextView btnFullScreen;
     private TextView btnOneHand;
     private TextView btnPicker;
+    private TextView btnLegacyChromium;
+    private TextView btnLegacyUrlToggle;
     private TextView btnTabsBadge;
     private TextView btnMenu;
 
@@ -434,6 +436,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean pullDownOpensRefresh = false;
     private boolean globalHideGoogleAi = true;
     private boolean globalPinchZoom = true;
+    private boolean nativeAddressBarMode = false;
     private AudioManager audioManager;
     private AudioFocusRequest mediaAudioFocusRequest;
     private PowerManager.WakeLock mediaWakeLock;
@@ -662,6 +665,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         Boolean lastDesktopScaleApplied = null;
         Boolean lastAlgoDarkApplied = null;
         boolean pickerTempJsEnabled = false;
+        boolean legacyChromiumMode = false;
         final List<String> detectedVideos = Collections.synchronizedList(new ArrayList<>());
     }
 
@@ -785,6 +789,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (pullDownOpensRefresh) pullDownOpensSettings = false;
         globalHideGoogleAi = prefs.getBoolean("global_hide_google_ai", true);
         globalPinchZoom = prefs.getBoolean("global_pinch_zoom", true);
+        nativeAddressBarMode = prefs.getBoolean("native_address_bar_mode", false);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         uiHandler.postDelayed(this::cleanupStaleTempFilesAsync, 5000L);
@@ -1864,6 +1869,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         });
         urlBarWrapper.addView(btnUrlClear, new LinearLayout.LayoutParams(dp(28), dp(28)));
 
+        btnLegacyUrlToggle = makeBarButton("Cr", 10.5f, cMuted());
+        btnLegacyUrlToggle.setPadding(dp(6), dp(2), dp(6), dp(2));
+        btnLegacyUrlToggle.setOnClickListener(v -> toggleLegacyChromiumForCurrentTab());
+        LinearLayout.LayoutParams legUrlLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(26)
+        );
+        legUrlLp.setMargins(dp(2), 0, dp(3), 0);
+        urlBarWrapper.addView(btnLegacyUrlToggle, legUrlLp);
+
         btnTranslate = makeBarButton("Aあ", 11.5f, cPrimary());
         btnTranslate.setOnClickListener(v -> toggleFullPageTranslate());
         btnTranslate.setOnLongClickListener(v -> {
@@ -1995,6 +2009,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             return true;
         });
 
+        btnLegacyChromium = makeBarButton("Cr", 11.5f, cText());
+        btnLegacyChromium.setOnClickListener(v -> toggleLegacyChromiumForCurrentTab());
+
         btnTabsBadge = makeBarButton("1", 12, cText());
         btnTabsBadge.setOnClickListener(v -> showTabSwitcherDialog());
 
@@ -2047,7 +2064,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if ("url".equals(id)) return 156;
         if (id.startsWith("flex_spacer_")) return 28;
         if (id.startsWith("spacer_")) return 34;
-        if ("ip_whois".equals(id) || "translate".equals(id)) return 39;
+        if ("ip_whois".equals(id) || "translate".equals(id) || "legacy_chromium".equals(id)) return 39;
         return 35;
     }
 
@@ -2162,6 +2179,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(32), dp(34));
             lp.setMargins(dp(2), 0, dp(3), 0);
             targetRow.addView(btnOneHand, lp);
+        } else if ("legacy_chromium".equals(id)) {
+            detachFromParentSafe(btnLegacyChromium);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            lp.setMargins(dp(2), 0, dp(3), 0);
+            targetRow.addView(btnLegacyChromium, lp);
         } else if ("picker".equals(id)) {
             detachFromParentSafe(btnPicker);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(32), dp(34));
@@ -2502,6 +2524,44 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             return;
         }
 
+        // Quick one-tap Legacy Chromium toggle card inside Speed Dial overlay
+        BrowserTab activeTabForSd = getCurrentTab();
+        boolean legActive = activeTabForSd != null && activeTabForSd.legacyChromiumMode;
+        LinearLayout legQuickRow = new LinearLayout(this);
+        legQuickRow.setOrientation(LinearLayout.HORIZONTAL);
+        legQuickRow.setGravity(Gravity.CENTER_VERTICAL);
+        legQuickRow.setPadding(dp(12), dp(9), dp(12), dp(9));
+        legQuickRow.setBackground(pillBg(legActive ? cMintBg() : cSurface(), legActive ? cMint() : cBorder(), 1, 12));
+        legQuickRow.setOnClickListener(v -> {
+            dismissUrlOverlayPanel();
+            toggleLegacyChromiumForCurrentTab();
+        });
+
+        TextView legBadge = makeBarButton("Cr", 12f, Color.WHITE);
+        legBadge.setBackground(pillBg(legActive ? Color.parseColor("#10b981") : Color.parseColor("#3b82f6"), Color.TRANSPARENT, 0, 10));
+        LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        lbLp.setMargins(0, 0, dp(10), 0);
+        legQuickRow.addView(legBadge, lbLp);
+
+        LinearLayout legTxtCol = new LinearLayout(this);
+        legTxtCol.setOrientation(LinearLayout.VERTICAL);
+        TextView legTitle = new TextView(this);
+        legTitle.setText(legActive ? "Legacy Chromium: UKLJUČEN (dodirni za povratak)" : "Legacy Chromium (čisti WebView za ovu karticu)");
+        legTitle.setTextColor(legActive ? cMint() : cText());
+        legTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        legTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        TextView legSub = new TextView(this);
+        legSub.setText("Isključuje AdBlock, Force Dark, skripte i prilagođeni UA na aktivnoj kartici");
+        legSub.setTextColor(cMuted());
+        legSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        legTxtCol.addView(legTitle);
+        legTxtCol.addView(legSub);
+        legQuickRow.addView(legTxtCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams lqrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lqrLp.setMargins(dp(4), dp(2), dp(4), dp(8));
+        quickDialGridContainer.addView(legQuickRow, lqrLp);
+
         int cols = 4;
         for (int rowStart = 0; rowStart < total; rowStart += cols) {
             LinearLayout row = new LinearLayout(this);
@@ -2592,8 +2652,25 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         quickDialGridContainer.setVisibility(View.VISIBLE);
     }
 
+    private void applyNativeAddressBarMode() {
+        if (nativeAddressBarMode) {
+            hideAutocomplete();
+            if (urlOverlayPanel != null) urlOverlayPanel.setVisibility(View.GONE);
+            if (urlInput != null) {
+                urlInput.setSelectAllOnFocus(false);
+            }
+            Toast.makeText(this, "Default native address bar mode ON", Toast.LENGTH_SHORT).show();
+        } else {
+            if (urlInput != null) {
+                urlInput.setSelectAllOnFocus(true);
+            }
+            Toast.makeText(this, "Custom address bar overlay ON", Toast.LENGTH_SHORT).show();
+        }
+        updateBottomBarUi();
+    }
+
     private void showUrlOverlayPanel(boolean showQuickDial) {
-        if (urlOverlayPanel == null) return;
+        if (nativeAddressBarMode || urlOverlayPanel == null) return;
         setBottomBarAutoHidden(false);
         closeFindBar();
 
@@ -4514,8 +4591,40 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     // =========================================================================
     // NATIVE ANTI-WHITE-FLASH TRANSITION COVER
     // =========================================================================
+    private void setLegacyChromiumForTab(BrowserTab tab, boolean enabled) {
+        if (tab == null) return;
+        tab.legacyChromiumMode = enabled;
+        tab.isTranslated = false;
+        if (enabled) {
+            tab.isReloading = false;
+            if (tab == getCurrentTab()) hidePageDarkCover(0L);
+        }
+        String host = extractHost(tab.url);
+        applyPerSiteSettingsBeforeLoad(tab, host);
+        updateBottomBarUi();
+        if (tab.webView != null) {
+            if (!TextUtils.isEmpty(tab.url) && !BUILTIN_HOME_URL.equals(tab.url)) {
+                tab.webView.reload();
+            } else if (BUILTIN_HOME_URL.equals(tab.url)) {
+                tab.webView.evaluateJavascript("if(window.__hudRenderSpeedDial){window.__hudRenderSpeedDial();}", null);
+            }
+        }
+        Toast.makeText(
+                this,
+                enabled ? "Legacy Chromium ON (čisti WebView za aktivnu karticu)" : "Legacy Chromium OFF (vraćen puni mod)",
+                Toast.LENGTH_SHORT
+        ).show();
+    }
+
+    private void toggleLegacyChromiumForCurrentTab() {
+        BrowserTab t = getCurrentTab();
+        if (t == null) return;
+        setLegacyChromiumForTab(t, !t.legacyChromiumMode);
+    }
+
     private void showPageDarkCover(String targetUrl) {
-        if (pageCoverView == null) return;
+        BrowserTab curTab = getCurrentTab();
+        if (pageCoverView == null || (curTab != null && curTab.legacyChromiumMode)) return;
         if (!TextUtils.isEmpty(targetUrl) && (targetUrl.startsWith("file://") || "about:blank".equals(targetUrl))) return;
         String host = extractHost(targetUrl);
         String stylerBg = !TextUtils.isEmpty(host) ? getActiveStylusBgForHost(host) : "";
@@ -5133,7 +5242,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         // Fast zero-regex video stream sniff for Download Video
                         recordDetectedVideoForTab(tab, fullReqUrl);
 
-                        if (!globalAdblockEnabled && !globalBlockEmbeds) {
+                        if (tab.legacyChromiumMode || (!globalAdblockEnabled && !globalBlockEmbeds)) {
                             return super.shouldInterceptRequest(view, request);
                         }
                         if (isSiteBlockEmbeds(pageHost) && hostSetContains(EMBED_WIDGET_HOSTS, reqHost)) {
@@ -5174,7 +5283,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     }
                     if ("http".equals(scheme) || "https".equals(scheme) || "file".equals(scheme)) {
                         String target = uri.toString();
-                        if (extClearUrlsEnabled && ("http".equals(scheme) || "https".equals(scheme)) && request.isForMainFrame()) {
+                        if (!tab.legacyChromiumMode && extClearUrlsEnabled && ("http".equals(scheme) || "https".equals(scheme)) && request.isForMainFrame()) {
                             String cleaned = stripTrackingParamsFromUrl(target);
                             long nowMs = System.currentTimeMillis();
                             boolean isLoop = cleaned.equals(tab.lastClearUrlResult) && (nowMs - tab.lastClearUrlAtMs) < 2500L;
@@ -5313,6 +5422,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 String safeUrl = loadedUrl != null ? loadedUrl : "";
                 if (BUILTIN_HOME_URL.equals(safeUrl) || safeUrl.startsWith("file://")) {
                     if (tab == getCurrentTab()) hidePageDarkCover(0L);
+                } else if (tab.legacyChromiumMode) {
+                    if (tab == getCurrentTab()) hidePageDarkCover(0L);
                 } else {
                     String host = extractHost(safeUrl);
                     if (!isSiteJsEnabled(host)) {
@@ -5353,6 +5464,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     }
                     refreshHomeNewsAsync(false);
                     if (tab == getCurrentTab()) hidePageDarkCover(0L);
+                } else if (tab.legacyChromiumMode) {
+                    tab.isReloading = false;
+                    if (tab == getCurrentTab()) hidePageDarkCover(0L);
+                    if (!tab.incognito && !safeUrl.contains("translate.google.com/translate")) {
+                        recordHistory(tab.title, safeUrl);
+                    }
                 } else {
                     String finHost = extractHost(safeUrl);
                     if (!isSiteJsEnabled(finHost) && !tab.pickerTempJsEnabled) {
@@ -5828,6 +5945,18 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             boolean hasBlockedRules = !TextUtils.isEmpty(host) && getSiteBlockedSelectors(host).length() > 0;
             btnPicker.setTextColor(hasBlockedRules ? cMint() : cText());
             btnPicker.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
+        }
+        if (btnLegacyUrlToggle != null) {
+            boolean leg = tab.legacyChromiumMode;
+            btnLegacyUrlToggle.setText(leg ? "Cr ON" : "Cr");
+            btnLegacyUrlToggle.setTextColor(leg ? Color.BLACK : cMuted());
+            btnLegacyUrlToggle.setBackground(pillBg(leg ? cMint() : cSurfaceAlt(), leg ? cMint() : cBorder(), 1, 10));
+        }
+        if (btnLegacyChromium != null && btnLegacyChromium.getParent() != null) {
+            boolean leg = tab.legacyChromiumMode;
+            btnLegacyChromium.setTextColor(leg ? cMint() : cText());
+            btnLegacyChromium.setAlpha(leg ? 1.0f : 0.72f);
+            btnLegacyChromium.setBackground(pillBg(cSurfaceAlt(), leg ? cMint() : cBorder(), 1, 11));
         }
         if (btnFullScreen != null && btnFullScreen.getParent() != null) {
             btnFullScreen.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
@@ -8094,6 +8223,23 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             s.setSupportZoom(globalPinchZoom);
             s.setBuiltInZoomControls(globalPinchZoom);
             s.setDisplayZoomControls(false);
+            if (tab.legacyChromiumMode) {
+                if (!s.getJavaScriptEnabled()) s.setJavaScriptEnabled(true);
+                if (!UA_ANDROID_CHROME.equals(s.getUserAgentString())) {
+                    s.setUserAgentString(UA_ANDROID_CHROME);
+                }
+                if (tab.lastDesktopScaleApplied == null || tab.lastDesktopScaleApplied) {
+                    tab.lastDesktopScaleApplied = false;
+                    tab.webView.setInitialScale(0);
+                }
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                    if (tab.lastAlgoDarkApplied == null || tab.lastAlgoDarkApplied) {
+                        tab.lastAlgoDarkApplied = false;
+                        WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, false);
+                    }
+                }
+                return;
+            }
             boolean isInternalHome = TextUtils.isEmpty(host) || BUILTIN_HOME_URL.equals(tab.url);
             boolean jsEnabled = isInternalHome || isSiteJsEnabled(host);
             if (s.getJavaScriptEnabled() != jsEnabled) {
@@ -8189,6 +8335,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             case "fullscreen": return "⛶ Full Screen";
             case "onehand": return "◱ One Hand mode";
             case "picker": return "⌖ Element Picker";
+            case "legacy_chromium": return "Cr Legacy Chromium (tab)";
             case "timer": return "⏱ Voice Timer";
             case "ip_whois": return "🌐 Country Flag / IP Whois";
             case "clear_urls": return "✂ ClearURLs";
@@ -11147,6 +11294,8 @@ JSONArray tbArr = new JSONArray();
             case "pull_down_refresh": return "Pull Refresh";
             case "hide_google_ai": return "Hide AI";
             case "pinch_zoom": return "Pinch Zoom";
+            case "legacy_chromium": return "Legacy Cr";
+            case "native_address_bar": return "Native Address Bar";
             case "download_video": return "Get Video";
             case "font_size": return "Font " + textZoomPercent + "%";
             case "grid_icon_size": return "Grid " + gridIconScalePercent + "%";
@@ -11211,6 +11360,7 @@ JSONArray tbArr = new JSONArray();
             case "pull_down_refresh": return "↻\uFE0E";
             case "hide_google_ai": return "✦";
             case "pinch_zoom": return "⤢";
+            case "legacy_chromium": return "Cr";
             case "download_video": return "⬇";
             case "font_size": return "Aa";
             case "grid_icon_size": return "⊞";
@@ -11270,6 +11420,7 @@ JSONArray tbArr = new JSONArray();
             case "pull_down_refresh": return "Pull-down gesture opens refresh";
             case "hide_google_ai": return "Hide Google AI in search results";
             case "pinch_zoom": return "Allow pinch-to-zoom on websites";
+            case "legacy_chromium": return "Legacy Chromium mode (active tab)";
             case "download_video": return "Download video";
             case "font_size": return "Font size";
             case "grid_icon_size": return "Grid icon size";
@@ -12116,6 +12267,12 @@ JSONArray tbArr = new JSONArray();
                     Toast.makeText(this, globalPinchZoom ? "Pinch-to-zoom ON" : "Pinch-to-zoom OFF", Toast.LENGTH_SHORT).show();
                 });
                 break;
+            case "legacy_chromium":
+                addMinimalTopToggle(parent, icon, label, tab != null && tab.legacyChromiumMode, v -> {
+                    dialog.dismiss();
+                    toggleLegacyChromiumForCurrentTab();
+                });
+                break;
             case "download_video":
                 addMinimalTopAction(parent, icon, label, v -> {
                     dialog.dismiss();
@@ -12691,6 +12848,18 @@ JSONArray tbArr = new JSONArray();
                     globalPinchZoom = checked;
                     prefs.edit().putBoolean("global_pinch_zoom", checked).apply();
                     applyPinchZoomToAllTabs();
+                });
+                break;
+            case "legacy_chromium":
+                addMinimalSwitchRow(list, "Cr", lbl, tab != null && tab.legacyChromiumMode, checked -> {
+                    if (tab != null) setLegacyChromiumForTab(tab, checked);
+                });
+                break;
+            case "native_address_bar":
+                addMinimalSwitchRow(list, "⌨", lbl, nativeAddressBarMode, checked -> {
+                    nativeAddressBarMode = checked;
+                    prefs.edit().putBoolean("native_address_bar_mode", checked).apply();
+                    applyNativeAddressBarMode();
                 });
                 break;
             case "font_size":
@@ -13994,13 +14163,27 @@ JSONArray tbArr = new JSONArray();
         }
 
         @JavascriptInterface
+        public boolean isLegacyChromiumMode() {
+            return tab != null && tab.legacyChromiumMode;
+        }
+
+        @JavascriptInterface
+        public void toggleLegacyChromiumMode() {
+            runOnUiThread(() -> {
+                if (tab != null) setLegacyChromiumForTab(tab, !tab.legacyChromiumMode);
+            });
+        }
+
+        @JavascriptInterface
         public boolean shouldPreDarken(String host) {
+            if (tab != null && tab.legacyChromiumMode) return false;
             String eff = resolveEffectiveHost(host);
             return !TextUtils.isEmpty(eff) && isSiteForceDark(eff);
         }
 
         @JavascriptInterface
         public String getPreDarkBgHex(String host) {
+            if (tab != null && tab.legacyChromiumMode) return "";
             String eff = resolveEffectiveHost(host);
             if (TextUtils.isEmpty(eff)) return "";
             String stylerBg = getActiveStylusBgForHost(eff);
@@ -14017,6 +14200,28 @@ JSONArray tbArr = new JSONArray();
         @JavascriptInterface
         public String getConfig(String host) {
             try {
+                if (tab != null && tab.legacyChromiumMode) {
+                    JSONObject leg = new JSONObject();
+                    leg.put("legacyChromium", true);
+                    leg.put("cookieKiller", false);
+                    leg.put("forceDark", false);
+                    leg.put("forceDarkSmart", false);
+                    leg.put("darkBgStyle", darkBgStyle);
+                    leg.put("desktopMode", false);
+                    leg.put("backgroundPlay", globalBackgroundPlay);
+                    leg.put("blockEmbeds", false);
+                    leg.put("darkenSocialEmbeds", false);
+                    leg.put("clearUrlsEnabled", false);
+                    leg.put("consentMaticEnabled", false);
+                    leg.put("adblockEnabled", false);
+                    leg.put("youtubeAdSkipEnabled", false);
+                    leg.put("hideGoogleAi", false);
+                    leg.put("pinchZoomEnabled", true);
+                    leg.put("blockedSelectors", new JSONArray());
+                    leg.put("adFilterCss", new JSONArray());
+                    leg.put("stylusCss", "");
+                    return leg.toString();
+                }
                 String eff = resolveEffectiveHost(host);
                 JSONObject o = new JSONObject();
                 o.put("cookieKiller", globalCookieKiller);
