@@ -175,7 +175,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private static final List<String> ALL_TOOLBAR_IDS = Arrays.asList(
             "back", "refresh", "home", "url", "embeds", "js", "bookmarks", "history", "downloads",
             "offline", "find", "translate", "tts_reader", "adblock", "darken", "googlebot",
-            "fullscreen", "onehand", "picker", "legacy_chromium", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "timer", "ip_whois", "clear_urls", "site_notes",
+            "fullscreen", "onehand", "picker", "legacy_chromium", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "ip_whois", "clear_urls", "site_notes",
             "consent_matic", "single_file", "stylus", "tabs", "menu"
     );
 
@@ -183,7 +183,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "back", "forward", "refresh", "home", "bookmark", "find",
             "adblock", "translate", "desktop", "history",
             "fullscreen", "onehand", "picker", "legacy_chromium", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "googlebot",
-            "timer", "ip_whois", "clear_urls", "site_notes",
+            "ip_whois", "clear_urls", "site_notes",
             "consent_matic", "single_file"
     );
 
@@ -194,7 +194,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "site_dark", "site_adblock", "site_embeds", "site_js", "site_autotrans", "offer_translate", "translate_settings", "site_clear_data",
             "ad_filters", "ad_whitelist", "bottom_bar_icons", "menu_folders", "home_page",
             "restore_session", "dark_ui_theme", "cookie_killer", "popup_blocker",
-            "bg_play", "ext_timer", "ext_ip_whois", "ext_clear_urls",
+            "bg_play", "ext_ip_whois", "ext_clear_urls",
             "ext_site_notes", "ext_consent_matic", "ext_single_file", "ext_stylus",
             "backup_buttons", "incognito_tab", "clear_cache"
     );
@@ -2081,9 +2081,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         btnTabsBadge = makeBarButton("1", 12, cText());
         btnTabsBadge.setOnClickListener(v -> showTabSwitcherDialog());
 
-        btnTimer = makeBarButton("◷", 15f, cPrimary());
-        btnTimer.setOnClickListener(v -> openVoiceTimerTab());
-
         btnIpWhois = makeBarButton("⊕", 15f, cText());
         btnIpWhois.setOnClickListener(v -> {
             BrowserTab ct = getCurrentTab();
@@ -2275,11 +2272,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(32), dp(34));
             lp.setMargins(dp(2), 0, dp(3), 0);
             targetRow.addView(btnPicker, lp);
-        } else if ("timer".equals(id)) {
-            detachFromParentSafe(btnTimer);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(30), dp(34));
-            lp.setMargins(dp(2), 0, dp(2), 0);
-            targetRow.addView(btnTimer, lp);
         } else if ("ip_whois".equals(id)) {
             detachFromParentSafe(btnIpWhois);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
@@ -6036,11 +6028,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
         if (btnFullScreen != null && btnFullScreen.getParent() != null) {
             btnFullScreen.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
-        }
-        if (btnTimer != null && btnTimer.getParent() != null) {
-            boolean isTimerTab = !TextUtils.isEmpty(tab.url) && tab.url.contains("timer.html");
-            btnTimer.setTextColor(isTimerTab ? cMint() : cText());
-            btnTimer.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
         }
         if (btnIpWhois != null && btnIpWhois.getParent() != null) {
             ServerGeoInfo geo = !TextUtils.isEmpty(host) ? serverGeoCache.get(host) : null;
@@ -11481,7 +11468,6 @@ JSONArray tbArr = new JSONArray();
             case "auto_reload": return "↻";
             case "cookie_inspector": return "◉";
             case "googlebot": return "◈";
-            case "timer": return "◷";
             case "ip_whois": return "⊕";
             case "clear_urls": return "✂\uFE0E";
             case "site_notes": return "✎";
@@ -11512,7 +11498,6 @@ JSONArray tbArr = new JSONArray();
             case "auto_reload": return "Auto-Reload";
             case "cookie_inspector": return "Cookies";
             case "googlebot": return "Googlebot";
-            case "timer": return "Timer";
             case "ip_whois": return "Server IP";
             case "clear_urls": return "ClearURLs";
             case "site_notes": return "Notes";
@@ -11627,7 +11612,6 @@ JSONArray tbArr = new JSONArray();
             case "cookie_killer": return "⊘";
             case "popup_blocker": return "⊠";
             case "bg_play": return "▷";
-            case "ext_timer": return "◷";
             case "ext_ip_whois": return "⊕";
             case "ext_clear_urls": return "✂\uFE0E";
             case "ext_site_notes": return "✎";
@@ -11692,7 +11676,6 @@ JSONArray tbArr = new JSONArray();
             case "cookie_killer": return "Cookie-Banner Killer";
             case "popup_blocker": return "Pop-up blocker";
             case "bg_play": return "Background playback";
-            case "ext_timer": return "Color Voice Timer";
             case "ext_ip_whois": return "Country Flags & IP Whois";
             case "ext_clear_urls": return "ClearURLs";
             case "ext_site_notes": return "Domain & Page Notes";
@@ -13486,8 +13469,22 @@ JSONArray tbArr = new JSONArray();
                 });
                 break;
         }
+    
+        JSONArray userFolders = getMenuFoldersArray();
+        for (int fi = 0; fi < userFolders.length(); fi++) {
+            final int fIdx = fi;
+            JSONObject fo = userFolders.optJSONObject(fi);
+            if (fo == null) continue;
+            final String fTitle = fo.optString("name", "Folder " + (fi + 1));
+            JSONArray fItems = fo.optJSONArray("items");
+            final int fCnt = fItems != null ? fItems.length() : 0;
+            addMinimalListRow(list, "📁", fTitle, fCnt > 0 ? (fCnt + " >") : ">", v -> {
+                dialog.dismiss();
+                returnToMenuOnClose = true;
+                openSingleMenuFolderDialog(fIdx);
+            });
+        }
     }
-
     private float uniformGridIconSp(String icon, float scale) {
         String plain = icon == null ? "" : icon.replace("\uFE0E", "").replace("\uFE0F", "");
         boolean isTextPair = "Aあ".equals(plain) || "JS".equals(plain) || "Aa".equals(plain);
@@ -20075,7 +20072,6 @@ JSONArray tbArr = new JSONArray();
         else if ("fullscreen".equals(id)) toggleFullScreenMode();
         else if ("onehand".equals(id)) toggleOneHandMode();
         else if ("legacy_chromium".equals(id)) toggleLegacyChromiumForCurrentTab();
-        else if ("timer".equals(id)) openVoiceTimerTab();
         else if ("ip_whois".equals(id)) {
             BrowserTab ct = getCurrentTab();
             showServerIpWhoisDialog(ct != null ? extractHost(ct.url) : "");
