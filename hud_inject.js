@@ -2287,7 +2287,6 @@
   function ensureSocialEmbedDarkStyle() {
     if (isInternal || isSubFrame) return;
     if (!cfg.forceDark || cfg.darkenSocialEmbeds === false) return;
-    const notVideoIframe = ':not([data-hud-same-origin-frame="1"]):not([src*="youtube"]):not([src*="youtu.be"]):not([src*="vimeo"]):not([src*="dailymotion"]):not([src*="twitch"]):not([src*="brid.tv"]):not([src*="jwplayer"]):not([src*="cloudflarestream"]):not([src*="videodelivery"]):not([src*="video"])';
     const bgHex = hudDarkBgStyle === 'gray' ? '#16181c' : '#000000';
     const cardHex = hudDarkBgStyle === 'gray' ? '#1b1e24' : '#0b0c0e';
     let embedDarkCss = document.getElementById('__hud_social_embed_dark');
@@ -2297,34 +2296,6 @@
       (document.head || document.documentElement).appendChild(embedDarkCss);
     }
     embedDarkCss.textContent = [
-      'iframe[src*="twitter.com"]' + notVideoIframe,
-      'iframe[src*="x.com"]' + notVideoIframe,
-      'iframe[src*="twimg.com"]' + notVideoIframe,
-      'iframe[src*="instagram.com"]' + notVideoIframe,
-      'iframe[src*="anketa" i]' + notVideoIframe,
-      'iframe[src*="poll" i]' + notVideoIframe,
-      'iframe[src*="strawpoll"]' + notVideoIframe,
-      'iframe[src*="apester"]' + notVideoIframe,
-      'iframe[src*="datawrapper"]' + notVideoIframe,
-      'iframe[src*="flourish"]' + notVideoIframe,
-      'iframe[src*="typeform"]' + notVideoIframe,
-      'iframe[src*="riddle"]' + notVideoIframe,
-      'iframe[src*="opinionstage"]' + notVideoIframe,
-      'iframe[id*="anketa" i]' + notVideoIframe,
-      'iframe[class*="anketa" i]' + notVideoIframe,
-      'iframe[id*="poll" i]' + notVideoIframe,
-      'iframe[class*="poll" i]' + notVideoIframe,
-      'article iframe' + notVideoIframe,
-      'main iframe' + notVideoIframe,
-      '.article-text iframe' + notVideoIframe,
-      '.text iframe' + notVideoIframe,
-      '[class*="article"] iframe' + notVideoIframe,
-      '[class*="content"] iframe' + notVideoIframe,
-      '[class*="embed"] iframe' + notVideoIframe,
-      '[class*="poll" i] iframe' + notVideoIframe,
-      '[class*="anketa" i] iframe' + notVideoIframe
-    ].join(', ') + ' { color-scheme: dark !important; background-color: ' + bgHex + ' !important; filter: invert(0.92) hue-rotate(180deg) contrast(0.94) !important; border-radius: 12px !important; }\n' +
-    [
       'blockquote.twitter-tweet',
       'blockquote.twitter-video',
       'blockquote.instagram-media',
@@ -2339,7 +2310,8 @@
       '[class*="anketa" i]',
       '[id*="poll" i]',
       '[class*="poll" i]'
-    ].join(', ') + ' { color-scheme: dark !important; background-color: ' + cardHex + ' !important; color: #e2e6ec !important; border-color: #2f3540 !important; }\n' +
+    ].join(', ') + ' { color-scheme: dark !important; background-color: ' + cardHex + ' !important; color: #e2e6ec !important; border-color: #2f3540 !important; filter: none !important; }\n' +
+    'iframe[src*="twitter.com"], iframe[src*="x.com"], iframe[src*="twimg.com"], iframe[src*="instagram.com"] { color-scheme: dark !important; background-color: ' + bgHex + ' !important; filter: none !important; }\n' +
     'blockquote.twitter-tweet a, .twitter-tweet-rendered a, [class*="twitter" i] a { color: #38bdf8 !important; }';
   }
 
@@ -2361,12 +2333,13 @@
         if (el.tagName === 'IFRAME') {
           el.style.setProperty('color-scheme', 'dark', 'important');
           el.style.setProperty('background-color', darkBg, 'important');
-          el.style.setProperty('filter', 'invert(0.92) hue-rotate(180deg) contrast(0.94)', 'important');
+          el.style.setProperty('filter', 'none', 'important');
         } else {
           el.style.setProperty('color-scheme', 'dark', 'important');
           el.style.setProperty('background-color', darkSurf, 'important');
           el.style.setProperty('color', '#e2e6ec', 'important');
           el.style.setProperty('border-color', '#2f3540', 'important');
+          el.style.setProperty('filter', 'none', 'important');
           // Darken light child cards/quote boxes inside the tweet embed (e.g. quoted link preview card)
           const innerBoxes = el.querySelectorAll('div, article, a, p, span');
           for (let j = 0; j < innerBoxes.length && j < 60; j++) {
@@ -2382,10 +2355,10 @@
               sub.style.setProperty('color', '#e2e6ec', 'important');
             }
           }
-          // Un-invert images/avatars inside dark-surfaced tweet blocks so portraits & photos stay natural
-          const imgs = el.querySelectorAll('img');
-          for (let k = 0; k < imgs.length; k++) {
-            imgs[k].style.setProperty('filter', 'none', 'important');
+          // Keep images, avatars & videos inside embeds un-inverted with natural colors
+          const mediaEls = el.querySelectorAll('img, video');
+          for (let k = 0; k < mediaEls.length; k++) {
+            mediaEls[k].style.setProperty('filter', 'none', 'important');
           }
         }
         const p = el.parentElement;
