@@ -10,8 +10,8 @@ android {
         applicationId "hr.hudbrowser.app"
         minSdk 26
         targetSdk 34
-        versionCode 38
-        versionName "38.0"
+        versionCode 39
+        versionName "39.0"
     }
 
     signingConfigs {
@@ -30,7 +30,7 @@ android {
             signingConfig signingConfigs.release
         }
         debug {
-            versionNameSuffix "-v38"
+            versionNameSuffix "-v39"
         }
     }
 
