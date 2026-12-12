@@ -192,7 +192,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
             "save_offline", "download_video", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "reader_mode", "tts_reader", "news_feed", "export_pdf", "blocked_elements", "add_speed_dial",
             "site_dark", "site_adblock", "site_embeds", "site_js", "site_autotrans", "offer_translate", "translate_settings", "site_clear_data",
-            "ad_filters", "ad_whitelist", "bottom_bar_icons", "home_page",
+            "ad_filters", "ad_whitelist", "bottom_bar_icons", "menu_folders", "home_page",
             "restore_session", "dark_ui_theme", "cookie_killer", "popup_blocker",
             "bg_play", "ext_timer", "ext_ip_whois", "ext_clear_urls",
             "ext_site_notes", "ext_consent_matic", "ext_single_file", "ext_stylus",
@@ -2075,7 +2075,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         btnAutoReload = makeBarButton("↻", 11f, cText());
         btnAutoReload.setOnClickListener(v -> showAutoReloadDialog());
 
-        btnCookieInspector = makeBarButton("🍪", 14f, cText());
+        btnCookieInspector = makeBarButton("◉", 14f, cText());
         btnCookieInspector.setOnClickListener(v -> showCookieInspectorDialog());
 
         btnTabsBadge = makeBarButton("1", 12, cText());
@@ -5997,9 +5997,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             btnOneHand.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
         }
         if (btnPicker != null && btnPicker.getParent() != null) {
-            boolean hasBlockedRules = !TextUtils.isEmpty(host) && getSiteBlockedSelectors(host).length() > 0;
-            btnPicker.setTextColor(hasBlockedRules ? cMint() : cText());
-            btnPicker.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
+            boolean pickerActiveNow = (tab.webView != null && tab.pickerTempJsEnabled);
+            btnPicker.setTextColor(pickerActiveNow ? cMint() : cText());
+            btnPicker.setBackground(pillBg(pickerActiveNow ? cMintBg() : cSurfaceAlt(), pickerActiveNow ? cMint() : cBorder(), 1, 11));
         }
         if (btnUrlCopy != null) btnUrlCopy.setTextColor(cText());
         if (btnUrlPaste != null) btnUrlPaste.setTextColor(cMint());
@@ -11316,7 +11316,7 @@ JSONArray tbArr = new JSONArray();
             case "qr_scanner": return "⊞";
             case "qr_generator": return "❖";
             case "auto_reload": return "↻";
-            case "cookie_inspector": return "🍪";
+            case "cookie_inspector": return "◉";
             case "googlebot": return "◈";
             case "timer": return "◷";
             case "ip_whois": return "⊕";
@@ -11522,6 +11522,7 @@ JSONArray tbArr = new JSONArray();
             case "ad_filters": return "Ad filters & updates";
             case "ad_whitelist": return "AdBlock Whitelist";
             case "bottom_bar_icons": return "Bottom bar icons";
+            case "menu_folders": return "Folders (open, rename, add icons)";
             case "home_page": return "Home page";
             case "restore_session": return "Restore last session on startup";
             case "dark_ui_theme": return "Dark UI theme";
@@ -12203,7 +12204,7 @@ JSONArray tbArr = new JSONArray();
                 });
                 break;
             case "cookie_inspector":
-                addMinimalTopAction(parent, "🍪", lbl, v -> {
+                addMinimalTopAction(parent, "◉", lbl, v -> {
                     dialog.dismiss();
                     showCookieInspectorDialog();
                 });
@@ -12976,7 +12977,7 @@ JSONArray tbArr = new JSONArray();
                 });
                 break;
             case "cookie_inspector":
-                addMinimalListRow(list, "🍪", lbl, null, v -> {
+                addMinimalListRow(list, "◉", lbl, null, v -> {
                     dialog.dismiss();
                     showCookieInspectorDialog();
                 });
@@ -19535,6 +19536,339 @@ JSONArray tbArr = new JSONArray();
         box.addView(footer);
         dialog.show();
         styleBottomSheetDialog(dialog);
+    }
+
+
+    private JSONArray getMenuFoldersArray() {
+        try {
+            return new JSONArray(prefs.getString("menu_folders_v1", "[]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    private void saveMenuFoldersArray(JSONArray arr) {
+        prefs.edit().putString("menu_folders_v1", arr.toString()).apply();
+    }
+
+    private void showMenuFoldersDialog() {
+        JSONArray folders = getMenuFoldersArray();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+        TextView hdr = new TextView(this);
+        hdr.setText("FOLDERI U IZBORNIKU (" + folders.length() + ")");
+        hdr.setTextColor(cMint());
+        hdr.setTypeface(Typeface.DEFAULT_BOLD);
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        hdr.setPadding(0, 0, 0, dp(8));
+        box.addView(hdr);
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        for (int i = 0; i < folders.length(); i++) {
+            final int idx = i;
+            JSONObject fo = folders.optJSONObject(i);
+            if (fo == null) continue;
+            final String fName = fo.optString("name", "Folder " + (i + 1));
+            JSONArray fItems = fo.optJSONArray("items");
+            final int cnt = fItems != null ? fItems.length() : 0;
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(8), dp(6), dp(8));
+            row.setBackground(pillBg(cBg(), cBorder(), 1, 10));
+
+            TextView tv = new TextView(this);
+            tv.setText("📁 " + fName + " (" + cnt + " ikona)");
+            tv.setTextColor(cText());
+            tv.setTypeface(Typeface.DEFAULT_BOLD);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView openBtn = makeBarButton("Otvori", 10.5f, cMint());
+            openBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
+            openBtn.setBackground(pillBg(cSurfaceAlt(), cMint(), 1, 8));
+            openBtn.setOnClickListener(v -> {
+                dialog.dismiss();
+                openSingleMenuFolderDialog(idx);
+            });
+            row.addView(openBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)));
+
+            TextView renBtn = makeBarButton("✎", 14, cText());
+            renBtn.setOnClickListener(v -> {
+                dialog.dismiss();
+                promptRenameMenuFolder(idx, fName);
+            });
+            row.addView(renBtn, new LinearLayout.LayoutParams(dp(30), dp(30)));
+
+            TextView delBtn = makeBarButton("×", 17, cDanger());
+            delBtn.setOnClickListener(v -> {
+                JSONArray next = new JSONArray();
+                for (int k = 0; k < folders.length(); k++) {
+                    if (k != idx) next.put(folders.opt(k));
+                }
+                saveMenuFoldersArray(next);
+                dialog.dismiss();
+                showMenuFoldersDialog();
+            });
+            row.addView(delBtn, new LinearLayout.LayoutParams(dp(30), dp(30)));
+
+            list.addView(row, marginBottom(dp(6)));
+        }
+
+        scroll.addView(list);
+        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220)));
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setPadding(0, dp(10), 0, 0);
+
+        Button btnNewFolder = makePillActionButton("+ Novi folder", cMint(), Color.BLACK);
+        btnNewFolder.setOnClickListener(v -> {
+            dialog.dismiss();
+            promptCreateMenuFolder();
+        });
+        LinearLayout.LayoutParams nfLp = new LinearLayout.LayoutParams(0, dp(38), 1.15f);
+        nfLp.setMargins(0, 0, dp(6), 0);
+        footer.addView(btnNewFolder, nfLp);
+
+        Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
+        btnClose.setOnClickListener(v -> closeSubDialogToMenuIfNeeded(dialog));
+        footer.addView(btnClose, new LinearLayout.LayoutParams(0, dp(38), 1f));
+
+        box.addView(footer);
+        attachReturnToMenuOnCancel(dialog);
+        dialog.show();
+        styleBottomSheetDialog(dialog);
+    }
+
+    private void promptCreateMenuFolder() {
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("Novi folder");
+        final EditText et = styledDialogInput("Naziv foldera...", "", false);
+        b.setView(et);
+        b.setPositiveButton("Kreiraj", (d, w) -> {
+            String name = et.getText() != null ? et.getText().toString().trim() : "";
+            if (TextUtils.isEmpty(name)) name = "Folder";
+            try {
+                JSONArray folders = getMenuFoldersArray();
+                JSONObject nf = new JSONObject();
+                nf.put("name", name);
+                nf.put("items", new JSONArray());
+                folders.put(nf);
+                saveMenuFoldersArray(folders);
+                openSingleMenuFolderDialog(folders.length() - 1);
+            } catch (Exception ignored) {}
+        });
+        b.setNegativeButton("Odustani", (d, w) -> showMenuFoldersDialog());
+        b.show();
+    }
+
+    private void promptRenameMenuFolder(final int folderIdx, final String oldName) {
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("Promijeni naziv foldera");
+        final EditText et = styledDialogInput("Novi naziv...", oldName, false);
+        b.setView(et);
+        b.setPositiveButton("Spremi", (d, w) -> {
+            String nextName = et.getText() != null ? et.getText().toString().trim() : "";
+            if (TextUtils.isEmpty(nextName)) return;
+            try {
+                JSONArray folders = getMenuFoldersArray();
+                JSONObject fo = folders.optJSONObject(folderIdx);
+                if (fo != null) {
+                    fo.put("name", nextName);
+                    saveMenuFoldersArray(folders);
+                }
+            } catch (Exception ignored) {}
+            openSingleMenuFolderDialog(folderIdx);
+        });
+        b.setNegativeButton("Odustani", (d, w) -> openSingleMenuFolderDialog(folderIdx));
+        b.show();
+    }
+
+    private void openSingleMenuFolderDialog(final int folderIdx) {
+        JSONArray folders = getMenuFoldersArray();
+        JSONObject fo = folders.optJSONObject(folderIdx);
+        if (fo == null) {
+            showMenuFoldersDialog();
+            return;
+        }
+        final String fName = fo.optString("name", "Folder");
+        final JSONArray fItems = fo.optJSONArray("items") != null ? fo.optJSONArray("items") : new JSONArray();
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+        TextView hdr = new TextView(this);
+        hdr.setText("📁 " + fName + " (" + fItems.length() + ")");
+        hdr.setTextColor(cMint());
+        hdr.setTypeface(Typeface.DEFAULT_BOLD);
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        hdr.setPadding(0, 0, 0, dp(8));
+        box.addView(hdr);
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        for (int i = 0; i < fItems.length(); i++) {
+            final int itemPos = i;
+            final String itemId = fItems.optString(i, "");
+            if (TextUtils.isEmpty(itemId)) continue;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(8), dp(6), dp(8));
+            row.setBackground(pillBg(cBg(), cBorder(), 1, 10));
+
+            TextView tv = new TextView(this);
+            tv.setText(menuListIconFor(itemId) + "  " + menuListLabelFor(itemId));
+            tv.setTextColor(cText());
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            tv.setOnClickListener(v -> {
+                dialog.dismiss();
+                triggerMenuShortcutById(itemId);
+            });
+            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView remBtn = makeBarButton("×", 17, cDanger());
+            remBtn.setOnClickListener(v -> {
+                JSONArray nextItems = new JSONArray();
+                for (int k = 0; k < fItems.length(); k++) {
+                    if (k != itemPos) nextItems.put(fItems.optString(k));
+                }
+                try {
+                    fo.put("items", nextItems);
+                    saveMenuFoldersArray(folders);
+                } catch (Exception ignored) {}
+                dialog.dismiss();
+                openSingleMenuFolderDialog(folderIdx);
+            });
+            row.addView(remBtn, new LinearLayout.LayoutParams(dp(30), dp(30)));
+            list.addView(row, marginBottom(dp(5)));
+        }
+
+        scroll.addView(list);
+        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200)));
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setPadding(0, dp(10), 0, 0);
+
+        Button btnAddIcon = makePillActionButton("+ Dodaj ikonu", cMint(), Color.BLACK);
+        btnAddIcon.setOnClickListener(v -> {
+            dialog.dismiss();
+            showAddIconToFolderDialog(folderIdx);
+        });
+        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(0, dp(38), 1.1f);
+        aLp.setMargins(0, 0, dp(6), 0);
+        footer.addView(btnAddIcon, aLp);
+
+        Button btnRename = makePillActionButton("Naziv", cSurfaceAlt(), cText());
+        btnRename.setOnClickListener(v -> {
+            dialog.dismiss();
+            promptRenameMenuFolder(folderIdx, fName);
+        });
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, dp(38), 0.85f);
+        rLp.setMargins(0, 0, dp(6), 0);
+        footer.addView(btnRename, rLp);
+
+        Button btnBack = makePillActionButton("Natrag", cSurfaceAlt(), cText());
+        btnBack.setOnClickListener(v -> {
+            dialog.dismiss();
+            showMenuFoldersDialog();
+        });
+        footer.addView(btnBack, new LinearLayout.LayoutParams(0, dp(38), 0.9f));
+
+        box.addView(footer);
+        dialog.show();
+        styleBottomSheetDialog(dialog);
+    }
+
+    private void showAddIconToFolderDialog(final int folderIdx) {
+        JSONArray folders = getMenuFoldersArray();
+        JSONObject fo = folders.optJSONObject(folderIdx);
+        if (fo == null) {
+            showMenuFoldersDialog();
+            return;
+        }
+        final JSONArray fItems = fo.optJSONArray("items") != null ? fo.optJSONArray("items") : new JSONArray();
+        Set<String> existing = new HashSet<>();
+        for (int i = 0; i < fItems.length(); i++) existing.add(fItems.optString(i, ""));
+
+        List<String> candidates = new ArrayList<>();
+        for (String id : ALL_TOOLBAR_IDS) {
+            if (!isToolbarLayoutToken(id) && !"url".equals(id) && !"menu".equals(id) && !existing.contains(id)) {
+                candidates.add(id);
+            }
+        }
+        String[] labels = new String[candidates.size()];
+        for (int i = 0; i < candidates.size(); i++) {
+            String cid = candidates.get(i);
+            labels[i] = menuListIconFor(cid) + "  " + menuListLabelFor(cid);
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("Dodaj ikonu u folder: " + fo.optString("name", "Folder"))
+                .setItems(labels, (d, which) -> {
+                    if (which >= 0 && which < candidates.size()) {
+                        fItems.put(candidates.get(which));
+                        try {
+                            fo.put("items", fItems);
+                            saveMenuFoldersArray(folders);
+                        } catch (Exception ignored) {}
+                    }
+                    openSingleMenuFolderDialog(folderIdx);
+                })
+                .setNegativeButton("Natrag", (d, w) -> openSingleMenuFolderDialog(folderIdx))
+                .show();
+    }
+
+    private void triggerMenuShortcutById(String id) {
+        if ("qr_scanner".equals(id)) openQrScannerDialog();
+        else if ("qr_generator".equals(id)) showCurrentUrlQrGeneratorDialog();
+        else if ("auto_reload".equals(id)) showAutoReloadDialog();
+        else if ("cookie_inspector".equals(id)) showCookieInspectorDialog();
+        else if ("download_video".equals(id)) downloadAllVideosOnPage(getCurrentTab());
+        else if ("save_offline".equals(id)) saveCurrentPageOffline();
+        else if ("downloads".equals(id)) showDownloadsDialog();
+        else if ("bookmarks".equals(id)) showBookmarksDialog();
+        else if ("history".equals(id)) showHistoryDialog();
+        else if ("find".equals(id)) showFindBar();
+        else if ("translate".equals(id)) toggleFullPageTranslate();
+        else if ("tts_reader".equals(id)) togglePageTtsReader();
+        else if ("fullscreen".equals(id)) toggleFullScreenMode();
+        else if ("onehand".equals(id)) toggleOneHandMode();
+        else if ("legacy_chromium".equals(id)) toggleLegacyChromiumForCurrentTab();
+        else if ("timer".equals(id)) openVoiceTimerTab();
+        else if ("ip_whois".equals(id)) {
+            BrowserTab ct = getCurrentTab();
+            showServerIpWhoisDialog(ct != null ? extractHost(ct.url) : "");
+        } else if ("clear_urls".equals(id)) {
+            extClearUrlsEnabled = !extClearUrlsEnabled;
+            prefs.edit().putBoolean("ext_clear_urls_enabled", extClearUrlsEnabled).apply();
+            updateBottomBarUi();
+        } else if ("site_notes".equals(id)) {
+            BrowserTab ct = getCurrentTab();
+            showWebsiteNotesDialog(ct != null ? ct.url : "");
+        } else if ("consent_matic".equals(id)) {
+            extConsentMaticEnabled = !extConsentMaticEnabled;
+            prefs.edit().putBoolean("ext_consent_matic_enabled", extConsentMaticEnabled).apply();
+            updateBottomBarUi();
+        } else if ("single_file".equals(id)) saveCurrentPageAsSingleFileHtml();
+        else if ("stylus".equals(id)) showStylerDialog();
     }
 
 }

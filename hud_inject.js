@@ -3397,7 +3397,11 @@
         '<button id="__hp_done" type="button" style="height:33px;border-radius:999px;border:none;background:#c8ccd0;color:#000000;font-size:10px;font-weight:900;">Done</button>' +
       '</div>' +
       '<div id="__hp_inline_editor" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #2c313a;touch-action:auto;user-select:text;-webkit-user-select:text;">' +
-        '<div style="font-size:10px;color:#34d399;font-weight:800;margin-bottom:4px;">UREDI URL / PRAVILO ZA USER FILTER:</div>' +
+        '<div style="font-size:10px;color:#34d399;font-weight:800;margin-bottom:3px;">UREDI URL / PRAVILO ZA USER FILTER:</div>' +
+        '<div id="__hp_inline_syntax" style="font-size:9.5px;color:#9aa0a6;font-family:monospace;margin-bottom:5px;line-height:1.38;">' +
+          'Sintaksa: <span style="color:#d4d8dc;">||domena.hr^</span> (cijela domena) &nbsp;|&nbsp; <span style="color:#d4d8dc;">||domena.hr/putanja/*</span> (dio URL-a)<br/>' +
+          '<span style="color:#d4d8dc;">domena.hr##.klasa</span> (CSS element) &nbsp;|&nbsp; <span style="color:#d4d8dc;">domena.hr###id</span> (ID) &nbsp;|&nbsp; <span style="color:#d4d8dc;">@@||domena.hr^</span> (iznimka)' +
+        '</div>' +
         '<div style="display:flex;gap:5px;align-items:center;">' +
           '<input id="__hp_inline_url_input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="URL ili pravilo..." style="flex:1;min-width:0;height:34px;padding:0 9px;border-radius:9px;border:1px solid #34d399;background:#121418;color:#ffffff;font-size:12px;font-family:monospace;box-sizing:border-box;user-select:text;-webkit-user-select:text;touch-action:auto;" />' +
           '<button id="__hp_inline_confirm" type="button" style="height:34px;padding:0 11px;border-radius:999px;border:none;background:#34d399;color:#000000;font-size:10.5px;font-weight:900;white-space:nowrap;">Dodaj</button>' +
