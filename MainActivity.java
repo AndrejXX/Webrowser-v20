@@ -17280,13 +17280,20 @@ JSONArray tbArr = new JSONArray();
     // =========================================================================
     private void autoDiscoverRssSilently(final BrowserTab tab, final WebView view, final String loadedUrl) {
         if (tab == null || view == null || TextUtils.isEmpty(loadedUrl)) return;
-        String jsCheck =
+        final String jsCheck =
                 "(function(){" +
-                "  var l = document.querySelector('link[rel~=\\"alternate\\"][type*=\\"rss\\"], link[rel~=\\"alternate\\"][type*=\\"atom\\"], link[rel~=\\"alternate\\"][type*=\\"xml\\"]');" +
-                "  if(!l) return '';" +
-                "  var href = l.getAttribute('href') || '';" +
-                "  try { href = new URL(href, location.href).href; } catch(e){}" +
-                "  return JSON.stringify({url: href, title: (l.getAttribute('title') || document.title || href).trim()});" +
+                "  var links = document.getElementsByTagName('link');" +
+                "  for (var i = 0; i < links.length; i++) {" +
+                "    var rel = (links[i].getAttribute('rel') || '').toLowerCase();" +
+                "    var tp = (links[i].getAttribute('type') || '').toLowerCase();" +
+                "    if (rel.indexOf('alternate') !== -1 && (tp.indexOf('rss') !== -1 || tp.indexOf('atom') !== -1 || tp.indexOf('xml') !== -1)) {" +
+                "      var href = links[i].getAttribute('href') || '';" +
+                "      try { href = new URL(href, location.href).href; } catch (e) {}" +
+                "      var ttl = links[i].getAttribute('title') || document.title || href;" +
+                "      return JSON.stringify({url: href, title: String(ttl).trim()});" +
+                "    }" +
+                "  }" +
+                "  return '';" +
                 "})();";
         view.evaluateJavascript(jsCheck, val -> {
             try {
@@ -17295,7 +17302,6 @@ JSONArray tbArr = new JSONArray();
                 if (TextUtils.isEmpty(decoded)) return;
                 JSONObject info = new JSONObject(decoded);
                 String feedUrl = info.optString("url", "").trim();
-                String feedTitle = info.optString("title", extractHost(feedUrl)).trim();
                 if (TextUtils.isEmpty(feedUrl)) return;
                 JSONArray cur = getRssSourcesArray();
                 for (int i = 0; i < cur.length(); i++) {
