@@ -325,7 +325,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private TextView btnOneHand;
     private TextView btnPicker;
     private TextView btnLegacyChromium;
-    private TextView btnLegacyUrlToggle;
+    private TextView btnUrlCopy;
+    private TextView btnUrlPaste;
     private TextView btnTabsBadge;
     private TextView btnMenu;
 
@@ -1818,6 +1819,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             if (!hasFocus) {
                 hideAutocomplete();
                 if (btnUrlClear != null) btnUrlClear.setVisibility(View.GONE);
+                if (btnUrlCopy != null) btnUrlCopy.setVisibility(View.GONE);
+                if (btnUrlPaste != null) btnUrlPaste.setVisibility(View.GONE);
             } else {
                 urlUserTyped = false;
                 updateUrlClearButtonVisibility();
@@ -1869,14 +1872,41 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         });
         urlBarWrapper.addView(btnUrlClear, new LinearLayout.LayoutParams(dp(28), dp(28)));
 
-        btnLegacyUrlToggle = makeBarButton("Cr", 10.5f, cMuted());
-        btnLegacyUrlToggle.setPadding(dp(6), dp(2), dp(6), dp(2));
-        btnLegacyUrlToggle.setOnClickListener(v -> toggleLegacyChromiumForCurrentTab());
-        LinearLayout.LayoutParams legUrlLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(26)
-        );
-        legUrlLp.setMargins(dp(2), 0, dp(3), 0);
-        urlBarWrapper.addView(btnLegacyUrlToggle, legUrlLp);
+        btnUrlCopy = makeBarButton("⧉", 14.5f, cText());
+        btnUrlCopy.setVisibility(View.GONE);
+        btnUrlCopy.setOnClickListener(v -> {
+            String curTxt = (urlInput != null && urlInput.getText() != null) ? urlInput.getText().toString().trim() : "";
+            if (TextUtils.isEmpty(curTxt)) {
+                BrowserTab ct = getCurrentTab();
+                if (ct != null && !TextUtils.isEmpty(ct.url) && !BUILTIN_HOME_URL.equals(ct.url)) {
+                    curTxt = ct.url;
+                }
+            }
+            if (!TextUtils.isEmpty(curTxt)) {
+                copyToClipboard("URL", curTxt);
+                Toast.makeText(this, "URL copied", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Nothing to copy", Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams uCopyLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+        uCopyLp.setMargins(dp(2), 0, dp(1), 0);
+        urlBarWrapper.addView(btnUrlCopy, uCopyLp);
+
+        btnUrlPaste = makeBarButton("⎀", 14.5f, cMint());
+        btnUrlPaste.setVisibility(View.GONE);
+        btnUrlPaste.setOnClickListener(v -> {
+            String clip = readClipboardTextSafe();
+            if (!TextUtils.isEmpty(clip)) {
+                dismissUrlOverlayPanel();
+                navigateCurrentTab(clip);
+            } else {
+                Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams uPasteLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+        uPasteLp.setMargins(dp(1), 0, dp(3), 0);
+        urlBarWrapper.addView(btnUrlPaste, uPasteLp);
 
         btnTranslate = makeBarButton("Aあ", 11.5f, cPrimary());
         btnTranslate.setOnClickListener(v -> toggleFullPageTranslate());
@@ -2403,9 +2433,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private void updateUrlClearButtonVisibility() {
-        if (btnUrlClear == null || urlInput == null) return;
-        boolean show = urlInput.hasFocus() && urlInput.getText() != null && urlInput.getText().length() > 0;
-        btnUrlClear.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (urlInput == null) return;
+        boolean focused = urlInput.hasFocus();
+        boolean hasTxt = focused && urlInput.getText() != null && urlInput.getText().length() > 0;
+        if (btnUrlClear != null) btnUrlClear.setVisibility(hasTxt ? View.VISIBLE : View.GONE);
+        if (btnUrlCopy != null) btnUrlCopy.setVisibility(focused ? View.VISIBLE : View.GONE);
+        if (btnUrlPaste != null) btnUrlPaste.setVisibility(focused ? View.VISIBLE : View.GONE);
     }
 
     private String readClipboardTextSafe() {
@@ -2523,44 +2556,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             quickDialGridContainer.setVisibility(View.VISIBLE);
             return;
         }
-
-        // Quick one-tap Legacy Chromium toggle card inside Speed Dial overlay
-        BrowserTab activeTabForSd = getCurrentTab();
-        boolean legActive = activeTabForSd != null && activeTabForSd.legacyChromiumMode;
-        LinearLayout legQuickRow = new LinearLayout(this);
-        legQuickRow.setOrientation(LinearLayout.HORIZONTAL);
-        legQuickRow.setGravity(Gravity.CENTER_VERTICAL);
-        legQuickRow.setPadding(dp(12), dp(9), dp(12), dp(9));
-        legQuickRow.setBackground(pillBg(legActive ? cMintBg() : cSurface(), legActive ? cMint() : cBorder(), 1, 12));
-        legQuickRow.setOnClickListener(v -> {
-            dismissUrlOverlayPanel();
-            toggleLegacyChromiumForCurrentTab();
-        });
-
-        TextView legBadge = makeBarButton("Cr", 12f, Color.WHITE);
-        legBadge.setBackground(pillBg(legActive ? Color.parseColor("#10b981") : Color.parseColor("#3b82f6"), Color.TRANSPARENT, 0, 10));
-        LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        lbLp.setMargins(0, 0, dp(10), 0);
-        legQuickRow.addView(legBadge, lbLp);
-
-        LinearLayout legTxtCol = new LinearLayout(this);
-        legTxtCol.setOrientation(LinearLayout.VERTICAL);
-        TextView legTitle = new TextView(this);
-        legTitle.setText(legActive ? "Legacy Chromium: UKLJUČEN (dodirni za povratak)" : "Legacy Chromium (čisti WebView za ovu karticu)");
-        legTitle.setTextColor(legActive ? cMint() : cText());
-        legTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        legTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        TextView legSub = new TextView(this);
-        legSub.setText("Isključuje AdBlock, Force Dark, skripte i prilagođeni UA na aktivnoj kartici");
-        legSub.setTextColor(cMuted());
-        legSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        legTxtCol.addView(legTitle);
-        legTxtCol.addView(legSub);
-        legQuickRow.addView(legTxtCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        LinearLayout.LayoutParams lqrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lqrLp.setMargins(dp(4), dp(2), dp(4), dp(8));
-        quickDialGridContainer.addView(legQuickRow, lqrLp);
 
         int cols = 4;
         for (int rowStart = 0; rowStart < total; rowStart += cols) {
@@ -2710,6 +2705,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         hideKeyboard();
         if (urlInput != null) urlInput.clearFocus();
         if (btnUrlClear != null) btnUrlClear.setVisibility(View.GONE);
+        if (btnUrlCopy != null) btnUrlCopy.setVisibility(View.GONE);
+        if (btnUrlPaste != null) btnUrlPaste.setVisibility(View.GONE);
         updateBottomBarUi();
     }
 
@@ -5946,12 +5943,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             btnPicker.setTextColor(hasBlockedRules ? cMint() : cText());
             btnPicker.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
         }
-        if (btnLegacyUrlToggle != null) {
-            boolean leg = tab.legacyChromiumMode;
-            btnLegacyUrlToggle.setText(leg ? "Cr ON" : "Cr");
-            btnLegacyUrlToggle.setTextColor(leg ? Color.BLACK : cMuted());
-            btnLegacyUrlToggle.setBackground(pillBg(leg ? cMint() : cSurfaceAlt(), leg ? cMint() : cBorder(), 1, 10));
-        }
+        if (btnUrlCopy != null) btnUrlCopy.setTextColor(cText());
+        if (btnUrlPaste != null) btnUrlPaste.setTextColor(cMint());
         if (btnLegacyChromium != null && btnLegacyChromium.getParent() != null) {
             boolean leg = tab.legacyChromiumMode;
             btnLegacyChromium.setTextColor(leg ? cMint() : cText());
