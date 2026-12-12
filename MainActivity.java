@@ -5554,9 +5554,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     translateTabUrl(tab, safeUrl);
                 }
 
-                if (!tab.incognito && !BUILTIN_HOME_URL.equals(safeUrl) && !safeUrl.startsWith("file://") && view != null) {
-                    view.postDelayed(() -> autoDiscoverRssSilently(tab, view, safeUrl), 550L);
-                }
+
                 saveSessionState();
                 if (tab == getCurrentTab()) updateBottomBarUi();
             }
@@ -17249,44 +17247,7 @@ JSONArray tbArr = new JSONArray();
     // =========================================================================
     // FEATURE #4 (AUTO): AUTOMATIC RSS DETECTION ON PAGE LOAD
     // =========================================================================
-    private void autoDiscoverRssSilently(final BrowserTab tab, final WebView view, final String loadedUrl) {
-        if (tab == null || view == null || TextUtils.isEmpty(loadedUrl)) return;
-        final String jsCheck =
-                "(function(){" +
-                "  var links = document.getElementsByTagName('link');" +
-                "  for (var i = 0; i < links.length; i++) {" +
-                "    var rel = (links[i].getAttribute('rel') || '').toLowerCase();" +
-                "    var tp = (links[i].getAttribute('type') || '').toLowerCase();" +
-                "    if (rel.indexOf('alternate') !== -1 && (tp.indexOf('rss') !== -1 || tp.indexOf('atom') !== -1 || tp.indexOf('xml') !== -1)) {" +
-                "      var href = links[i].getAttribute('href') || '';" +
-                "      try { href = new URL(href, location.href).href; } catch (e) {}" +
-                "      var ttl = links[i].getAttribute('title') || document.title || href;" +
-                "      return JSON.stringify({url: href, title: String(ttl).trim()});" +
-                "    }" +
-                "  }" +
-                "  return '';" +
-                "})();";
-        view.evaluateJavascript(jsCheck, val -> {
-            try {
-                if (val == null || "null".equals(val)) return;
-                String decoded = new JSONArray("[" + val + "]").getString(0);
-                if (TextUtils.isEmpty(decoded)) return;
-                JSONObject info = new JSONObject(decoded);
-                String feedUrl = info.optString("url", "").trim();
-                if (TextUtils.isEmpty(feedUrl)) return;
-                JSONArray cur = getRssSourcesArray();
-                for (int i = 0; i < cur.length(); i++) {
-                    JSONObject eo = cur.optJSONObject(i);
-                    if (eo != null && feedUrl.equals(eo.optString("url", ""))) return;
-                }
-                Toast.makeText(
-                        this,
-                        "◉ RSS pronađen (" + extractHost(feedUrl) + ") — otvori izbornik → Discover RSS za dodavanje",
-                        Toast.LENGTH_LONG
-                ).show();
-            } catch (Exception ignored) {}
-        });
-    }
+
 
     // =========================================================================
     // FEATURE #5: QUICK LIST OF ALL DETECTED VIDEOS / STREAMS (.mp4 / .m3u8)
