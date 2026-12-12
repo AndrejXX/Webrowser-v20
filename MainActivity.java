@@ -12124,6 +12124,20 @@ JSONArray tbArr = new JSONArray();
                     bindMinimalListItem(list, id, tab, host, hasHost, customBlockedCount, dialog, renderMenu[0]);
                 }
             }
+            JSONArray userFolders = getMenuFoldersArray();
+            for (int fi = 0; fi < userFolders.length(); fi++) {
+                final int fIdx = fi;
+                JSONObject fo = userFolders.optJSONObject(fi);
+                if (fo == null) continue;
+                final String fTitle = fo.optString("name", "Folder " + (fi + 1));
+                JSONArray fItems = fo.optJSONArray("items");
+                final int fCnt = fItems != null ? fItems.length() : 0;
+                addMinimalListRow(list, "📁", fTitle, fCnt > 0 ? (fCnt + " >") : ">", v -> {
+                    dialog.dismiss();
+                    returnToMenuOnClose = true;
+                    openSingleMenuFolderDialog(fIdx);
+                });
+            }
 
             if (isEditing && !hiddenMenuItems.isEmpty()) {
                 addMinimalSectionLabel(list, "HIDDEN ITEMS (" + hiddenMenuItems.size() + ") — TAP TO RESTORE");
@@ -13470,20 +13484,7 @@ JSONArray tbArr = new JSONArray();
                 break;
         }
     
-        JSONArray userFolders = getMenuFoldersArray();
-        for (int fi = 0; fi < userFolders.length(); fi++) {
-            final int fIdx = fi;
-            JSONObject fo = userFolders.optJSONObject(fi);
-            if (fo == null) continue;
-            final String fTitle = fo.optString("name", "Folder " + (fi + 1));
-            JSONArray fItems = fo.optJSONArray("items");
-            final int fCnt = fItems != null ? fItems.length() : 0;
-            addMinimalListRow(list, "📁", fTitle, fCnt > 0 ? (fCnt + " >") : ">", v -> {
-                dialog.dismiss();
-                returnToMenuOnClose = true;
-                openSingleMenuFolderDialog(fIdx);
-            });
-        }
+        
     }
     private float uniformGridIconSp(String icon, float scale) {
         String plain = icon == null ? "" : icon.replace("\uFE0E", "").replace("\uFE0F", "");
