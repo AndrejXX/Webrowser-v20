@@ -1379,9 +1379,6 @@
       ' --coral-palette-background-body: ' + cardHex + ' !important;' +
       ' --coral-palette-text-primary: #dde1e6 !important;' +
       '}' +
-      '#coral_thread *, [id^="coral_thread"] *, [class*="coral-talk"] *, #disqus_thread *, .fb-comments * {' +
-      ' color: #dde1e6 !important;' +
-      '}' +
       'input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select { background-color: ' + inpBg + ' !important; color: #dde1e6 !important; border-color: #3a3f49 !important; }' +
       '::placeholder { color: #828891 !important; }';
   }
@@ -1718,8 +1715,6 @@
         ':host { color-scheme: dark !important; background-color: ' + bgHex + ' !important; color: #dde1e6 !important;' +
         ' --palette-background-body: ' + bgHex + ' !important; --palette-background-input: ' + inpBg + ' !important;' +
         ' --palette-text-primary: #dde1e6 !important; --palette-text-secondary: #a8aeb6 !important; }' +
-        '*, *::before, *::after { color: #dde1e6 !important; }' +
-        'a, a * { color: #93c5fd !important; }' +
         'input:not([type="checkbox"]):not([type="radio"]), textarea, select { background-color: ' + inpBg + ' !important; color: #dde1e6 !important; border-color: #3a3f49 !important; }';
     } catch (e) {}
     if (!observedShadowRoots.has(sr)) {
