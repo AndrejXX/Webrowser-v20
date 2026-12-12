@@ -8798,6 +8798,89 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 .show();
     }
 
+
+    private void showEditPasswordDialog(final int idx, final JSONObject item) {
+        if (item == null) {
+            showPasswordManagerDialog();
+            return;
+        }
+        final String initHost = item.optString("host", "");
+        final String initUser = item.optString("username", "");
+        final String initPass = item.optString("password", "");
+        final String initId = item.optString("id", UUID.randomUUID().toString());
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        TextView title = new TextView(this);
+        title.setText("Uredi login i lozinku");
+        title.setTextColor(cPrimary());
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        title.setPadding(0, 0, 0, dp(10));
+        box.addView(title);
+
+        EditText etHost = styledDialogInput("Domena / Host (npr. forum.hr)", initHost, false);
+        box.addView(etHost, marginBottom(dp(8)));
+
+        EditText etUser = styledDialogInput("Login / Username / Email", initUser, false);
+        box.addView(etUser, marginBottom(dp(8)));
+
+        EditText etPass = styledDialogInput("Password / Lozinka", initPass, false);
+        box.addView(etPass, marginBottom(dp(12)));
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button btnCancel = makePillActionButton("Odustani", cSurfaceAlt(), cText());
+        btnCancel.setOnClickListener(v -> {
+            dialog.dismiss();
+            showPasswordManagerDialog();
+        });
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        cLp.setMargins(0, 0, dp(6), 0);
+        btns.addView(btnCancel, cLp);
+
+        Button btnSave = makePillActionButton("Spremi", cPrimary(), cOnPrimary());
+        btnSave.setOnClickListener(v -> {
+            String newHost = etHost.getText() != null ? etHost.getText().toString().trim().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "") : "";
+            String newUser = etUser.getText() != null ? etUser.getText().toString().trim() : "";
+            String newPass = etPass.getText() != null ? etPass.getText().toString() : "";
+            if (TextUtils.isEmpty(newHost)) {
+                Toast.makeText(this, "Unesi domenu", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            JSONArray arr = getPasswordsArray();
+            try {
+                JSONObject updatedObj = new JSONObject();
+                updatedObj.put("id", initId);
+                updatedObj.put("host", newHost);
+                updatedObj.put("username", newUser);
+                updatedObj.put("password", newPass);
+                updatedObj.put("updatedAt", System.currentTimeMillis());
+                if (idx >= 0 && idx < arr.length()) {
+                    arr.put(idx, updatedObj);
+                } else {
+                    arr.put(updatedObj);
+                }
+                savePasswordsArray(arr);
+                Toast.makeText(this, "Ažurirano za " + newHost, Toast.LENGTH_SHORT).show();
+            } catch (Exception ignored) {}
+            dialog.dismiss();
+            showPasswordManagerDialog();
+        });
+        btns.addView(btnSave, new LinearLayout.LayoutParams(0, dp(38), 1f));
+
+        box.addView(btns);
+        dialog.setOnCancelListener(d -> showPasswordManagerDialog());
+        dialog.show();
+        styleBottomSheetDialog(dialog);
+    }
+
     private void showPasswordManagerDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -8884,6 +8967,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         );
                     });
                 }
+                addQuickBtn(actRow, "Edit", v -> {
+                    dialog.dismiss();
+                    showEditPasswordDialog(idx, item);
+                });
                 addQuickBtn(actRow, "Delete", v -> {
                     JSONArray updated = new JSONArray();
                     for (int k = 0; k < arr.length(); k++) {
