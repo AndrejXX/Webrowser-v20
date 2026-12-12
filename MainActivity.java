@@ -175,14 +175,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private static final List<String> ALL_TOOLBAR_IDS = Arrays.asList(
             "back", "refresh", "home", "url", "embeds", "js", "bookmarks", "history", "downloads",
             "offline", "find", "translate", "tts_reader", "adblock", "darken", "googlebot",
-            "fullscreen", "onehand", "picker", "legacy_chromium", "qr_scanner", "qr_generator", "full_screenshot", "auto_reload", "cookie_inspector", "voice_control", "timer", "ip_whois", "clear_urls", "site_notes",
+            "fullscreen", "onehand", "picker", "legacy_chromium", "timer", "ip_whois", "clear_urls", "site_notes",
             "consent_matic", "single_file", "stylus", "tabs", "menu"
     );
 
     private static final List<String> DEFAULT_MENU_TOP_ORDER = Arrays.asList(
             "back", "forward", "refresh", "home", "bookmark", "find",
             "adblock", "translate", "desktop", "history",
-            "fullscreen", "onehand", "picker", "legacy_chromium", "qr_scanner", "qr_generator", "full_screenshot", "auto_reload", "cookie_inspector", "voice_control", "googlebot",
+            "fullscreen", "onehand", "picker", "legacy_chromium", "googlebot",
             "timer", "ip_whois", "clear_urls", "site_notes",
             "consent_matic", "single_file"
     );
@@ -190,7 +190,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private static final List<String> DEFAULT_MENU_LIST_ORDER = Arrays.asList(
             "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab",
             "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
-            "save_offline", "download_video", "reader_mode", "tts_reader", "news_feed", "rss_discover", "export_pdf", "full_screenshot", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "voice_control", "blocked_elements", "add_speed_dial",
+            "save_offline", "download_video", "reader_mode", "tts_reader", "news_feed", "export_pdf", "blocked_elements", "add_speed_dial",
             "site_dark", "site_adblock", "site_embeds", "site_js", "site_autotrans", "offer_translate", "translate_settings", "site_clear_data",
             "ad_filters", "ad_whitelist", "bottom_bar_icons", "home_page",
             "restore_session", "dark_ui_theme", "cookie_killer", "popup_blocker",
@@ -325,8 +325,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private TextView btnOneHand;
     private TextView btnPicker;
     private TextView btnLegacyChromium;
-    private TextView btnQrScanner;
-    private TextView btnVoiceCtrl;
     private TextView btnUrlCopy;
     private TextView btnUrlPaste;
     private TextView btnTabsBadge;
@@ -568,7 +566,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private ActivityResultLauncher<Intent> fileChooserLauncher;
     private ValueCallback<Uri[]> fileUploadCallback;
     private ActivityResultLauncher<Intent> saveDownloadAsLauncher;
-    private ActivityResultLauncher<Intent> qrScanImageLauncher;
     private String pendingDlUrl = "";
     private String pendingDlUa = "";
     private String pendingDlReferer = "";
@@ -670,9 +667,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         Boolean lastAlgoDarkApplied = null;
         boolean pickerTempJsEnabled = false;
         boolean legacyChromiumMode = false;
-        int autoReloadIntervalSec = 0;
-        long autoReloadNextFireMs = 0L;
-        Runnable autoReloadRunnable = null;
         final List<String> detectedVideos = Collections.synchronizedList(new ArrayList<>());
     }
 
@@ -943,32 +937,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null && result.getData().getData() != null) {
                         Uri destUri = result.getData().getData();
                         downloadToCustomUri(destUri, pendingDlUrl, pendingDlUa, pendingDlReferer, pendingDlMime, pendingDlFileName);
-                    }
-                }
-        );
-
-        qrScanImageLauncher = registerForActivityResult(
-                new ActivityResultContracts.StartActivityForResult(),
-                result -> {
-                    if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
-                        Intent data = result.getData();
-                        java.util.ArrayList<String> speechMatches = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
-                        if (speechMatches != null && !speechMatches.isEmpty() && !TextUtils.isEmpty(speechMatches.get(0))) {
-                            handleDecodedQrResult(speechMatches.get(0).trim());
-                            return;
-                        }
-                        String scanRes = data.getStringExtra("SCAN_RESULT");
-                        if (!TextUtils.isEmpty(scanRes)) {
-                            handleDecodedQrResult(scanRes.trim());
-                            return;
-                        }
-                        if (data.getData() != null) {
-                            decodeQrFromImageUri(data.getData());
-                            return;
-                        }
-                        if (data.getExtras() != null && data.getExtras().get("data") instanceof Bitmap) {
-                            decodeQrFromBitmap((Bitmap) data.getExtras().get("data"));
-                        }
                     }
                 }
         );
@@ -2074,12 +2042,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         btnLegacyChromium = makeBarButton("Cr", 11.5f, cText());
         btnLegacyChromium.setOnClickListener(v -> toggleLegacyChromiumForCurrentTab());
 
-        btnQrScanner = makeBarButton("⊞", 15f, cText());
-        btnQrScanner.setOnClickListener(v -> openQrScannerDialog());
-
-        btnVoiceCtrl = makeBarButton("🎙", 15f, cText());
-        btnVoiceCtrl.setOnClickListener(v -> triggerTapVoiceCommand());
-
         btnTabsBadge = makeBarButton("1", 12, cText());
         btnTabsBadge.setOnClickListener(v -> showTabSwitcherDialog());
 
@@ -2132,7 +2094,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if ("url".equals(id)) return 156;
         if (id.startsWith("flex_spacer_")) return 28;
         if (id.startsWith("spacer_")) return 34;
-        if ("ip_whois".equals(id) || "translate".equals(id) || "legacy_chromium".equals(id) || "qr_scanner".equals(id) || "voice_control".equals(id)) return 39;
+        if ("ip_whois".equals(id) || "translate".equals(id) || "legacy_chromium".equals(id)) return 39;
         return 35;
     }
 
@@ -2252,16 +2214,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
             lp.setMargins(dp(2), 0, dp(3), 0);
             targetRow.addView(btnLegacyChromium, lp);
-        } else if ("qr_scanner".equals(id)) {
-            detachFromParentSafe(btnQrScanner);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
-            lp.setMargins(dp(2), 0, dp(3), 0);
-            targetRow.addView(btnQrScanner, lp);
-        } else if ("voice_control".equals(id)) {
-            detachFromParentSafe(btnVoiceCtrl);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
-            lp.setMargins(dp(2), 0, dp(3), 0);
-            targetRow.addView(btnVoiceCtrl, lp);
         } else if ("picker".equals(id)) {
             detachFromParentSafe(btnPicker);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(32), dp(34));
@@ -4685,7 +4637,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         pageCoverView.bringToFront();
         pageCoverView.setVisibility(View.VISIBLE);
 
-        long maxWaitMs = (TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 650L : 220L;
+        long maxWaitMs = (TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 1800L : 450L;
         hideCoverRunnable = () -> {
             if (pageCoverView != null) pageCoverView.setVisibility(View.GONE);
             hideCoverRunnable = null;
@@ -5536,7 +5488,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     }
                     tab.isReloading = false;
                     if (tab == getCurrentTab()) {
-                        long finishHideDelay = isSiteForceDark(finHost) ? 45L : 20L;
+                        long finishHideDelay = isSiteForceDark(finHost) ? 220L : 60L;
                         hidePageDarkCover(finishHideDelay);
                     }
                     if (extIpWhoisEnabled && !TextUtils.isEmpty(finHost) && toolbarOrder.contains("ip_whois")) {
@@ -5553,7 +5505,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         && !BUILTIN_HOME_URL.equals(safeUrl)) {
                     translateTabUrl(tab, safeUrl);
                 }
-
 
                 saveSessionState();
                 if (tab == getCurrentTab()) updateBottomBarUi();
@@ -5781,7 +5732,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void closeTab(int index) {
         if (index < 0 || index >= tabs.size()) return;
         BrowserTab removed = tabs.remove(index);
-        cancelAutoReloadForTab(removed);
         pushClosedTab(removed);
 
         if (removed.webView != null) {
@@ -5833,7 +5783,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private void closeAllTabs() {
         for (BrowserTab r : tabs) {
-            cancelAutoReloadForTab(r);
             if (!r.incognito && !BUILTIN_HOME_URL.equals(r.url)) {
                 pushClosedTab(r);
             }
@@ -6001,14 +5950,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             btnLegacyChromium.setTextColor(leg ? cMint() : cText());
             btnLegacyChromium.setAlpha(leg ? 1.0f : 0.72f);
             btnLegacyChromium.setBackground(pillBg(cSurfaceAlt(), leg ? cMint() : cBorder(), 1, 11));
-        }
-        if (btnQrScanner != null && btnQrScanner.getParent() != null) {
-            btnQrScanner.setTextColor(cText());
-            btnQrScanner.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
-        }
-        if (btnVoiceCtrl != null && btnVoiceCtrl.getParent() != null) {
-            btnVoiceCtrl.setTextColor(cMint());
-            btnVoiceCtrl.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
         }
         if (btnFullScreen != null && btnFullScreen.getParent() != null) {
             btnFullScreen.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
@@ -8388,12 +8329,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             case "onehand": return "◱ One Hand mode";
             case "picker": return "⌖ Element Picker";
             case "legacy_chromium": return "Cr Legacy Chromium (tab)";
-            case "qr_scanner": return "⊞ QR Scanner";
-            case "qr_generator": return "▣ QR Code (URL)";
-            case "full_screenshot": return "📸 Full-Page Screenshot";
-            case "auto_reload": return "↻ Auto-Reload tab";
-            case "cookie_inspector": return "🍪 Cookies & Storage";
-            case "voice_control": return "🎙 Voice Control (tap)";
             case "timer": return "⏱ Voice Timer";
             case "ip_whois": return "🌐 Country Flag / IP Whois";
             case "clear_urls": return "✂ ClearURLs";
@@ -10444,1061 +10379,6 @@ JSONArray tbArr = new JSONArray();
         pm.print(jobName, adapter, new PrintAttributes.Builder().build());
     }
 
-    // =========================================================================
-    // FEATURE #3: FULL-PAGE SCROLLING SCREENSHOT
-    // =========================================================================
-    private void captureFullPageScreenshot() {
-        BrowserTab tab = getCurrentTab();
-        if (tab == null || tab.webView == null) return;
-        final HudWebView wv = tab.webView;
-        final int w = wv.getWidth();
-        if (w <= 0) return;
-
-        @SuppressWarnings("deprecation")
-        float scale = wv.getScale();
-        if (scale <= 0.1f) scale = getResources().getDisplayMetrics().density;
-        int rawContentH = (int) Math.ceil(wv.getContentHeight() * scale);
-        final int fullH = Math.max(wv.getHeight(), Math.min(rawContentH, 16000));
-        final int savedScrollX = wv.getScrollX();
-        final int savedScrollY = wv.getScrollY();
-
-        Toast.makeText(this, "Snimam cijelu stranicu (" + w + "×" + fullH + ")...", Toast.LENGTH_SHORT).show();
-
-        try {
-            final Bitmap bmp = Bitmap.createBitmap(w, fullH, Bitmap.Config.ARGB_8888);
-            final android.graphics.Canvas canvas = new android.graphics.Canvas(bmp);
-            canvas.drawColor(cBg());
-
-            final int pageStep = Math.max(200, wv.getHeight());
-            final int[] curY = new int[]{0};
-
-            Runnable stepCapture = new Runnable() {
-                @Override
-                public void run() {
-                    if (isFinishing() || isDestroyed() || tab.webView != wv) {
-                        try { bmp.recycle(); } catch (Exception ignored) {}
-                        return;
-                    }
-                    int y = curY[0];
-                    if (y < fullH) {
-                        wv.scrollTo(savedScrollX, y);
-                        uiHandler.postDelayed(() -> {
-                            int actualY = wv.getScrollY();
-                            canvas.save();
-                            canvas.translate(0, actualY);
-                            wv.draw(canvas);
-                            canvas.restore();
-                            if (actualY + pageStep >= fullH || (y > 0 && actualY == 0)) {
-                                curY[0] = fullH;
-                            } else {
-                                curY[0] = actualY + pageStep;
-                            }
-                            run();
-                        }, 110L);
-                    } else {
-                        wv.scrollTo(savedScrollX, savedScrollY);
-                        saveFullPageScreenshotBitmap(bmp, tab.title, tab.url);
-                    }
-                }
-            };
-            stepCapture.run();
-        } catch (OutOfMemoryError oom) {
-            Toast.makeText(this, "Stranica je prevelika za jednu sliku", Toast.LENGTH_LONG).show();
-        } catch (Exception e) {
-            Toast.makeText(this, "Greška pri snimanju stranice", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void saveFullPageScreenshotBitmap(final Bitmap bmp, final String rawTitle, final String pageUrl) {
-        bgExecutor.execute(() -> {
-            String safeBase = (TextUtils.isEmpty(rawTitle) ? "Screenshot" : rawTitle).replaceAll("[^a-zA-Z0-9._-]", "_");
-            if (safeBase.length() > 36) safeBase = safeBase.substring(0, 36);
-            final String fileName = safeBase + "_" + System.currentTimeMillis() + ".png";
-            Uri savedUri = null;
-            String savedPath = "";
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    ContentValues cv = new ContentValues();
-                    cv.put(MediaStore.Images.Media.DISPLAY_NAME, fileName);
-                    cv.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
-                    cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/HudBrowser");
-                    ContentResolver cr = getContentResolver();
-                    savedUri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
-                    if (savedUri != null) {
-                        try (OutputStream os = cr.openOutputStream(savedUri)) {
-                            if (os != null) bmp.compress(Bitmap.CompressFormat.PNG, 95, os);
-                        }
-                    }
-                } else {
-                    File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "HudBrowser");
-                    if (!dir.exists()) dir.mkdirs();
-                    File out = new File(dir, fileName);
-                    try (FileOutputStream fos = new FileOutputStream(out)) {
-                        bmp.compress(Bitmap.CompressFormat.PNG, 95, fos);
-                    }
-                    savedPath = out.getAbsolutePath();
-                    savedUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", out);
-                }
-            } catch (Exception ignored) {
-            } finally {
-                try { bmp.recycle(); } catch (Exception ignored) {}
-            }
-
-            final Uri finalUri = savedUri;
-            final String finalPath = savedPath;
-            if (finalUri != null) {
-                recordDownloadEntry(fileName, pageUrl, "image/png", -1L, finalUri.toString(), finalPath);
-            }
-            runOnUiThread(() -> {
-                if (finalUri == null) {
-                    Toast.makeText(this, "Spremanje snimke nije uspjelo", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                new AlertDialog.Builder(this)
-                        .setTitle("✓ Snimka cijele stranice spremljena")
-                        .setMessage(fileName)
-                        .setPositiveButton("Otvori", (d, w) -> {
-                            try {
-                                Intent vInt = new Intent(Intent.ACTION_VIEW);
-                                vInt.setDataAndType(finalUri, "image/png");
-                                vInt.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                startActivity(Intent.createChooser(vInt, "Otvori snimku..."));
-                            } catch (Exception ignored) {}
-                        })
-                        .setNeutralButton("Podijeli", (d, w) -> {
-                            try {
-                                Intent sInt = new Intent(Intent.ACTION_SEND);
-                                sInt.setType("image/png");
-                                sInt.putExtra(Intent.EXTRA_STREAM, finalUri);
-                                sInt.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                startActivity(Intent.createChooser(sInt, "Podijeli snimku..."));
-                            } catch (Exception ignored) {}
-                        })
-                        .setNegativeButton("Zatvori", null)
-                        .show();
-            });
-        });
-    }
-
-    // =========================================================================
-    // FEATURE #4: QR SCANNER & PURE-JAVA QR GENERATOR
-    // =========================================================================
-    private void openQrScannerDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(bottomSheetBg());
-        box.setPadding(dp(16), dp(14), dp(16), dp(14));
-
-        TextView title = new TextView(this);
-        title.setText("⊞ QR Skener");
-        title.setTextColor(cMint());
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
-        title.setPadding(0, 0, 0, dp(4));
-        box.addView(title);
-
-        TextView sub = new TextView(this);
-        sub.setText("Skeniraj QR kod kamerom ili odaberi sliku s QR kodom iz galerije.");
-        sub.setTextColor(cMuted());
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        sub.setPadding(0, 0, 0, dp(10));
-        box.addView(sub);
-
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
-
-        addMenuActionRow(box, "📷   Skeniraj kamerom", cMint(), v -> {
-            dialog.dismiss();
-            try {
-                Intent zxingInt = new Intent("com.google.zxing.client.android.SCAN");
-                zxingInt.putExtra("SCAN_MODE", "QR_CODE_MODE");
-                if (zxingInt.resolveActivity(getPackageManager()) != null) {
-                    qrScanImageLauncher.launch(zxingInt);
-                    return;
-                }
-            } catch (Exception ignored) {}
-            try {
-                Intent camInt = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-                qrScanImageLauncher.launch(camInt);
-            } catch (Exception e) {
-                Toast.makeText(this, "Kamera nije dostupna", Toast.LENGTH_SHORT).show();
-            }
-        });
-
-        addMenuActionRow(box, "🖼   Odaberi sliku QR koda iz galerije", cSys(), v -> {
-            dialog.dismiss();
-            try {
-                Intent pickInt = new Intent(Intent.ACTION_GET_CONTENT);
-                pickInt.setType("image/*");
-                pickInt.addCategory(Intent.CATEGORY_OPENABLE);
-                qrScanImageLauncher.launch(pickInt);
-            } catch (Exception e) {
-                Toast.makeText(this, "Otvaranje galerije nije uspjelo", Toast.LENGTH_SHORT).show();
-            }
-        });
-
-        Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
-        btnClose.setOnClickListener(v -> dialog.dismiss());
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-        cLp.setMargins(0, dp(8), 0, 0);
-        box.addView(btnClose, cLp);
-
-        dialog.show();
-        styleBottomSheetDialog(dialog);
-    }
-
-    private void decodeQrFromImageUri(final Uri imgUri) {
-        if (imgUri == null) return;
-        bgExecutor.execute(() -> {
-            try (InputStream is = getContentResolver().openInputStream(imgUri)) {
-                Bitmap bmp = BitmapFactory.decodeStream(is);
-                if (bmp != null) {
-                    runOnUiThread(() -> decodeQrFromBitmap(bmp));
-                } else {
-                    runOnUiThread(() -> Toast.makeText(this, "Slika se ne može učitati", Toast.LENGTH_SHORT).show());
-                }
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Greška čitanja slike", Toast.LENGTH_SHORT).show());
-            }
-        });
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private void decodeQrFromBitmap(final Bitmap rawBmp) {
-        if (rawBmp == null) return;
-        int maxDim = 900;
-        Bitmap scaled = rawBmp;
-        if (rawBmp.getWidth() > maxDim || rawBmp.getHeight() > maxDim) {
-            float ratio = Math.min((float) maxDim / rawBmp.getWidth(), (float) maxDim / rawBmp.getHeight());
-            scaled = Bitmap.createScaledBitmap(rawBmp, Math.max(1, Math.round(rawBmp.getWidth() * ratio)), Math.max(1, Math.round(rawBmp.getHeight() * ratio)), true);
-        }
-        java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
-        scaled.compress(Bitmap.CompressFormat.PNG, 95, baos);
-        final String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
-
-        final WebView decoderWv = new WebView(this);
-        decoderWv.getSettings().setJavaScriptEnabled(true);
-        final String html =
-                "<!doctype html><html><body><img id='qrimg' src='data:image/png;base64," + b64 + "'/>" +
-                "<script>" +
-                "window.__decodeQr = async function(){" +
-                "  try {" +
-                "    var img = document.getElementById('qrimg');" +
-                "    if (!img.complete) await new Promise(r => img.onload = r);" +
-                "    if ('BarcodeDetector' in window) {" +
-                "      var det = new BarcodeDetector({formats:['qr_code']});" +
-                "      var res = await det.detect(img);" +
-                "      if (res && res.length > 0 && res[0].rawValue) return res[0].rawValue;" +
-                "    }" +
-                "  } catch(e) {}" +
-                "  return '';" +
-                "};" +
-                "</script></body></html>";
-        decoderWv.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                decoderWv.evaluateJavascript("window.__decodeQr().then(v => window.__qrOut = v);", val -> {
-                    uiHandler.postDelayed(() -> {
-                        decoderWv.evaluateJavascript("window.__qrOut || ''", resVal -> {
-                            String decoded = "";
-                            try {
-                                if (resVal != null && !"null".equals(resVal)) {
-                                    decoded = new JSONArray("[" + resVal + "]").getString(0).trim();
-                                }
-                            } catch (Exception ignored) {}
-                            try { decoderWv.destroy(); } catch (Exception ignored) {}
-                            if (!TextUtils.isEmpty(decoded)) {
-                                handleDecodedQrResult(decoded);
-                            } else {
-                                Toast.makeText(MainActivity.this, "QR kod nije pronađen na slici", Toast.LENGTH_LONG).show();
-                            }
-                        });
-                    }, 350L);
-                });
-            }
-        });
-        decoderWv.loadDataWithBaseURL("https://localhost/", html, "text/html", "utf-8", null);
-    }
-
-    private void handleDecodedQrResult(final String text) {
-        if (TextUtils.isEmpty(text)) return;
-        if (executeVoiceCommandIfMatched(text)) return;
-        final boolean looksUrl = text.startsWith("http://") || text.startsWith("https://") || (!text.contains(" ") && text.contains("."));
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle("✓ Skenirani QR kod")
-                .setMessage(text)
-                .setNeutralButton("Kopiraj", (d, w) -> {
-                    copyToClipboard("QR", text);
-                    Toast.makeText(this, "Kopirano u međuspremnik", Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("Zatvori", null);
-        if (looksUrl) {
-            b.setPositiveButton("Otvori", (d, w) -> navigateCurrentTab(text));
-        }
-        b.show();
-    }
-
-    private void showQrCodeGeneratorDialog() {
-        BrowserTab tab = getCurrentTab();
-        String initialUrl = (tab != null && !TextUtils.isEmpty(tab.url) && !BUILTIN_HOME_URL.equals(tab.url))
-                ? tab.url : "https://www.google.com";
-
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(bottomSheetBg());
-        box.setPadding(dp(16), dp(14), dp(16), dp(14));
-
-        TextView title = new TextView(this);
-        title.setText("▣ QR Kod Generator");
-        title.setTextColor(cMint());
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
-        title.setPadding(0, 0, 0, dp(8));
-        box.addView(title);
-
-        EditText etUrl = styledDialogInput("Unesi URL ili tekst...", initialUrl, false);
-        box.addView(etUrl, marginBottom(dp(10)));
-
-        final ImageView qrImg = new ImageView(this);
-        qrImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        qrImg.setBackgroundColor(Color.WHITE);
-        qrImg.setPadding(dp(10), dp(10), dp(10), dp(10));
-        LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(dp(220), dp(220));
-        imgLp.gravity = Gravity.CENTER_HORIZONTAL;
-        imgLp.bottomMargin = dp(10);
-        box.addView(qrImg, imgLp);
-
-        final Bitmap[] currentQrBmp = new Bitmap[1];
-        Runnable updateQr = () -> {
-            String txt = etUrl.getText() != null ? etUrl.getText().toString().trim() : "";
-            if (TextUtils.isEmpty(txt)) txt = "https://";
-            Bitmap b = generateQrBitmapPureJava(txt, 512);
-            currentQrBmp[0] = b;
-            qrImg.setImageBitmap(b);
-        };
-        updateQr.run();
-
-        etUrl.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) { updateQr.run(); }
-        });
-
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
-
-        LinearLayout btns = new LinearLayout(this);
-        btns.setOrientation(LinearLayout.HORIZONTAL);
-
-        Button btnShare = makePillActionButton("Podijeli QR", cMint(), Color.BLACK);
-        btnShare.setOnClickListener(v -> {
-            if (currentQrBmp[0] == null) return;
-            try {
-                File dir = new File(getCacheDir(), "shared_images");
-                if (!dir.exists()) dir.mkdirs();
-                File f = new File(dir, "qr_" + System.currentTimeMillis() + ".png");
-                try (FileOutputStream fos = new FileOutputStream(f)) {
-                    currentQrBmp[0].compress(Bitmap.CompressFormat.PNG, 100, fos);
-                }
-                Uri u = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", f);
-                Intent sh = new Intent(Intent.ACTION_SEND);
-                sh.setType("image/png");
-                sh.putExtra(Intent.EXTRA_STREAM, u);
-                sh.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(Intent.createChooser(sh, "Podijeli QR kod..."));
-            } catch (Exception ignored) {}
-        });
-        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        sLp.setMargins(0, 0, dp(6), 0);
-        btns.addView(btnShare, sLp);
-
-        Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
-        btnClose.setOnClickListener(v -> dialog.dismiss());
-        btns.addView(btnClose, new LinearLayout.LayoutParams(0, dp(38), 1f));
-
-        box.addView(btns);
-        dialog.show();
-        styleBottomSheetDialog(dialog);
-    }
-
-    // Pure-Java QR Code Matrix Encoder (Version 1-10, Error Correction L, Byte Mode)
-    private Bitmap generateQrBitmapPureJava(String text, int sizePx) {
-        byte[] data = text.getBytes(StandardCharsets.UTF_8);
-        int[] capBytes = {0, 17, 32, 53, 78, 106, 134, 154, 192, 230, 271};
-        int[] ecBytes =  {0,  7, 10, 15, 20,  26,  18,  20,  24,  30,  18};
-        int[] numBlocks ={0,  1,  1,  1,  1,   1,   2,   2,   2,   2,   4};
-        int ver = 1;
-        while (ver < 10 && data.length > capBytes[ver]) ver++;
-        if (data.length > capBytes[ver]) {
-            byte[] trunc = new byte[capBytes[ver]];
-            System.arraycopy(data, 0, trunc, 0, trunc.length);
-            data = trunc;
-        }
-        int dim = 17 + ver * 4;
-        int[][] modules = new int[dim][dim]; // 0=unset, 1=white, 2=black
-        boolean[][] isFunc = new boolean[dim][dim];
-
-        // Finder patterns + separators
-        int[][] finders = {{0, 0}, {dim - 7, 0}, {0, dim - 7}};
-        for (int[] f : finders) {
-            for (int dy = -1; dy <= 7; dy++) {
-                for (int dx = -1; dx <= 7; dx++) {
-                    int x = f[0] + dx, y = f[1] + dy;
-                    if (x < 0 || y < 0 || x >= dim || y >= dim) continue;
-                    boolean black = (dx >= 0 && dx <= 6 && dy >= 0 && dy <= 6) &&
-                            (dx == 0 || dx == 6 || dy == 0 || dy == 6 || (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4));
-                    modules[y][x] = black ? 2 : 1;
-                    isFunc[y][x] = true;
-                }
-            }
-        }
-        // Timing patterns
-        for (int i = 8; i < dim - 8; i++) {
-            modules[6][i] = (i % 2 == 0) ? 2 : 1;
-            isFunc[6][i] = true;
-            modules[i][6] = (i % 2 == 0) ? 2 : 1;
-            isFunc[i][6] = true;
-        }
-        // Alignment pattern for ver >= 2
-        if (ver >= 2) {
-            int pos = dim - 7;
-            for (int dy = -2; dy <= 2; dy++) {
-                for (int dx = -2; dx <= 2; dx++) {
-                    int x = pos + dx, y = pos + dy;
-                    boolean black = Math.max(Math.abs(dx), Math.abs(dy)) != 1;
-                    modules[y][x] = black ? 2 : 1;
-                    isFunc[y][x] = true;
-                }
-            }
-        }
-        // Reserve format info + dark module
-        for (int i = 0; i < 9; i++) {
-            if (i != 6) {
-                isFunc[8][i] = true;
-                isFunc[i][8] = true;
-            }
-        }
-        for (int i = 0; i < 8; i++) {
-            isFunc[8][dim - 1 - i] = true;
-            isFunc[dim - 1 - i][8] = true;
-        }
-        modules[dim - 8][8] = 2;
-        isFunc[dim - 8][8] = true;
-
-        // Build data codewords (Byte mode 0100 + 8-bit length)
-        int totalDataCw = capBytes[ver] + 2;
-        int[] bits = new int[totalDataCw * 8];
-        int bp = 0;
-        int[] header = {0, 1, 0, 0};
-        for (int b : header) bits[bp++] = b;
-        for (int i = 7; i >= 0; i--) bits[bp++] = (data.length >> i) & 1;
-        for (byte by : data) {
-            for (int i = 7; i >= 0; i--) bits[bp++] = (by >> i) & 1;
-        }
-        for (int i = 0; i < 4 && bp < bits.length; i++) bits[bp++] = 0;
-        while (bp % 8 != 0 && bp < bits.length) bits[bp++] = 0;
-        int padIdx = 0;
-        while (bp < bits.length) {
-            int padByte = (padIdx++ % 2 == 0) ? 0xEC : 0x11;
-            for (int i = 7; i >= 0; i--) bits[bp++] = (padByte >> i) & 1;
-        }
-        int[] dataCw = new int[totalDataCw];
-        for (int i = 0; i < totalDataCw; i++) {
-            int v = 0;
-            for (int b = 0; b < 8; b++) v = (v << 1) | bits[i * 8 + b];
-            dataCw[i] = v;
-        }
-
-        // Reed-Solomon EC per block
-        int blocks = numBlocks[ver];
-        int ecLen = ecBytes[ver];
-        int shortBlockDataLen = totalDataCw / blocks;
-        int longBlocks = totalDataCw % blocks;
-        int[][] dataBlocks = new int[blocks][];
-        int[][] ecBlocks = new int[blocks][];
-        int offset = 0;
-        int[] genPoly = qrReedSolomonGenPoly(ecLen);
-        for (int b = 0; b < blocks; b++) {
-            int bLen = shortBlockDataLen + (b >= blocks - longBlocks ? 1 : 0);
-            dataBlocks[b] = new int[bLen];
-            System.arraycopy(dataCw, offset, dataBlocks[b], 0, bLen);
-            offset += bLen;
-            ecBlocks[b] = qrReedSolomonRemainder(dataBlocks[b], genPoly);
-        }
-
-        // Interleave data & EC codewords
-        List<Integer> allCw = new ArrayList<>();
-        int maxDataLen = shortBlockDataLen + (longBlocks > 0 ? 1 : 0);
-        for (int i = 0; i < maxDataLen; i++) {
-            for (int b = 0; b < blocks; b++) {
-                if (i < dataBlocks[b].length) allCw.add(dataBlocks[b][i]);
-            }
-        }
-        for (int i = 0; i < ecLen; i++) {
-            for (int b = 0; b < blocks; b++) {
-                allCw.add(ecBlocks[b][i]);
-            }
-        }
-
-        // Zigzag bit placement + Mask 0 ((x + y) % 2 == 0)
-        int bitIdx = 0;
-        int totalBits = allCw.size() * 8;
-        boolean upward = true;
-        for (int right = dim - 1; right >= 1; right -= 2) {
-            if (right == 6) right = 5;
-            for (int vert = 0; vert < dim; vert++) {
-                int y = upward ? (dim - 1 - vert) : vert;
-                for (int dx = 0; dx < 2; dx++) {
-                    int x = right - dx;
-                    if (isFunc[y][x]) continue;
-                    int bit = 0;
-                    if (bitIdx < totalBits) {
-                        bit = (allCw.get(bitIdx >> 3) >> (7 - (bitIdx & 7))) & 1;
-                        bitIdx++;
-                    }
-                    if (((x + y) & 1) == 0) bit ^= 1;
-                    modules[y][x] = (bit == 1) ? 2 : 1;
-                }
-            }
-            upward = !upward;
-        }
-
-        // Format info for ECL=L (01), Mask=0 (000) -> 0x77C4
-        int fmt = 0x77C4;
-        for (int i = 0; i <= 5; i++) modules[8][i] = ((fmt >> i) & 1) == 1 ? 2 : 1;
-        modules[8][7] = ((fmt >> 6) & 1) == 1 ? 2 : 1;
-        modules[8][8] = ((fmt >> 7) & 1) == 1 ? 2 : 1;
-        modules[7][8] = ((fmt >> 8) & 1) == 1 ? 2 : 1;
-        for (int i = 9; i < 15; i++) modules[14 - i][8] = ((fmt >> i) & 1) == 1 ? 2 : 1;
-        for (int i = 0; i < 8; i++) modules[dim - 1 - i][8] = ((fmt >> i) & 1) == 1 ? 2 : 1;
-        for (int i = 8; i < 15; i++) modules[8][dim - 15 + i] = ((fmt >> i) & 1) == 1 ? 2 : 1;
-
-        int quiet = 2;
-        int totalMod = dim + quiet * 2;
-        int scale = Math.max(4, sizePx / totalMod);
-        int outSize = totalMod * scale;
-        Bitmap bmp = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888);
-        bmp.eraseColor(Color.WHITE);
-        for (int y = 0; y < dim; y++) {
-            for (int x = 0; x < dim; x++) {
-                if (modules[y][x] == 2) {
-                    int px0 = (x + quiet) * scale;
-                    int py0 = (y + quiet) * scale;
-                    for (int py = py0; py < py0 + scale; py++) {
-                        for (int px = px0; px < px0 + scale; px++) {
-                            bmp.setPixel(px, py, Color.BLACK);
-                        }
-                    }
-                }
-            }
-        }
-        return bmp;
-    }
-
-    private int qrGfMul(int x, int y) {
-        int z = 0;
-        for (int i = 7; i >= 0; i--) {
-            z = (z << 1) ^ ((z >> 7) * 0x11D);
-            z ^= ((y >> i) & 1) * x;
-        }
-        return z;
-    }
-
-    private int[] qrReedSolomonGenPoly(int degree) {
-        int[] res = new int[degree];
-        res[degree - 1] = 1;
-        int root = 1;
-        for (int i = 0; i < degree; i++) {
-            for (int j = 0; j < degree; j++) {
-                res[j] = qrGfMul(res[j], root);
-                if (j + 1 < degree) res[j] ^= res[j + 1];
-            }
-            root = qrGfMul(root, 0x02);
-        }
-        return res;
-    }
-
-    private int[] qrReedSolomonRemainder(int[] data, int[] gen) {
-        int[] rem = new int[gen.length];
-        for (int b : data) {
-            int factor = b ^ rem[0];
-            System.arraycopy(rem, 1, rem, 0, rem.length - 1);
-            rem[rem.length - 1] = 0;
-            for (int i = 0; i < gen.length; i++) {
-                rem[i] ^= qrGfMul(gen[i], factor);
-            }
-        }
-        return rem;
-    }
-
-    // =========================================================================
-    // FEATURE #7: AUTO-RELOAD ACTIVE TAB AT INTERVALS
-    // =========================================================================
-    private void cancelAutoReloadForTab(BrowserTab tab) {
-        if (tab == null) return;
-        tab.autoReloadIntervalSec = 0;
-        tab.autoReloadNextFireMs = 0L;
-        if (tab.autoReloadRunnable != null) {
-            uiHandler.removeCallbacks(tab.autoReloadRunnable);
-            tab.autoReloadRunnable = null;
-        }
-    }
-
-    private int getAutoReloadRemainingSec(BrowserTab tab) {
-        if (tab == null || tab.autoReloadIntervalSec <= 0 || tab.autoReloadNextFireMs <= 0L) return 0;
-        long remMs = tab.autoReloadNextFireMs - System.currentTimeMillis();
-        return Math.max(0, (int) ((remMs + 999L) / 1000L));
-    }
-
-    private void setAutoReloadForTab(final BrowserTab tab, final int intervalSec) {
-        if (tab == null) return;
-        cancelAutoReloadForTab(tab);
-        if (intervalSec <= 0) {
-            Toast.makeText(this, "Auto-Reload OFF", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        tab.autoReloadIntervalSec = intervalSec;
-        tab.autoReloadNextFireMs = System.currentTimeMillis() + (intervalSec * 1000L);
-        tab.autoReloadRunnable = new Runnable() {
-            @Override
-            public void run() {
-                if (isFinishing() || isDestroyed() || !tabs.contains(tab) || tab.autoReloadIntervalSec <= 0) {
-                    return;
-                }
-                if (tab.webView != null && !TextUtils.isEmpty(tab.url) && !BUILTIN_HOME_URL.equals(tab.url)) {
-                    tab.isReloading = true;
-                    tab.webView.reload();
-                }
-                tab.autoReloadNextFireMs = System.currentTimeMillis() + (tab.autoReloadIntervalSec * 1000L);
-                uiHandler.postDelayed(this, tab.autoReloadIntervalSec * 1000L);
-            }
-        };
-        uiHandler.postDelayed(tab.autoReloadRunnable, intervalSec * 1000L);
-        Toast.makeText(this, "↻ Auto-Reload: " + intervalSec + " s (sljedeće za " + intervalSec + " s)", Toast.LENGTH_SHORT).show();
-    }
-
-    private void showAutoReloadDialog(final BrowserTab tab) {
-        if (tab == null) return;
-        int remSec = getAutoReloadRemainingSec(tab);
-        String titleStr = tab.autoReloadIntervalSec > 0
-                ? ("↻ Auto-Reload (preostalo: " + remSec + " s)")
-                : "↻ Auto-Reload aktivne kartice";
-        final String[] labels = new String[]{
-                "Isključeno (Off)",
-                "Svakih 15 sekundi",
-                "Svakih 30 sekundi",
-                "Svaku 1 minutu (60 s)",
-                "Svake 2 minute (120 s)",
-                "Svakih 5 minuta (300 s)"
-        };
-        final int[] secs = new int[]{0, 15, 30, 60, 120, 300};
-        int checkedIdx = 0;
-        for (int i = 0; i < secs.length; i++) {
-            if (secs[i] == tab.autoReloadIntervalSec) checkedIdx = i;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(titleStr)
-                .setSingleChoiceItems(labels, checkedIdx, (d, which) -> {
-                    d.dismiss();
-                    setAutoReloadForTab(tab, secs[which]);
-                })
-                .setNegativeButton("Zatvori", null)
-                .show();
-    }
-
-    // =========================================================================
-    // FEATURE #8: AUTO-RSS FEED DISCOVERY ON CURRENT PAGE
-    // =========================================================================
-    private void discoverAndAddPageRssFeeds() {
-        BrowserTab tab = getCurrentTab();
-        if (tab == null || tab.webView == null || TextUtils.isEmpty(tab.url) || BUILTIN_HOME_URL.equals(tab.url)) {
-            Toast.makeText(this, "Otvori web portal za otkrivanje RSS feeda", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String jsDiscover =
-                "(function(){" +
-                "  var out = []; var seen = {};" +
-                "  function pushFeed(u, t){" +
-                "    if(!u) return;" +
-                "    try { u = new URL(u, location.href).href; } catch(e){}" +
-                "    if(seen[u]) return; seen[u] = 1;" +
-                "    out.push({url: u, title: (t || document.title || u).trim()});" +
-                "  }" +
-                "  document.querySelectorAll('link[rel~=\"alternate\"][type*=\"rss\"], link[rel~=\"alternate\"][type*=\"atom\"], link[rel~=\"alternate\"][type*=\"xml\"]').forEach(function(l){" +
-                "    pushFeed(l.getAttribute('href'), l.getAttribute('title') || document.title);" +
-                "  });" +
-                "  document.querySelectorAll('a[href]').forEach(function(a){" +
-                "    var h = a.getAttribute('href') || '';" +
-                "    if(/(\\\\/rss\\b|\\\\/feed\\b|\\\\.rss$|\\\\.xml$|atom\\\\.xml)/i.test(h) && out.length < 12){" +
-                "      pushFeed(h, a.innerText || a.getAttribute('title') || h);" +
-                "    }" +
-                "  });" +
-                "  return JSON.stringify(out);" +
-                "})();";
-
-        tab.webView.evaluateJavascript(jsDiscover, val -> {
-            JSONArray found = new JSONArray();
-            try {
-                if (val != null && !"null".equals(val)) {
-                    String decoded = new JSONArray("[" + val + "]").getString(0);
-                    found = new JSONArray(decoded);
-                }
-            } catch (Exception ignored) {}
-
-            if (found.length() == 0) {
-                Toast.makeText(this, "Nije pronađen RSS feed na ovoj stranici", Toast.LENGTH_SHORT).show();
-                return;
-            }
-
-            LinearLayout box = new LinearLayout(this);
-            box.setOrientation(LinearLayout.VERTICAL);
-            box.setBackground(bottomSheetBg());
-            box.setPadding(dp(14), dp(14), dp(14), dp(14));
-
-            TextView hdr = new TextView(this);
-            hdr.setText("◉ OTKRIVENI RSS FEEDOVI (" + found.length() + ")");
-            hdr.setTextColor(cMint());
-            hdr.setTypeface(Typeface.DEFAULT_BOLD);
-            hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            hdr.setPadding(0, 0, 0, dp(8));
-            box.addView(hdr);
-
-            AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
-            ScrollView scroll = new ScrollView(this);
-            LinearLayout list = new LinearLayout(this);
-            list.setOrientation(LinearLayout.VERTICAL);
-
-            JSONArray existingSources = getRssSourcesArray();
-            Set<String> existingSet = new HashSet<>();
-            for (int i = 0; i < existingSources.length(); i++) {
-                JSONObject eo = existingSources.optJSONObject(i);
-                if (eo != null) existingSet.add(eo.optString("url", ""));
-            }
-
-            for (int i = 0; i < found.length(); i++) {
-                JSONObject fo = found.optJSONObject(i);
-                if (fo == null) continue;
-                final String fUrl = fo.optString("url", "");
-                final String fTitle = fo.optString("title", extractHost(fUrl));
-                final boolean already = existingSet.contains(fUrl);
-
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(10), dp(8), dp(8), dp(8));
-                row.setBackground(pillBg(cBg(), cBorder(), 1, 10));
-
-                LinearLayout info = new LinearLayout(this);
-                info.setOrientation(LinearLayout.VERTICAL);
-                TextView tvT = new TextView(this);
-                tvT.setText(fTitle);
-                tvT.setTextColor(cText());
-                tvT.setTypeface(Typeface.DEFAULT_BOLD);
-                tvT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-                tvT.setSingleLine(true);
-                tvT.setEllipsize(TextUtils.TruncateAt.END);
-
-                TextView tvU = new TextView(this);
-                tvU.setText(fUrl);
-                tvU.setTextColor(cMuted());
-                tvU.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-                tvU.setSingleLine(true);
-                tvU.setEllipsize(TextUtils.TruncateAt.END);
-
-                info.addView(tvT);
-                info.addView(tvU);
-                row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                TextView addBtn = makeBarButton(already ? "✓ Dodano" : "+ Dodaj", 11f, already ? cMuted() : Color.BLACK);
-                addBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
-                addBtn.setBackground(pillBg(already ? cSurfaceAlt() : cMint(), cBorder(), 1, 10));
-                if (!already) {
-                    addBtn.setOnClickListener(v -> {
-                        try {
-                            JSONArray cur = getRssSourcesArray();
-                            JSONObject item = new JSONObject();
-                            item.put("id", UUID.randomUUID().toString());
-                            item.put("name", TextUtils.isEmpty(fTitle) ? extractHost(fUrl) : fTitle);
-                            item.put("url", fUrl);
-                            cur.put(item);
-                            saveRssSourcesArray(cur);
-                            showHomeNewsFeed = true;
-                            prefs.edit().putBoolean("show_home_news_feed", true).apply();
-                            refreshHomeNewsAsync(true);
-                            Toast.makeText(this, "✓ RSS dodan u Vijesti", Toast.LENGTH_SHORT).show();
-                            dialog.dismiss();
-                        } catch (Exception ignored) {}
-                    });
-                }
-                row.addView(addBtn);
-                list.addView(row, marginBottom(dp(5)));
-            }
-
-            scroll.addView(list);
-            box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(230)));
-
-            Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
-            btnClose.setOnClickListener(v -> dialog.dismiss());
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-            clp.setMargins(0, dp(8), 0, 0);
-            box.addView(btnClose, clp);
-
-            dialog.show();
-            styleBottomSheetDialog(dialog);
-        });
-    }
-
-    // =========================================================================
-    // FEATURE #10: COOKIE & LOCALSTORAGE INSPECTOR / EDITOR
-    // =========================================================================
-    private void showCookieAndStorageInspectorDialog() {
-        BrowserTab tab = getCurrentTab();
-        if (tab == null || tab.webView == null || TextUtils.isEmpty(tab.url) || BUILTIN_HOME_URL.equals(tab.url)) {
-            Toast.makeText(this, "Otvori web stranicu za pregled kolačića", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        final String pageUrl = tab.url;
-        final String host = extractHost(pageUrl);
-
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(bottomSheetBg());
-        box.setPadding(dp(14), dp(14), dp(14), dp(14));
-
-        TextView hdr = new TextView(this);
-        hdr.setText("🍪 COOKIES & STORAGE: " + host.toUpperCase(Locale.ROOT));
-        hdr.setTextColor(cMint());
-        hdr.setTypeface(Typeface.DEFAULT_BOLD);
-        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        hdr.setPadding(0, 0, 0, dp(8));
-        box.addView(hdr);
-
-        LinearLayout tabRow = new LinearLayout(this);
-        tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        tabRow.setPadding(0, 0, 0, dp(8));
-
-        TextView btnTabCookies = makeBarButton("Cookies", 12.5f, cMint());
-        TextView btnTabStorage = makeBarButton("LocalStorage", 12.5f, cMuted());
-        tabRow.addView(btnTabCookies, new LinearLayout.LayoutParams(0, dp(34), 1f));
-        tabRow.addView(btnTabStorage, new LinearLayout.LayoutParams(0, dp(34), 1f));
-        box.addView(tabRow);
-
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(list);
-        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(260)));
-
-        final Runnable[] renderCookiesHolder = new Runnable[1];
-        final Runnable[] renderStorageHolder = new Runnable[1];
-
-        renderCookiesHolder[0] = () -> {
-            btnTabCookies.setTextColor(cMint());
-            btnTabCookies.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
-            btnTabStorage.setTextColor(cMuted());
-            btnTabStorage.setBackground(null);
-            list.removeAllViews();
-
-            String rawCookie = CookieManager.getInstance().getCookie(pageUrl);
-            if (TextUtils.isEmpty(rawCookie)) {
-                TextView empty = new TextView(this);
-                empty.setText("Nema kolačića za ovu domenu.");
-                empty.setTextColor(cMuted());
-                empty.setPadding(dp(6), dp(16), dp(6), dp(16));
-                list.addView(empty);
-                return;
-            }
-            String[] pairs = rawCookie.split(";");
-            for (String p : pairs) {
-                int eq = p.indexOf('=');
-                if (eq <= 0) continue;
-                final String cName = p.substring(0, eq).trim();
-                final String cVal = p.substring(eq + 1).trim();
-
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(10), dp(7), dp(6), dp(7));
-                row.setBackground(pillBg(cBg(), cBorder(), 1, 10));
-
-                LinearLayout info = new LinearLayout(this);
-                info.setOrientation(LinearLayout.VERTICAL);
-                TextView tvK = new TextView(this);
-                tvK.setText(cName);
-                tvK.setTextColor(cText());
-                tvK.setTypeface(Typeface.DEFAULT_BOLD);
-                tvK.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-                tvK.setSingleLine(true);
-                tvK.setEllipsize(TextUtils.TruncateAt.END);
-
-                TextView tvV = new TextView(this);
-                tvV.setText(cVal);
-                tvV.setTextColor(cMuted());
-                tvV.setTypeface(Typeface.MONOSPACE);
-                tvV.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-                tvV.setMaxLines(2);
-                tvV.setEllipsize(TextUtils.TruncateAt.END);
-
-                info.addView(tvK);
-                info.addView(tvV);
-                row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                TextView editBtn = makeBarButton("✎", 14.5f, cMint());
-                editBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                editBtn.setOnClickListener(v -> {
-                    EditText et = new EditText(this);
-                    et.setText(cVal);
-                    et.setTextColor(cText());
-                    new AlertDialog.Builder(this)
-                            .setTitle("Uredi cookie: " + cName)
-                            .setView(et)
-                            .setPositiveButton("Spremi", (d2, w2) -> {
-                                String nv = et.getText() != null ? et.getText().toString().trim() : "";
-                                CookieManager.getInstance().setCookie(pageUrl, cName + "=" + nv + "; Path=/");
-                                CookieManager.getInstance().flush();
-                                renderCookiesHolder[0].run();
-                            })
-                            .setNegativeButton("Odustani", null)
-                            .show();
-                });
-                LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-                eLp.setMargins(dp(6), 0, 0, 0);
-                row.addView(editBtn, eLp);
-
-                TextView delBtn = makeBarButton("×", 17.5f, cDanger());
-                delBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                delBtn.setOnClickListener(v -> {
-                    CookieManager.getInstance().setCookie(pageUrl, cName + "=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/");
-                    CookieManager.getInstance().setCookie(pageUrl, cName + "=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/; Domain=." + host);
-                    CookieManager.getInstance().flush();
-                    renderCookiesHolder[0].run();
-                });
-                LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-                dLp.setMargins(dp(5), 0, 0, 0);
-                row.addView(delBtn, dLp);
-
-                list.addView(row, marginBottom(dp(5)));
-            }
-        };
-
-        renderStorageHolder[0] = () -> {
-            btnTabStorage.setTextColor(cMint());
-            btnTabStorage.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
-            btnTabCookies.setTextColor(cMuted());
-            btnTabCookies.setBackground(null);
-            list.removeAllViews();
-
-            tab.webView.evaluateJavascript(
-                    "(function(){var a=[];try{for(var i=0;i<localStorage.length&&i<80;i++){var k=localStorage.key(i);a.push({k:k,v:String(localStorage.getItem(k)||'')});}}catch(e){}return JSON.stringify(a);})();",
-                    val -> {
-                        JSONArray arr = new JSONArray();
-                        try {
-                            if (val != null && !"null".equals(val)) {
-                                arr = new JSONArray(new JSONArray("[" + val + "]").getString(0));
-                            }
-                        } catch (Exception ignored) {}
-                        if (arr.length() == 0) {
-                            TextView empty = new TextView(this);
-                            empty.setText("LocalStorage je prazan za ovu stranicu.");
-                            empty.setTextColor(cMuted());
-                            empty.setPadding(dp(6), dp(16), dp(6), dp(16));
-                            list.addView(empty);
-                            return;
-                        }
-                        for (int i = 0; i < arr.length(); i++) {
-                            JSONObject o = arr.optJSONObject(i);
-                            if (o == null) continue;
-                            final String k = o.optString("k", "");
-                            final String vStr = o.optString("v", "");
-
-                            LinearLayout row = new LinearLayout(this);
-                            row.setOrientation(LinearLayout.HORIZONTAL);
-                            row.setGravity(Gravity.CENTER_VERTICAL);
-                            row.setPadding(dp(10), dp(7), dp(6), dp(7));
-                            row.setBackground(pillBg(cBg(), cBorder(), 1, 10));
-
-                            LinearLayout info = new LinearLayout(this);
-                            info.setOrientation(LinearLayout.VERTICAL);
-                            TextView tvK = new TextView(this);
-                            tvK.setText(k);
-                            tvK.setTextColor(cText());
-                            tvK.setTypeface(Typeface.DEFAULT_BOLD);
-                            tvK.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-                            tvK.setSingleLine(true);
-
-                            TextView tvV = new TextView(this);
-                            tvV.setText(vStr);
-                            tvV.setTextColor(cMuted());
-                            tvV.setTypeface(Typeface.MONOSPACE);
-                            tvV.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-                            tvV.setMaxLines(2);
-                            tvV.setEllipsize(TextUtils.TruncateAt.END);
-
-                            info.addView(tvK);
-                            info.addView(tvV);
-                            row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                            TextView editBtn = makeBarButton("✎", 14.5f, cMint());
-                            editBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                            editBtn.setOnClickListener(v -> {
-                                EditText et = new EditText(this);
-                                et.setText(vStr);
-                                et.setTextColor(cText());
-                                new AlertDialog.Builder(this)
-                                        .setTitle("Uredi ključ: " + k)
-                                        .setView(et)
-                                        .setPositiveButton("Spremi", (d2, w2) -> {
-                                            String nv = et.getText() != null ? et.getText().toString() : "";
-                                            tab.webView.evaluateJavascript("try{localStorage.setItem(" + JSONObject.quote(k) + "," + JSONObject.quote(nv) + ");}catch(e){}", r -> renderStorageHolder[0].run());
-                                        })
-                                        .setNegativeButton("Odustani", null)
-                                        .show();
-                            });
-                            LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-                            eLp.setMargins(dp(6), 0, 0, 0);
-                            row.addView(editBtn, eLp);
-
-                            TextView delBtn = makeBarButton("×", 17.5f, cDanger());
-                            delBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                            delBtn.setOnClickListener(v -> {
-                                tab.webView.evaluateJavascript("try{localStorage.removeItem(" + JSONObject.quote(k) + ");}catch(e){}", r -> renderStorageHolder[0].run());
-                            });
-                            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-                            dLp.setMargins(dp(5), 0, 0, 0);
-                            row.addView(delBtn, dLp);
-
-                            list.addView(row, marginBottom(dp(5)));
-                        }
-                    }
-            );
-        };
-
-        btnTabCookies.setOnClickListener(v -> renderCookiesHolder[0].run());
-        btnTabStorage.setOnClickListener(v -> renderStorageHolder[0].run());
-        renderCookiesHolder[0].run();
-
-        LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(LinearLayout.HORIZONTAL);
-        footer.setPadding(0, dp(10), 0, 0);
-
-        Button btnClearAll = makePillActionButton("Obriši sve", cDanger(), Color.WHITE);
-        btnClearAll.setOnClickListener(v -> {
-            dialog.dismiss();
-            clearSiteCookiesAndCache(tab, host);
-        });
-        LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        clLp.setMargins(0, 0, dp(6), 0);
-        footer.addView(btnClearAll, clLp);
-
-        Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
-        btnClose.setOnClickListener(v -> dialog.dismiss());
-        footer.addView(btnClose, new LinearLayout.LayoutParams(0, dp(38), 1f));
-
-        box.addView(footer);
-        dialog.show();
-        styleBottomSheetDialog(dialog);
-    }
-
-
     private void ensureNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= 33) {
             String perm = "android.permission.POST_NOTIFICATIONS";
@@ -12418,14 +11298,7 @@ JSONArray tbArr = new JSONArray();
             case "reader_mode": return "Reader";
             case "tts_reader": return "Listen";
             case "news_feed": return "News Feed";
-            case "rss_discover": return "Discover RSS";
             case "export_pdf": return "Export PDF";
-            case "full_screenshot": return "Screenshot";
-            case "qr_scanner": return "Scan QR";
-            case "qr_generator": return "QR Code";
-            case "auto_reload": return "Auto-Reload";
-            case "cookie_inspector": return "Cookies";
-            case "voice_control": return "Voice Cmd";
             case "blocked_elements": return "Blocked";
             case "add_speed_dial": return "+ Dial";
             case "site_dark": return "Site Dark";
@@ -12490,14 +11363,7 @@ JSONArray tbArr = new JSONArray();
             case "reader_mode": return "≡";
             case "tts_reader": return "🔊\uFE0E";
             case "news_feed": return "≡";
-            case "rss_discover": return "◉";
             case "export_pdf": return "◫";
-            case "full_screenshot": return "📸";
-            case "qr_scanner": return "⊞";
-            case "qr_generator": return "▣";
-            case "auto_reload": return "↻";
-            case "cookie_inspector": return "🍪";
-            case "voice_control": return "🎙";
             case "blocked_elements": return "⊘";
             case "add_speed_dial": return "⊕";
             case "site_dark": return "◐";
@@ -12557,14 +11423,7 @@ JSONArray tbArr = new JSONArray();
             case "reader_mode": return "Reader Mode";
             case "tts_reader": return "Listen to this page (TTS)";
             case "news_feed": return "RSS News Feed on Home";
-            case "rss_discover": return "Discover RSS feeds on page";
             case "export_pdf": return "Export page to PDF";
-            case "full_screenshot": return "Full-page scrolling screenshot";
-            case "qr_scanner": return "Scan QR code";
-            case "qr_generator": return "Generate QR code for URL";
-            case "auto_reload": return "Auto-reload active tab";
-            case "cookie_inspector": return "Cookie & Storage inspector";
-            case "voice_control": return "Voice command on tap (up/down/back)";
             case "blocked_elements": return "Blocked elements";
             case "add_speed_dial": return "Add to Speed Dial";
             case "site_dark": return "Force Dark on this domain";
@@ -13463,32 +12322,8 @@ JSONArray tbArr = new JSONArray();
                     showRssNewsSourcesDialog();
                 });
                 break;
-            case "rss_discover":
-                addMinimalTopAction(parent, icon, label, v -> { dialog.dismiss(); discoverAndAddPageRssFeeds(); });
-                break;
             case "export_pdf":
                 addMinimalTopAction(parent, icon, label, v -> { dialog.dismiss(); exportCurrentPageToPdf(); });
-                break;
-            case "full_screenshot":
-                addMinimalTopAction(parent, icon, label, v -> { dialog.dismiss(); captureFullPageScreenshot(); });
-                break;
-            case "qr_scanner":
-                addMinimalTopAction(parent, icon, label, v -> { dialog.dismiss(); openQrScannerDialog(); });
-                break;
-            case "qr_generator":
-                addMinimalTopAction(parent, icon, label, v -> { dialog.dismiss(); showQrCodeGeneratorDialog(); });
-                break;
-            case "auto_reload":
-                addMinimalTopToggle(parent, icon, label, tab != null && tab.autoReloadIntervalSec > 0, v -> {
-                    dialog.dismiss();
-                    showAutoReloadDialog(tab);
-                });
-                break;
-            case "cookie_inspector":
-                addMinimalTopAction(parent, icon, label, v -> { dialog.dismiss(); showCookieAndStorageInspectorDialog(); });
-                break;
-            case "voice_control":
-                addMinimalTopAction(parent, icon, label, v -> { dialog.dismiss(); triggerTapVoiceCommand(); });
                 break;
             case "blocked_elements":
                 addMinimalTopAction(parent, icon, label, v -> {
@@ -14060,7 +12895,7 @@ JSONArray tbArr = new JSONArray();
             case "download_video":
                 addMinimalListRow(list, "⬇", lbl, null, v -> {
                     dialog.dismiss();
-                    showDetectedVideosListDialog(tab);
+                    downloadAllVideosOnPage(tab);
                 });
                 break;
             case "reader_mode":
@@ -14082,53 +12917,10 @@ JSONArray tbArr = new JSONArray();
                     showRssNewsSourcesDialog();
                 });
                 break;
-            case "rss_discover":
-                addMinimalListRow(list, "◉", lbl, null, v -> {
-                    dialog.dismiss();
-                    discoverAndAddPageRssFeeds();
-                });
-                break;
             case "export_pdf":
                 addMinimalListRow(list, "◫", lbl, null, v -> {
                     dialog.dismiss();
                     exportCurrentPageToPdf();
-                });
-                break;
-            case "full_screenshot":
-                addMinimalListRow(list, "📸", lbl, null, v -> {
-                    dialog.dismiss();
-                    captureFullPageScreenshot();
-                });
-                break;
-            case "qr_scanner":
-                addMinimalListRow(list, "⊞", lbl, null, v -> {
-                    dialog.dismiss();
-                    openQrScannerDialog();
-                });
-                break;
-            case "qr_generator":
-                addMinimalListRow(list, "▣", lbl, null, v -> {
-                    dialog.dismiss();
-                    showQrCodeGeneratorDialog();
-                });
-                break;
-            case "auto_reload":
-                String arBadge = (tab != null && tab.autoReloadIntervalSec > 0) ? (tab.autoReloadIntervalSec + "s") : null;
-                addMinimalListRow(list, "↻", lbl, arBadge, v -> {
-                    dialog.dismiss();
-                    showAutoReloadDialog(tab);
-                });
-                break;
-            case "cookie_inspector":
-                addMinimalListRow(list, "🍪", lbl, null, v -> {
-                    dialog.dismiss();
-                    showCookieAndStorageInspectorDialog();
-                });
-                break;
-            case "voice_control":
-                addMinimalListRow(list, "🎙", lbl, null, v -> {
-                    dialog.dismiss();
-                    triggerTapVoiceCommand();
                 });
                 break;
             case "blocked_elements":
@@ -17243,188 +16035,6 @@ JSONArray tbArr = new JSONArray();
         dialog.show();
         styleBottomSheetDialog(dialog);
     }
-
-    // =========================================================================
-    // FEATURE #4 (AUTO): AUTOMATIC RSS DETECTION ON PAGE LOAD
-    // =========================================================================
-
-
-    // =========================================================================
-    // FEATURE #5: QUICK LIST OF ALL DETECTED VIDEOS / STREAMS (.mp4 / .m3u8)
-    // =========================================================================
-    private void showDetectedVideosListDialog(final BrowserTab tab) {
-        if (tab == null || tab.webView == null) {
-            Toast.makeText(this, "Otvori web stranicu prvo", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String pageHost = extractHost(tab.url);
-        String ua = resolveUaString(getEffectiveUaMode(pageHost));
-        final List<String> merged = new ArrayList<>();
-        synchronized (tab.detectedVideos) {
-            for (int i = tab.detectedVideos.size() - 1; i >= 0; i--) {
-                String u = tab.detectedVideos.get(i);
-                if (!TextUtils.isEmpty(u) && !merged.contains(u)) merged.add(u);
-            }
-        }
-        tab.webView.evaluateJavascript("(typeof window.__hudGetAllVideos==='function')?window.__hudGetAllVideos():'[]'", val -> {
-            try {
-                if (val != null && !"null".equals(val)) {
-                    String decoded = new JSONArray("[" + val + "]").getString(0);
-                    JSONArray vids = new JSONArray(decoded);
-                    for (int i = 0; i < vids.length(); i++) {
-                        String u = vids.optString(i, "").trim();
-                        if (u.startsWith("http") && !merged.contains(u)) merged.add(u);
-                    }
-                }
-            } catch (Exception ignored) {}
-
-            if (merged.isEmpty()) {
-                Toast.makeText(this, "Nema detektiranih video/stream linkova na ovoj stranici", Toast.LENGTH_LONG).show();
-                return;
-            }
-
-            LinearLayout box = new LinearLayout(this);
-            box.setOrientation(LinearLayout.VERTICAL);
-            box.setBackground(bottomSheetBg());
-            box.setPadding(dp(14), dp(14), dp(14), dp(14));
-
-            TextView hdr = new TextView(this);
-            hdr.setText("🎬 PRONAĐENI VIDEA / STREAMOVI (" + merged.size() + ")");
-            hdr.setTextColor(cMint());
-            hdr.setTypeface(Typeface.DEFAULT_BOLD);
-            hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            hdr.setPadding(0, 0, 0, dp(8));
-            box.addView(hdr);
-
-            AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
-            ScrollView scroll = new ScrollView(this);
-            LinearLayout list = new LinearLayout(this);
-            list.setOrientation(LinearLayout.VERTICAL);
-
-            for (int i = 0; i < merged.size(); i++) {
-                final String vidUrl = merged.get(i);
-                final boolean isHls = isHlsPlaylistUrl(vidUrl);
-
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(10), dp(8), dp(6), dp(8));
-                row.setBackground(pillBg(cBg(), cBorder(), 1, 10));
-
-                LinearLayout info = new LinearLayout(this);
-                info.setOrientation(LinearLayout.VERTICAL);
-                TextView tvT = new TextView(this);
-                tvT.setText((isHls ? "[M3U8/HLS] " : "[MP4/STREAM] ") + "#" + (i + 1));
-                tvT.setTextColor(cText());
-                tvT.setTypeface(Typeface.DEFAULT_BOLD);
-                tvT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-
-                TextView tvU = new TextView(this);
-                tvU.setText(vidUrl);
-                tvU.setTextColor(cMuted());
-                tvU.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-                tvU.setMaxLines(2);
-                tvU.setEllipsize(TextUtils.TruncateAt.END);
-
-                info.addView(tvT);
-                info.addView(tvU);
-                row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                TextView copyBtn = makeBarButton("🔗", 14f, cSys());
-                copyBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                copyBtn.setOnClickListener(v -> {
-                    copyToClipboard("Stream URL", vidUrl);
-                    Toast.makeText(this, "Stream URL kopiran", Toast.LENGTH_SHORT).show();
-                });
-                LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-                cpLp.setMargins(dp(4), 0, 0, 0);
-                row.addView(copyBtn, cpLp);
-
-                TextView dlBtn = makeBarButton("⬇", 15f, cMint());
-                dlBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                dlBtn.setOnClickListener(v -> {
-                    dialog.dismiss();
-                    startNativeDownload(vidUrl, ua, "", "video/mp4", tab.url);
-                });
-                LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-                dlLp.setMargins(dp(4), 0, 0, 0);
-                row.addView(dlBtn, dlLp);
-
-                list.addView(row, marginBottom(dp(5)));
-            }
-
-            scroll.addView(list);
-            box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(240)));
-
-            Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
-            btnClose.setOnClickListener(v -> dialog.dismiss());
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-            clp.setMargins(0, dp(8), 0, 0);
-            box.addView(btnClose, clp);
-
-            dialog.show();
-            styleBottomSheetDialog(dialog);
-        });
-    }
-
-    // =========================================================================
-    // TAP-ACTIVATED VOICE CONTROL (up / gore, down / dolje, back / natrag)
-    // =========================================================================
-    private void triggerTapVoiceCommand() {
-        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, new String[]{android.Manifest.permission.RECORD_AUDIO}, 905);
-            Toast.makeText(this, "Dopusti mikrofon i ponovno dodirni 🎙", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        try {
-            Intent intent = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "hr-HR");
-            intent.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Izgovori: up / gore, down / dolje, back / natrag...");
-            qrScanImageLauncher.launch(intent);
-        } catch (Exception e) {
-            Toast.makeText(this, "Glasovno prepoznavanje nije dostupno na uređaju", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private boolean executeVoiceCommandIfMatched(final String spokenRaw) {
-        if (TextUtils.isEmpty(spokenRaw)) return false;
-        String cmd = spokenRaw.trim().toLowerCase(Locale.ROOT);
-        BrowserTab tab = getCurrentTab();
-        if ("up".equals(cmd) || "gore".equals(cmd)) {
-            if (tab != null && tab.webView != null) {
-                int step = Math.max(240, (int) (tab.webView.getHeight() * 0.72f));
-                tab.webView.scrollBy(0, -step);
-            }
-            Toast.makeText(this, "🎙 Up", Toast.LENGTH_SHORT).show();
-            return true;
-        }
-        if ("down".equals(cmd) || "dolje".equals(cmd)) {
-            if (tab != null && tab.webView != null) {
-                int step = Math.max(240, (int) (tab.webView.getHeight() * 0.72f));
-                tab.webView.scrollBy(0, step);
-            }
-            Toast.makeText(this, "🎙 Down", Toast.LENGTH_SHORT).show();
-            return true;
-        }
-        if ("back".equals(cmd) || "natrag".equals(cmd)) {
-            Toast.makeText(this, "🎙 Back", Toast.LENGTH_SHORT).show();
-            triggerBackAction();
-            return true;
-        }
-        if ("forward".equals(cmd) || "naprijed".equals(cmd)) {
-            Toast.makeText(this, "🎙 Forward", Toast.LENGTH_SHORT).show();
-            triggerForwardAction();
-            return true;
-        }
-        if ("refresh".equals(cmd) || "osvjezi".equals(cmd) || "osvježi".equals(cmd)) {
-            if (tab != null && tab.webView != null) tab.webView.reload();
-            Toast.makeText(this, "🎙 Refresh", Toast.LENGTH_SHORT).show();
-            return true;
-        }
-        return false;
-    }
-
 
     private void saveCurrentPageAsSingleFileHtml() {
         BrowserTab tab = getCurrentTab();

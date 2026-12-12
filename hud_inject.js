@@ -399,8 +399,7 @@
         const adNodes = scope.querySelectorAll(
           'ins.adsbygoogle, [id^="div-gpt-ad"], [data-google-query-id], [data-ad-slot], iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"], iframe[src*="safeframe"], iframe[id^="google_ads_iframe"]'
         );
-        const maxScan = Math.min(adNodes.length, 120);
-        for (let i = 0; i < maxScan; i++) {
+        for (let i = 0; i < adNodes.length; i++) {
           const n = adNodes[i];
           if (!n || n.getAttribute('data-hud-ad-collapsed') === '1') continue;
           n.setAttribute('data-hud-ad-collapsed', '1');
@@ -1030,140 +1029,6 @@
       } catch (e) {}
     }
 
-    const VIDEO_SPEED_STEPS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0];
-
-    function attachVideoSpeedAndGestures(video) {
-      if (!video || video.tagName !== 'VIDEO' || video.dataset.hudGesturesAttached === '1') return;
-      const r = video.getBoundingClientRect();
-      if (r.width < 150 || r.height < 90) return;
-      const hostEl = video.parentElement;
-      if (!hostEl || hostEl === document.body || hostEl === document.documentElement) return;
-      video.dataset.hudGesturesAttached = '1';
-
-      try {
-        if (getComputedStyle(hostEl).position === 'static') {
-          hostEl.style.setProperty('position', 'relative', 'important');
-        }
-      } catch (e) {}
-
-      // 1. Speed pill button (0.5x - 3.0x)
-      const spdBtn = document.createElement('button');
-      spdBtn.type = 'button';
-      spdBtn.className = '__hud_vid_speed_btn';
-      spdBtn.textContent = (video.playbackRate || 1.0) + 'x';
-      spdBtn.style.cssText =
-        'position:absolute;top:10px;right:10px;z-index:2147483640;' +
-        'height:26px;padding:0 9px;border-radius:999px;border:1px solid rgba(255,255,255,0.28);' +
-        'background:rgba(15,17,21,0.78);color:#34d399;font-family:-apple-system,Roboto,sans-serif;' +
-        'font-size:11px;font-weight:800;backdrop-filter:blur(4px);cursor:pointer;pointer-events:auto;';
-      spdBtn.addEventListener('click', function(ev) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        const cur = Number(video.playbackRate) || 1.0;
-        let nextIdx = 0;
-        for (let i = 0; i < VIDEO_SPEED_STEPS.length; i++) {
-          if (VIDEO_SPEED_STEPS[i] > cur + 0.01) { nextIdx = i; break; }
-        }
-        const nextRate = VIDEO_SPEED_STEPS[nextIdx];
-        try { video.playbackRate = nextRate; } catch (e) {}
-        spdBtn.textContent = nextRate + 'x';
-        showVideoHudPill('⚡ Brzina: ' + nextRate + 'x');
-      }, true);
-      hostEl.appendChild(spdBtn);
-
-      // 2. Brightness dimmer layer + Center HUD status badge
-      const dimLayer = document.createElement('div');
-      dimLayer.style.cssText =
-        'position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:2147483638;';
-      hostEl.appendChild(dimLayer);
-
-      const hudPill = document.createElement('div');
-      hudPill.style.cssText =
-        'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483641;' +
-        'padding:7px 14px;border-radius:999px;background:rgba(15,17,21,0.85);color:#f3f4f6;' +
-        'border:1px solid rgba(52,211,153,0.45);font-family:-apple-system,Roboto,sans-serif;' +
-        'font-size:12.5px;font-weight:800;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity 0.15s;';
-      hostEl.appendChild(hudPill);
-
-      let hudHideT = null;
-      function showVideoHudPill(msg) {
-        hudPill.textContent = msg;
-        hudPill.style.opacity = '1';
-        if (hudHideT) clearTimeout(hudHideT);
-        hudHideT = setTimeout(function() { hudPill.style.opacity = '0'; }, 950);
-      }
-
-      // 3. Touch gestures: Horizontal = Seek (±s), Vertical Left = Brightness, Vertical Right = Volume
-      let gMode = '';
-      let startX = 0, startY = 0, startTime = 0, startVol = 1, startDim = 0;
-
-      function onVidTouchStart(ev) {
-        if (!ev.touches || ev.touches.length !== 1) return;
-        const t = ev.touches[0];
-        const box = video.getBoundingClientRect();
-        if (t.clientX < box.left || t.clientX > box.right || t.clientY < box.top || t.clientY > box.bottom) return;
-        startX = t.clientX;
-        startY = t.clientY;
-        startTime = Number(video.currentTime) || 0;
-        startVol = video.muted ? 0 : (Number(video.volume) || 1);
-        startDim = parseFloat(dimLayer.style.opacity) || 0;
-        gMode = '';
-      }
-
-      function onVidTouchMove(ev) {
-        if (!ev.touches || ev.touches.length !== 1) return;
-        const t = ev.touches[0];
-        const dx = t.clientX - startX;
-        const dy = t.clientY - startY;
-        const box = video.getBoundingClientRect();
-        if (box.width < 120 || box.height < 80) return;
-
-        if (!gMode) {
-          if (Math.abs(dx) > 22 && Math.abs(dx) > Math.abs(dy) * 1.35) {
-            gMode = 'seek';
-          } else if (Math.abs(dy) > 22 && Math.abs(dy) > Math.abs(dx) * 1.35) {
-            gMode = (startX - box.left) < (box.width * 0.5) ? 'bright' : 'vol';
-          } else {
-            return;
-          }
-        }
-
-        if (gMode === 'seek' && isFinite(video.duration) && video.duration > 0) {
-          ev.preventDefault();
-          const deltaSec = Math.round((dx / Math.max(120, box.width)) * 60);
-          const targetSec = Math.max(0, Math.min(video.duration, startTime + deltaSec));
-          try { video.currentTime = targetSec; } catch (e) {}
-          const sign = deltaSec >= 0 ? '+' : '';
-          showVideoHudPill((deltaSec >= 0 ? '⏩ ' : '⏪ ') + sign + deltaSec + 's');
-        } else if (gMode === 'vol') {
-          ev.preventDefault();
-          const deltaVol = -dy / Math.max(100, box.height * 0.85);
-          const nextVol = Math.max(0, Math.min(1, startVol + deltaVol));
-          try {
-            video.dataset.hudUserMuted = nextVol === 0 ? '1' : '0';
-            video.muted = (nextVol === 0);
-            video.volume = nextVol;
-          } catch (e) {}
-          showVideoHudPill('🔊 Glasnoća: ' + Math.round(nextVol * 100) + '%');
-        } else if (gMode === 'bright') {
-          ev.preventDefault();
-          const deltaBright = dy / Math.max(100, box.height * 0.85);
-          const nextDim = Math.max(0, Math.min(0.82, startDim + deltaBright));
-          dimLayer.style.opacity = String(nextDim.toFixed(2));
-          const pct = Math.round((1 - (nextDim / 0.82)) * 100);
-          showVideoHudPill('☀ Svjetlina: ' + pct + '%');
-        }
-      }
-
-      function onVidTouchEnd() {
-        gMode = '';
-      }
-
-      hostEl.addEventListener('touchstart', onVidTouchStart, { capture: true, passive: true });
-      hostEl.addEventListener('touchmove', onVidTouchMove, { capture: true, passive: false });
-      hostEl.addEventListener('touchend', onVidTouchEnd, { capture: true, passive: true });
-    }
-
     function ensureVideoUsable(video) {
       if (!video || video.tagName !== 'VIDEO') return;
       try {
@@ -1216,7 +1081,6 @@
           unmuteVideoIfNotUserMuted(video);
           notifyNativeVideoPlaying();
         }
-        attachVideoSpeedAndGestures(video);
         video.style.setProperty('z-index', '20', 'important');
         video.style.setProperty('filter', 'none', 'important');
         const vRect = video.getBoundingClientRect();
@@ -1323,7 +1187,10 @@
     }, true);
 
     document.addEventListener('DOMContentLoaded', sweepPageVideos, { once: true });
-    setTimeout(sweepPageVideos, 1200);
+    window.addEventListener('load', sweepPageVideos, { once: true });
+    setTimeout(sweepPageVideos, 800);
+    setTimeout(sweepPageVideos, 2200);
+    setTimeout(sweepPageVideos, 4500);
   }
 
   // ---------------------------------------------------------------------------
