@@ -1860,7 +1860,7 @@
     const gen = currentDarkGen;
     const vh = (window.innerHeight || 820) + 260;
     const t0 = performance.now();
-    const budget = maxMs || 38;
+    const budget = maxMs || 52;
 
     // Disable temporary early-text CSS synchronously while measuring true original colors
     const et = document.getElementById('__hud_early_text');
@@ -1941,15 +1941,24 @@
   let hudScrollPauseUntil = 0;
   let hudScrollResumeTimer = null;
   let hudScrollHooked = false;
+  let hudScrollDarkTimer = null;
   function markHudUserScrolling() {
-    hudScrollPauseUntil = performance.now() + 140;
+    hudScrollPauseUntil = performance.now() + 90;
     if (!hudScrollResumeTimer) {
       hudScrollResumeTimer = setTimeout(function() {
         hudScrollResumeTimer = null;
         if (hudDarkApplied && darkQueue.length > darkQueueIdx && !darkQueueRaf) {
           darkQueueRaf = requestAnimationFrame(processDarkQueue);
         }
-      }, 170);
+      }, 95);
+    }
+    if (hudDarkApplied && !hudScrollDarkTimer) {
+      hudScrollDarkTimer = setTimeout(function() {
+        hudScrollDarkTimer = null;
+        if (hudDarkApplied && document.body && typeof window.__hudRefreshDark === 'function') {
+          window.__hudRefreshDark();
+        }
+      }, 140);
     }
   }
   function ensureHudScrollPauseHook() {
@@ -4043,7 +4052,7 @@
     if (translateScrollTimer) clearTimeout(translateScrollTimer);
     translateScrollTimer = setTimeout(function() {
       if (pageTranslateActive) runTranslationPass(true);
-    }, 180);
+    }, 80);
   }
 
   function restoreOriginalDomText() {
