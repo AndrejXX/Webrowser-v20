@@ -1958,7 +1958,7 @@
         if (hudDarkApplied && document.body && typeof window.__hudRefreshDark === 'function') {
           window.__hudRefreshDark();
         }
-      }, 140);
+      }, 60);
     }
   }
   function ensureHudScrollPauseHook() {
@@ -2177,8 +2177,40 @@
     darkPendingNodes.clear();
   }
 
+
+  function ensureCatalogFastDarkStyle(enabled) {
+    let st = document.getElementById('__hud_catalog_dark_css');
+    if (!enabled || isInternal || isSubFrame) {
+      if (st) st.remove();
+      return;
+    }
+    const isGray = hudDarkBgStyle === 'gray';
+    const bgHex = isGray ? '#16181c' : '#000000';
+    const cardHex = isGray ? '#1d2026' : '#0c0e11';
+    const subHex = isGray ? '#242830' : '#14171c';
+    if (!st) {
+      st = document.createElement('style');
+      st.id = '__hud_catalog_dark_css';
+      (document.head || document.documentElement).appendChild(st);
+    }
+    st.textContent =
+      '[class*="product" i][class*="grid" i], [class*="catalog" i], [class*="plp" i], [class*="grid-wrapper" i], [class*="list-view" i] {' +
+      ' background-color: ' + bgHex + ' !important;' +
+      '}' +
+      '[class*="product-card" i], [class*="product-tile" i], [class*="grid-item" i], [class*="item-card" i], [data-testid*="product" i] {' +
+      ' background-color: ' + cardHex + ' !important; color: #e2e6ec !important; border-color: #2f3540 !important;' +
+      '}' +
+      '[class*="product-card" i] a, [class*="product-tile" i] a, [class*="grid-item" i] a, [class*="product-card" i] [class*="title" i], [class*="product-card" i] [class*="price" i] {' +
+      ' color: #e2e6ec !important;' +
+      '}' +
+      '[class*="product-card" i] img, [class*="product-tile" i] img, [class*="grid-item" i] img {' +
+      ' background-color: ' + subHex + ' !important; filter: none !important;' +
+      '}';
+  }
+
   window.__hudSetDarkStyle = function(styleName) {
     hudDarkBgStyle = styleName === 'black' ? 'black' : 'gray';
+    ensureCatalogFastDarkStyle(hudDarkDesired);
     if (hudDarkDesired && !isInternal) {
       window.__hudSetForceDark(true, hudDarkSmart);
     }
@@ -2193,6 +2225,7 @@
     if (existing) existing.remove();
     stopDarkObserver();
 
+    ensureCatalogFastDarkStyle(hudDarkDesired && !isInternal);
     if (!hudDarkDesired || isInternal) {
       removePreDarkShield();
       removeEarlyTextStyle(document);
