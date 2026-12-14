@@ -13319,7 +13319,7 @@ JSONArray tbArr = new JSONArray();
                 });
                 break;
             case "site_control":
-                addMinimalTopAction(parent, icon, label, v -> {
+                addMinimalTopAction(parent, "⚙\uFE0E", lbl, v -> {
                     dialog.dismiss();
                     returnToMenuOnClose = true;
                     showSiteControlCenterDialog();
