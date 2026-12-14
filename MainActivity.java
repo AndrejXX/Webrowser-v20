@@ -175,20 +175,20 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private static final List<String> ALL_TOOLBAR_IDS = Arrays.asList(
             "back", "refresh", "home", "url", "embeds", "js", "bookmarks", "history", "downloads",
             "offline", "find", "translate", "tts_reader", "adblock", "darken", "googlebot",
-            "fullscreen", "onehand", "picker", "dark_picker", "legacy_chromium", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "ip_whois", "clear_urls", "site_notes",
+            "fullscreen", "onehand", "picker", "dark_picker", "site_control", "legacy_chromium", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "ip_whois", "clear_urls", "site_notes",
             "consent_matic", "single_file", "stylus", "tabs", "menu"
     );
 
     private static final List<String> DEFAULT_MENU_TOP_ORDER = Arrays.asList(
             "back", "forward", "refresh", "home", "bookmark", "find",
             "adblock", "translate", "desktop", "history",
-            "fullscreen", "onehand", "picker", "dark_picker", "legacy_chromium", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "googlebot",
+            "fullscreen", "onehand", "picker", "dark_picker", "site_control", "legacy_chromium", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "googlebot",
             "ip_whois", "clear_urls", "site_notes",
             "consent_matic", "single_file"
     );
 
     private static final List<String> DEFAULT_MENU_LIST_ORDER = Arrays.asList(
-            "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab",
+            "site_control", "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab",
             "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
             "save_offline", "download_video", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "reader_mode", "tts_reader", "news_feed", "export_pdf", "blocked_elements", "darkened_elements", "add_speed_dial",
             "site_dark", "site_adblock", "site_embeds", "site_js", "site_autoplay", "site_autotrans", "offer_translate", "translate_settings", "site_clear_data",
@@ -8321,6 +8321,566 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
+    // =========================================================================
+    // SITE CONTROL CENTER (PER-DOMAIN JSON MODEL + CUSTOM ORDER & NAMES + BACKUP)
+    // =========================================================================
+    private JSONObject getSiteControlCenterJson() {
+        try {
+            return new JSONObject(prefs.getString("site_control_center_v1", "{}"));
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    private void saveSiteControlCenterJson(JSONObject root) {
+        if (root == null) root = new JSONObject();
+        prefs.edit().putString("site_control_center_v1", root.toString()).apply();
+    }
+
+    private JSONArray getSiteControlOrderArray() {
+        try {
+            return new JSONArray(prefs.getString("site_control_order_v1", "[]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    private void saveSiteControlOrderArray(JSONArray orderArr) {
+        if (orderArr == null) orderArr = new JSONArray();
+        prefs.edit().putString("site_control_order_v1", orderArr.toString()).apply();
+    }
+
+    private String getCustomDomainDisplayName(String host) {
+        if (TextUtils.isEmpty(host)) return "";
+        JSONObject root = getSiteControlCenterJson();
+        JSONObject sites = root.optJSONObject("sites");
+        if (sites == null) return "";
+        JSONObject sObj = sites.optJSONObject(host);
+        return sObj != null ? sObj.optString("customName", "").trim() : "";
+    }
+
+    private void setCustomDomainDisplayName(String host, String customName) {
+        if (TextUtils.isEmpty(host)) return;
+        JSONObject root = getSiteControlCenterJson();
+        JSONObject sites = root.optJSONObject("sites");
+        if (sites == null) {
+            sites = new JSONObject();
+            try { root.put("sites", sites); } catch (Exception ignored) {}
+        }
+        JSONObject sObj = sites.optJSONObject(host);
+        if (sObj == null) {
+            sObj = new JSONObject();
+            try { sites.put(host, sObj); } catch (Exception ignored) {}
+        }
+        try {
+            sObj.put("customName", customName == null ? "" : customName.trim());
+            sObj.put("updatedAt", System.currentTimeMillis());
+        } catch (Exception ignored) {}
+        saveSiteControlCenterJson(root);
+    }
+
+    private JSONArray findUserFilterRulesForHost(String host) {
+        JSONArray matched = new JSONArray();
+        if (TextUtils.isEmpty(host)) return matched;
+        String cleanH = host.toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
+        JSONArray allRules = getUserFilterRules();
+        for (int i = 0; i < allRules.length(); i++) {
+            String r = allRules.optString(i, "").trim();
+            if (!TextUtils.isEmpty(r) && r.toLowerCase(Locale.ROOT).contains(cleanH)) {
+                matched.put(r);
+            }
+        }
+        return matched;
+    }
+
+    private JSONObject buildSyncedDomainSnapshot(String host) {
+        JSONObject o = new JSONObject();
+        if (TextUtils.isEmpty(host)) return o;
+        String cleanH = host.toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
+        BrowserTab activeTabForHost = null;
+        for (BrowserTab t : tabs) {
+            if (t != null && cleanH.equals(getEffectiveHostForTab(t))) {
+                activeTabForHost = t;
+                break;
+            }
+        }
+        try {
+            o.put("host", cleanH);
+            o.put("forceDark", isSiteForceDark(cleanH));
+            o.put("forceDarkSmart", !hasSiteForceDarkOverride(cleanH));
+            o.put("adblockEnabled", isSiteAdblockEnabled(cleanH));
+            o.put("whitelisted", isHostWhitelisted(cleanH));
+            o.put("blockEmbeds", isSiteBlockEmbeds(cleanH));
+            o.put("jsEnabled", isSiteJsEnabled(cleanH));
+            o.put("videoAutoplay", isSiteVideoAutoplay(cleanH));
+            o.put("autoTranslate", isSiteAutoTranslate(cleanH));
+            o.put("neverTranslate", neverTranslateSites.contains(cleanH));
+            o.put("legacyChromium", activeTabForHost != null && activeTabForHost.legacyChromiumMode);
+            o.put("userAgentMode", getEffectiveUaMode(cleanH));
+            o.put("blockedSelectors", getSiteBlockedSelectors(cleanH));
+            o.put("darkRules", getSiteDarkRules(cleanH));
+            o.put("userFilterRules", findUserFilterRulesForHost(cleanH));
+            o.put("stylerCss", getActiveStylusCssForHost(cleanH));
+            o.put("stylerBg", getActiveStylusBgForHost(cleanH));
+            o.put("hasNote", hasNoteForUrlOrHost("", cleanH));
+            o.put("syncedAt", System.currentTimeMillis());
+        } catch (Exception ignored) {}
+        return o;
+    }
+
+    private JSONObject syncAllSitesIntoControlCenterJson() {
+        JSONObject root = getSiteControlCenterJson();
+        JSONObject sites = root.optJSONObject("sites");
+        if (sites == null) sites = new JSONObject();
+
+        Set<String> allHosts = new HashSet<>();
+        for (BrowserTab t : tabs) {
+            if (t != null) {
+                String h = getEffectiveHostForTab(t);
+                if (!TextUtils.isEmpty(h)) allHosts.add(h);
+            }
+        }
+        JSONArray hist = getHistoryArray();
+        for (int i = hist.length() - 1; i >= 0 && allHosts.size() < 40; i--) {
+            JSONObject ho = hist.optJSONObject(i);
+            if (ho != null) {
+                String h = extractHost(ho.optString("url", ""));
+                if (!TextUtils.isEmpty(h)) allHosts.add(h);
+            }
+        }
+        Iterator<String> prevKeys = sites.keys();
+        while (prevKeys.hasNext()) {
+            String k = prevKeys.next();
+            if (!TextUtils.isEmpty(k)) allHosts.add(k);
+        }
+
+        for (String h : allHosts) {
+            JSONObject existing = sites.optJSONObject(h);
+            String preservedName = existing != null ? existing.optString("customName", "") : "";
+            JSONObject snap = buildSyncedDomainSnapshot(h);
+            try {
+                if (!TextUtils.isEmpty(preservedName)) snap.put("customName", preservedName);
+                sites.put(h, snap);
+            } catch (Exception ignored) {}
+        }
+
+        try {
+            root.put("version", 1);
+            root.put("updatedAt", System.currentTimeMillis());
+            root.put("sites", sites);
+        } catch (Exception ignored) {}
+        saveSiteControlCenterJson(root);
+        return root;
+    }
+
+    private void resetAllSettingsForDomain(String host) {
+        if (TextUtils.isEmpty(host)) return;
+        String cleanH = host.toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
+        prefs.edit()
+                .remove("site_dark_" + cleanH)
+                .remove("site_adblock_" + cleanH)
+                .remove("site_block_embeds_" + cleanH)
+                .remove("site_js_" + cleanH)
+                .remove("site_autoplay_" + cleanH)
+                .remove("site_autotrans_" + cleanH)
+                .remove("site_ua_" + cleanH)
+                .remove("site_blocks_" + cleanH)
+                .remove("site_dark_rules_" + cleanH)
+                .apply();
+        siteAdblockCache.remove(cleanH);
+        siteEmbedsCache.remove(cleanH);
+        adHostDecisionCache.clear();
+        neverTranslateSites.remove(cleanH);
+        saveTranslateListsToPrefs();
+
+        JSONArray wl = getAdblockWhitelistArray();
+        JSONArray nextWl = new JSONArray();
+        for (int i = 0; i < wl.length(); i++) {
+            String d = wl.optString(i, "").trim().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
+            if (!cleanH.equals(d)) nextWl.put(wl.optString(i));
+        }
+        saveAdblockWhitelistArray(nextWl);
+
+        JSONArray uRules = getUserFilterRules();
+        JSONArray nextRules = new JSONArray();
+        for (int i = 0; i < uRules.length(); i++) {
+            String r = uRules.optString(i, "");
+            if (!r.toLowerCase(Locale.ROOT).contains(cleanH)) nextRules.put(r);
+        }
+        saveUserFilterRules(nextRules);
+        rebuildAdFilterIndexAsync(this::pushCosmeticCssToOpenTabs);
+
+        for (BrowserTab t : tabs) {
+            if (t != null && cleanH.equals(getEffectiveHostForTab(t))) {
+                t.legacyChromiumMode = false;
+                applyPerSiteSettingsBeforeLoad(t, cleanH);
+                if (t.webView != null) t.webView.reload();
+            }
+        }
+        syncAllSitesIntoControlCenterJson();
+        updateBottomBarUi();
+        Toast.makeText(this, "✓ Reset all settings for " + cleanH, Toast.LENGTH_SHORT).show();
+    }
+
+    private void showSiteControlCenterDialog() {
+        syncAllSitesIntoControlCenterJson();
+        BrowserTab curTab = getCurrentTab();
+        final String currentHost = curTab != null ? getEffectiveHostForTab(curTab) : "";
+
+        JSONObject root = getSiteControlCenterJson();
+        JSONObject sitesObj = root.optJSONObject("sites");
+        if (sitesObj == null) sitesObj = new JSONObject();
+
+        List<String> orderedHosts = new ArrayList<>();
+        Set<String> added = new HashSet<>();
+        if (!TextUtils.isEmpty(currentHost)) {
+            orderedHosts.add(currentHost);
+            added.add(currentHost);
+        }
+        JSONArray savedOrder = getSiteControlOrderArray();
+        for (int i = 0; i < savedOrder.length(); i++) {
+            String h = savedOrder.optString(i, "").trim().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
+            if (!TextUtils.isEmpty(h) && sitesObj.has(h) && !added.contains(h)) {
+                orderedHosts.add(h);
+                added.add(h);
+            }
+        }
+        Iterator<String> keys = sitesObj.keys();
+        while (keys.hasNext()) {
+            String h = keys.next();
+            if (!TextUtils.isEmpty(h) && !added.contains(h)) {
+                orderedHosts.add(h);
+                added.add(h);
+            }
+        }
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+        TextView hdr = new TextView(this);
+        hdr.setText("SITE CONTROL CENTER (" + orderedHosts.size() + " SITES • JSON)");
+        hdr.setTextColor(cMint());
+        hdr.setTypeface(Typeface.DEFAULT_BOLD);
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        hdr.setPadding(0, 0, 0, dp(4));
+        box.addView(hdr);
+
+        TextView sub = new TextView(this);
+        sub.setText("Trenutno otvorena domena je prva. Uredi naziv (✎), redoslijed (↑/↓) ili otvori postavke sitea.");
+        sub.setTextColor(cMuted());
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        sub.setPadding(0, 0, 0, dp(8));
+        box.addView(sub);
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        for (int i = 0; i < orderedHosts.size(); i++) {
+            final int pos = i;
+            final String h = orderedHosts.get(i);
+            final boolean isCur = !TextUtils.isEmpty(currentHost) && h.equals(currentHost);
+            JSONObject sObj = sitesObj.optJSONObject(h);
+            String customName = sObj != null ? sObj.optString("customName", "").trim() : "";
+            int blkCnt = getSiteBlockedSelectors(h).length();
+            int drkCnt = getSiteDarkRules(h).length();
+            int usrCnt = findUserFilterRulesForHost(h).length();
+            String uaMode = getEffectiveUaMode(h);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(8), dp(6), dp(8));
+            row.setBackground(pillBg(isCur ? cMintBg() : cBg(), isCur ? cMint() : cBorder(), 1, 11));
+
+            LinearLayout infoCol = new LinearLayout(this);
+            infoCol.setOrientation(LinearLayout.VERTICAL);
+
+            TextView tvTitle = new TextView(this);
+            String titleStr = (isCur ? "★ " : "") + h + (!TextUtils.isEmpty(customName) ? (" (" + customName + ")") : "");
+            tvTitle.setText(titleStr);
+            tvTitle.setTextColor(isCur ? cMint() : cText());
+            tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            tvTitle.setSingleLine(true);
+            tvTitle.setEllipsize(TextUtils.TruncateAt.END);
+
+            String meta = "UA:" + uaMode
+                    + (blkCnt > 0 ? (" • Blk:" + blkCnt) : "")
+                    + (drkCnt > 0 ? (" • Dark:" + drkCnt) : "")
+                    + (usrCnt > 0 ? (" • User:" + usrCnt) : "");
+            TextView tvMeta = new TextView(this);
+            tvMeta.setText(meta);
+            tvMeta.setTextColor(cMuted());
+            tvMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+            tvMeta.setSingleLine(true);
+            tvMeta.setEllipsize(TextUtils.TruncateAt.END);
+
+            infoCol.addView(tvTitle);
+            infoCol.addView(tvMeta);
+            infoCol.setOnClickListener(v -> {
+                dialog.dismiss();
+                showDomainControlDetailDialog(h);
+            });
+            row.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView btnRename = makeBarButton("✎", 14, cMint());
+            btnRename.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+            btnRename.setOnClickListener(v -> {
+                dialog.dismiss();
+                AlertDialog.Builder rb = new AlertDialog.Builder(this);
+                rb.setTitle("Naziv za " + h);
+                final EditText etName = new EditText(this);
+                etName.setText(customName);
+                etName.setHint("Prilagođeni naziv sitea...");
+                etName.setTextColor(cText());
+                etName.setSelection(etName.getText().length());
+                rb.setView(etName);
+                rb.setPositiveButton("Spremi", (d2, w2) -> {
+                    setCustomDomainDisplayName(h, etName.getText() != null ? etName.getText().toString().trim() : "");
+                    showSiteControlCenterDialog();
+                });
+                rb.setNegativeButton("Odustani", (d2, w2) -> showSiteControlCenterDialog());
+                rb.show();
+            });
+            LinearLayout.LayoutParams rnLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+            rnLp.setMargins(dp(4), 0, 0, 0);
+            row.addView(btnRename, rnLp);
+
+            if (pos > 0) {
+                TextView btnUp = makeBarButton("↑", 14, cText());
+                btnUp.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                btnUp.setOnClickListener(v -> {
+                    List<String> mutable = new ArrayList<>(orderedHosts);
+                    String tmp = mutable.get(pos - 1);
+                    mutable.set(pos - 1, mutable.get(pos));
+                    mutable.set(pos, tmp);
+                    JSONArray nextOrd = new JSONArray();
+                    for (String itemH : mutable) nextOrd.put(itemH);
+                    saveSiteControlOrderArray(nextOrd);
+                    dialog.dismiss();
+                    showSiteControlCenterDialog();
+                });
+                LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(dp(28), dp(30));
+                uLp.setMargins(dp(3), 0, 0, 0);
+                row.addView(btnUp, uLp);
+            }
+
+            if (pos < orderedHosts.size() - 1) {
+                TextView btnDn = makeBarButton("↓", 14, cText());
+                btnDn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                btnDn.setOnClickListener(v -> {
+                    List<String> mutable = new ArrayList<>(orderedHosts);
+                    String tmp = mutable.get(pos + 1);
+                    mutable.set(pos + 1, mutable.get(pos));
+                    mutable.set(pos, tmp);
+                    JSONArray nextOrd = new JSONArray();
+                    for (String itemH : mutable) nextOrd.put(itemH);
+                    saveSiteControlOrderArray(nextOrd);
+                    dialog.dismiss();
+                    showSiteControlCenterDialog();
+                });
+                LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(28), dp(30));
+                dLp.setMargins(dp(3), 0, 0, 0);
+                row.addView(btnDn, dLp);
+            }
+
+            list.addView(row, marginBottom(dp(5)));
+        }
+
+        scroll.addView(list);
+        int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.54f);
+        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
+
+        Button btnClose = makePillActionButton("Close", cSurfaceAlt(), cText());
+        btnClose.setOnClickListener(v -> closeSubDialogToMenuIfNeeded(dialog));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        clp.setMargins(0, dp(8), 0, 0);
+        box.addView(btnClose, clp);
+
+        attachReturnToMenuOnCancel(dialog);
+        dialog.show();
+        styleBottomSheetDialog(dialog);
+    }
+
+    private void showDomainControlDetailDialog(final String host) {
+        if (TextUtils.isEmpty(host)) return;
+        final String cleanH = host.toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
+        syncAllSitesIntoControlCenterJson();
+
+        BrowserTab matchedTab = null;
+        for (BrowserTab t : tabs) {
+            if (t != null && cleanH.equals(getEffectiveHostForTab(t))) {
+                matchedTab = t;
+                break;
+            }
+        }
+        final BrowserTab targetTab = matchedTab;
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+        String customName = getCustomDomainDisplayName(cleanH);
+        TextView hdr = new TextView(this);
+        hdr.setText(cleanH + (!TextUtils.isEmpty(customName) ? (" • " + customName) : ""));
+        hdr.setTextColor(cMint());
+        hdr.setTypeface(Typeface.DEFAULT_BOLD);
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        hdr.setPadding(0, 0, 0, dp(8));
+        box.addView(hdr);
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        addSwitchRow(list, "Force Dark on this domain", isSiteForceDark(cleanH), checked -> {
+            setSiteForceDark(cleanH, checked);
+            if (targetTab != null && targetTab.webView != null) {
+                targetTab.webView.evaluateJavascript("if(window.__hudSetForceDark){window.__hudSetForceDark(" + checked + ", false);}", null);
+            }
+            syncAllSitesIntoControlCenterJson();
+            updateBottomBarUi();
+        });
+
+        addSwitchRow(list, "AdBlock on this domain", isSiteAdblockEnabled(cleanH), checked -> {
+            setSiteAdblockEnabled(cleanH, checked);
+            syncAllSitesIntoControlCenterJson();
+            updateBottomBarUi();
+        });
+
+        addSwitchRow(list, "Whitelist domain (bypass AdBlock)", isHostWhitelisted(cleanH), checked -> {
+            if (checked) {
+                addHostToWhitelist(cleanH);
+            } else {
+                JSONArray wl = getAdblockWhitelistArray();
+                JSONArray nextWl = new JSONArray();
+                for (int i = 0; i < wl.length(); i++) {
+                    String d = wl.optString(i, "").trim().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
+                    if (!cleanH.equals(d)) nextWl.put(wl.optString(i));
+                }
+                saveAdblockWhitelistArray(nextWl);
+            }
+            syncAllSitesIntoControlCenterJson();
+            updateBottomBarUi();
+        });
+
+        addSwitchRow(list, "Block applets/embeds on this domain", isSiteBlockEmbeds(cleanH), checked -> {
+            setSiteBlockEmbeds(cleanH, checked);
+            syncAllSitesIntoControlCenterJson();
+            updateBottomBarUi();
+        });
+
+        addSwitchRow(list, "Block Javascript on this domain", !isSiteJsEnabled(cleanH), checked -> {
+            setSiteJsEnabled(cleanH, !checked);
+            if (targetTab != null) applyPerSiteSettingsBeforeLoad(targetTab, cleanH);
+            syncAllSitesIntoControlCenterJson();
+            updateBottomBarUi();
+        });
+
+        addSwitchRow(list, "Allow video autoplay on this domain", isSiteVideoAutoplay(cleanH), checked -> {
+            setSiteVideoAutoplay(cleanH, checked);
+            if (targetTab != null) applyPerSiteSettingsBeforeLoad(targetTab, cleanH);
+            syncAllSitesIntoControlCenterJson();
+        });
+
+        addSwitchRow(list, "Auto-translate domain", isSiteAutoTranslate(cleanH), checked -> {
+            setSiteAutoTranslate(cleanH, checked);
+            syncAllSitesIntoControlCenterJson();
+        });
+
+        addSwitchRow(list, "Never translate domain", neverTranslateSites.contains(cleanH), checked -> {
+            if (checked) neverTranslateSites.add(cleanH);
+            else neverTranslateSites.remove(cleanH);
+            saveTranslateListsToPrefs();
+            syncAllSitesIntoControlCenterJson();
+        });
+
+        addSwitchRow(list, "Legacy Chromium mode (tab)", targetTab != null && targetTab.legacyChromiumMode, checked -> {
+            if (targetTab != null) {
+                setLegacyChromiumForTab(targetTab, checked);
+            } else {
+                Toast.makeText(this, "Open " + cleanH + " in a tab to toggle Legacy mode", Toast.LENGTH_SHORT).show();
+            }
+            syncAllSitesIntoControlCenterJson();
+        });
+
+        String curUa = getEffectiveUaMode(cleanH);
+        addMenuActionRow(list, "User-Agent: " + curUa + " (tap to cycle Chrome/Desktop/Googlebot)", cSys(), v -> {
+            String nextUa = UA_MODE_CHROME.equals(curUa) ? UA_MODE_DESKTOP
+                    : (UA_MODE_DESKTOP.equals(curUa) ? UA_MODE_GOOGLEBOT : UA_MODE_CHROME);
+            setUaModeForCurrentContext(cleanH, nextUa);
+            if (targetTab != null) applyPerSiteSettingsBeforeLoad(targetTab, cleanH);
+            syncAllSitesIntoControlCenterJson();
+            dialog.dismiss();
+            showDomainControlDetailDialog(cleanH);
+        });
+
+        int blkCnt = getSiteBlockedSelectors(cleanH).length();
+        addMenuActionRow(list, "⊘ Blocked elements (" + blkCnt + ")", cText(), v -> {
+            dialog.dismiss();
+            showBlockedElementsDialog(targetTab, cleanH);
+        });
+
+        int drkCnt = getSiteDarkRules(cleanH).length();
+        addMenuActionRow(list, "◑ Darken / Black picker rules (" + drkCnt + ")", cMint(), v -> {
+            dialog.dismiss();
+            showDarkenedElementsDialog(targetTab, cleanH);
+        });
+
+        int usrCnt = findUserFilterRulesForHost(cleanH).length();
+        addMenuActionRow(list, "≡ User filter rules for domain (" + usrCnt + ")", cSecondary(), v -> {
+            dialog.dismiss();
+            showUserFilterRulesListDialog();
+        });
+
+        String stCss = getActiveStylusCssForHost(cleanH);
+        addMenuActionRow(list, "✦ Styler scheme & CSS (" + (TextUtils.isEmpty(stCss) ? "none" : (stCss.length() + " chars")) + ")", cSecondary(), v -> {
+            dialog.dismiss();
+            showStylerDialog();
+        });
+
+        addMenuActionRow(list, "✎ Domain notes", cText(), v -> {
+            dialog.dismiss();
+            showWebsiteNotesDialog("https://" + cleanH);
+        });
+
+        addMenuActionRow(list, "↗ Open in tab", cMint(), v -> {
+            dialog.dismiss();
+            navigateCurrentTab("https://" + cleanH);
+        });
+
+        addMenuActionRow(list, "↺ Reset site (vrati sve na zadano)", cDanger(), v -> {
+            resetAllSettingsForDomain(cleanH);
+            dialog.dismiss();
+            showDomainControlDetailDialog(cleanH);
+        });
+
+        scroll.addView(list);
+        int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.64f);
+        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
+
+        Button btnBackList = makePillActionButton("← Natrag na popis", cSurfaceAlt(), cText());
+        btnBackList.setOnClickListener(v -> {
+            dialog.dismiss();
+            showSiteControlCenterDialog();
+        });
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        bLp.setMargins(0, dp(8), 0, 0);
+        box.addView(btnBackList, bLp);
+
+        dialog.show();
+        styleBottomSheetDialog(dialog);
+    }
+
+
     private JSONArray getSiteDarkRules(String host) {
         if (TextUtils.isEmpty(host)) return new JSONArray();
         try {
@@ -8719,6 +9279,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             case "onehand": return "◱ One Hand mode";
             case "picker": return "⌖ Element Picker";
             case "dark_picker": return "◑ Darken Picker";
+            case "site_control": return "⚙ Site Control Center";
             case "legacy_chromium": return "Cr Legacy Chromium (tab)";
             case "qr_scanner": return "⊞ QR Scanner";
             case "qr_generator": return "❖ QR Generator (URL)";
@@ -9927,6 +10488,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             backup.put("speedDial", speedDial);
             backup.put("userFilterRules", getUserFilterRules());
             backup.put("stylusStyles", getStylusStylesArray());
+            backup.put("siteControlCenter", syncAllSitesIntoControlCenterJson());
+            backup.put("siteControlOrder", getSiteControlOrderArray());
 JSONArray tbArr = new JSONArray();
             for (String s : toolbarOrder) tbArr.put(s);
             backup.put("toolbarOrder", tbArr);
@@ -10250,6 +10813,45 @@ JSONArray tbArr = new JSONArray();
                         .putBoolean("global_block_embeds", globalBlockEmbeds)
                         .putBoolean("global_js_enabled", globalJsEnabled)
                         .apply();
+                if (data.has("siteControlOrder")) {
+                    prefs.edit().putString("site_control_order_v1", data.getJSONArray("siteControlOrder").toString()).apply();
+                }
+                if (data.has("siteControlCenter")) {
+                    JSONObject scc = data.optJSONObject("siteControlCenter");
+                    if (scc != null) {
+                        prefs.edit().putString("site_control_center_v1", scc.toString()).apply();
+                        JSONObject sites = scc.optJSONObject("sites");
+                        if (sites != null) {
+                            Iterator<String> it = sites.keys();
+                            while (it.hasNext()) {
+                                String dom = it.next();
+                                JSONObject dObj = sites.optJSONObject(dom);
+                                if (TextUtils.isEmpty(dom) || dObj == null) continue;
+                                if (dObj.has("forceDark")) setSiteForceDark(dom, dObj.optBoolean("forceDark", globalForceDark));
+                                if (dObj.has("adblockEnabled")) setSiteAdblockEnabled(dom, dObj.optBoolean("adblockEnabled", true));
+                                if (dObj.has("blockEmbeds")) setSiteBlockEmbeds(dom, dObj.optBoolean("blockEmbeds", globalBlockEmbeds));
+                                if (dObj.has("jsEnabled")) setSiteJsEnabled(dom, dObj.optBoolean("jsEnabled", globalJsEnabled));
+                                if (dObj.has("videoAutoplay")) setSiteVideoAutoplay(dom, dObj.optBoolean("videoAutoplay", globalVideoAutoplay));
+                                if (dObj.has("autoTranslate")) setSiteAutoTranslate(dom, dObj.optBoolean("autoTranslate", false));
+                                if (dObj.has("userAgentMode")) {
+                                    String uam = dObj.optString("userAgentMode", "");
+                                    if (!TextUtils.isEmpty(uam)) prefs.edit().putString("site_ua_" + dom, uam).apply();
+                                }
+                                if (dObj.has("blockedSelectors")) {
+                                    JSONArray bs = dObj.optJSONArray("blockedSelectors");
+                                    if (bs != null) saveSiteBlockedSelectors(dom, bs);
+                                }
+                                if (dObj.has("darkRules")) {
+                                    JSONArray dr = dObj.optJSONArray("darkRules");
+                                    if (dr != null) saveSiteDarkRules(dom, dr);
+                                }
+                                if (dObj.optBoolean("whitelisted", false)) addHostToWhitelist(dom);
+                                if (dObj.optBoolean("neverTranslate", false)) neverTranslateSites.add(dom);
+                            }
+                            saveTranslateListsToPrefs();
+                        }
+                    }
+                }
                 applyUiTheme();
                 applyForceDarkToAllTabs();
                 applyTextZoomToAllTabs();
@@ -11814,6 +12416,7 @@ JSONArray tbArr = new JSONArray();
             case "onehand": return "◱";
             case "picker": return "⌖";
             case "dark_picker": return "◑";
+            case "site_control": return "⚙︎";
             case "qr_scanner": return "⊞";
             case "qr_generator": return "❖";
             case "auto_reload": return "↻";
@@ -11845,6 +12448,7 @@ JSONArray tbArr = new JSONArray();
             case "onehand": return "One Hand";
             case "picker": return "Picker";
             case "dark_picker": return "Dark Picker";
+            case "site_control": return "Site Control";
             case "qr_scanner": return "QR Scan";
             case "qr_generator": return "QR Code";
             case "auto_reload": return "Auto-Reload";
@@ -11950,6 +12554,7 @@ JSONArray tbArr = new JSONArray();
             case "export_pdf": return "◫";
             case "blocked_elements": return "⊘";
             case "darkened_elements": return "◑";
+            case "site_control": return "⚙︎";
             case "add_speed_dial": return "⊕";
             case "site_dark": return "◐";
             case "site_adblock": return "🛡\uFE0E";
@@ -12016,6 +12621,7 @@ JSONArray tbArr = new JSONArray();
             case "export_pdf": return "Export page to PDF";
             case "blocked_elements": return "Blocked elements";
             case "darkened_elements": return "Darkened elements";
+            case "site_control": return "Site Control Center (all domain settings)";
             case "add_speed_dial": return "Add to Speed Dial";
             case "site_dark": return "Force Dark on this domain";
             case "site_adblock": return "AdBlock on this domain";
@@ -12712,6 +13318,13 @@ JSONArray tbArr = new JSONArray();
                     startDarkPickerOnCurrentTab();
                 });
                 break;
+            case "site_control":
+                addMinimalTopAction(parent, icon, label, v -> {
+                    dialog.dismiss();
+                    returnToMenuOnClose = true;
+                    showSiteControlCenterDialog();
+                });
+                break;
             case "qr_scanner":
                 addMinimalTopAction(parent, "⊞", lbl, v -> {
                     dialog.dismiss();
@@ -13402,6 +14015,13 @@ JSONArray tbArr = new JSONArray();
                 addMinimalListRow(list, "←\uFE0E", lbl, null, v -> {
                     dialog.dismiss();
                     triggerBackAction();
+                });
+                break;
+            case "site_control":
+                addMinimalListRow(list, "⚙︎", lbl, hasHost ? host : "JSON", v -> {
+                    dialog.dismiss();
+                    returnToMenuOnClose = true;
+                    showSiteControlCenterDialog();
                 });
                 break;
             case "bookmarks":
