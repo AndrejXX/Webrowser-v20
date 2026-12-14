@@ -1008,17 +1008,38 @@
   let hudVideoAutoplayAllowed = Boolean(cfg.videoAutoplay);
   let hudLastUserMediaTapTs = 0;
 
+  let hudUserRequestedPlayAny = false;
+
+  function markPlayerContainerUserStarted(targetEl) {
+    hudLastUserMediaTapTs = Date.now();
+    hudUserRequestedPlayAny = true;
+    try {
+      if (targetEl && targetEl.tagName === 'VIDEO' && targetEl.dataset) {
+        targetEl.dataset.hudUserStarted = '1';
+      }
+      const wrap = targetEl && targetEl.closest
+        ? targetEl.closest('video, .video-js, .jwplayer, .plyr, .brid, [class*="brid"], [class*="player"], [id*="brid"], [id*="player"], article, [class*="video"]')
+        : null;
+      if (wrap && wrap.querySelectorAll) {
+        wrap.querySelectorAll('video').forEach(function(v) {
+          if (v && v.dataset) v.dataset.hudUserStarted = '1';
+        });
+      }
+    } catch (e) {}
+  }
+
   if (!isInternal) {
-    document.addEventListener('pointerdown', function() { hudLastUserMediaTapTs = Date.now(); }, true);
-    document.addEventListener('touchend', function() { hudLastUserMediaTapTs = Date.now(); }, { capture: true, passive: true });
-    document.addEventListener('click', function() { hudLastUserMediaTapTs = Date.now(); }, true);
+    document.addEventListener('pointerdown', function(e) { markPlayerContainerUserStarted(e.target); }, true);
+    document.addEventListener('touchend', function(e) { markPlayerContainerUserStarted(e.target); }, { capture: true, passive: true });
+    document.addEventListener('click', function(e) { markPlayerContainerUserStarted(e.target); }, true);
 
     try {
       if (window.HTMLMediaElement && typeof window.HTMLMediaElement.prototype.play === 'function' && !window.HTMLMediaElement.prototype.play.__hudAutoplayWrapped) {
         const origMediaPlay = window.HTMLMediaElement.prototype.play;
         window.HTMLMediaElement.prototype.play = function() {
           if (!hudVideoAutoplayAllowed && this && this.tagName === 'VIDEO') {
-            const userInitiated = (this.dataset && this.dataset.hudUserStarted === '1') || ((Date.now() - hudLastUserMediaTapTs) < 1200);
+            const recentlyTapped = (Date.now() - hudLastUserMediaTapTs) < 12000;
+            const userInitiated = (this.dataset && this.dataset.hudUserStarted === '1') || hudUserRequestedPlayAny || recentlyTapped;
             if (!userInitiated) {
               try {
                 this.removeAttribute('autoplay');
@@ -1144,7 +1165,8 @@
         if (!hudVideoAutoplayAllowed) {
           video.removeAttribute('autoplay');
           video.autoplay = false;
-          const userOk = (video.dataset && video.dataset.hudUserStarted === '1') || ((Date.now() - hudLastUserMediaTapTs) < 1200);
+          const recentlyTapped = (Date.now() - hudLastUserMediaTapTs) < 12000;
+          const userOk = (video.dataset && video.dataset.hudUserStarted === '1') || hudUserRequestedPlayAny || recentlyTapped;
           if (!video.paused && !userOk) {
             try { video.pause(); } catch (e) {}
           }
