@@ -2462,126 +2462,13 @@
     || /anketa|poll|widget|embed/i.test(location.pathname || '');
   const shouldForceDarkHere = (cfg.forceDark || (isSubFrame && !isVideoHost && cfg.darkenSocialEmbeds !== false)) && !isInternal;
 
-  function ensureSocialEmbedDarkStyle() {
-    if (isInternal || isSubFrame) return;
-    if (!cfg.forceDark || cfg.darkenSocialEmbeds === false) return;
-    const bgHex = hudDarkBgStyle === 'gray' ? '#16181c' : '#000000';
-    const cardHex = hudDarkBgStyle === 'gray' ? '#1b1e24' : '#0b0c0e';
-    let embedDarkCss = document.getElementById('__hud_social_embed_dark');
-    if (!embedDarkCss) {
-      embedDarkCss = document.createElement('style');
-      embedDarkCss.id = '__hud_social_embed_dark';
-      (document.head || document.documentElement).appendChild(embedDarkCss);
-    }
-    embedDarkCss.textContent = [
-      'blockquote.twitter-tweet',
-      'blockquote.twitter-video',
-      'blockquote.instagram-media',
-      '.twitter-tweet',
-      '.twitter-tweet-rendered',
-      '.instagram-media-rendered',
-      '[data-twttr-rendered]',
-      '[data-tweet-id]',
-      '[class*="twitter" i]',
-      '[id*="twitter" i]',
-      '[id*="anketa" i]',
-      '[class*="anketa" i]',
-      '[id*="poll" i]',
-      '[class*="poll" i]'
-    ].join(', ') + ' { color-scheme: dark !important; background-color: ' + cardHex + ' !important; color: #e2e6ec !important; border-color: #2f3540 !important; filter: none !important; }\n' +
-    'iframe[src*="twitter.com"], iframe[src*="x.com"], iframe[src*="twimg.com"], iframe[src*="instagram.com"] { color-scheme: dark !important; background-color: ' + bgHex + ' !important; filter: none !important; }\n' +
-    'blockquote.twitter-tweet a, .twitter-tweet-rendered a, [class*="twitter" i] a { color: #38bdf8 !important; }';
-  }
-
-  function applyDarkToTwitterEmbeds() {
-    if (isInternal || isSubFrame || !cfg.forceDark || cfg.darkenSocialEmbeds === false) return;
-    ensureSocialEmbedDarkStyle();
-    const darkSurf = hudDarkBgStyle === 'gray' ? '#1b1e24' : '#0b0c0e';
-    const darkBg = hudDarkBgStyle === 'gray' ? '#16181c' : '#000000';
-    try {
-      const twNodes = document.querySelectorAll(
-        'blockquote.twitter-tweet, blockquote.twitter-video, .twitter-tweet, .twitter-tweet-rendered, [data-twttr-rendered], [data-tweet-id], iframe[src*="twitter.com"], iframe[src*="x.com"]'
-      );
-      for (let i = 0; i < twNodes.length; i++) {
-        const el = twNodes[i];
-        if (!el || isHudOwnEl(el)) continue;
-        if (el.tagName === 'BLOCKQUOTE' && el.getAttribute('data-theme') !== 'dark') {
-          el.setAttribute('data-theme', 'dark');
-        }
-        if (el.tagName === 'IFRAME') {
-          el.style.setProperty('color-scheme', 'dark', 'important');
-          el.style.setProperty('background-color', darkBg, 'important');
-          el.style.setProperty('filter', 'none', 'important');
-        } else {
-          el.style.setProperty('color-scheme', 'dark', 'important');
-          el.style.setProperty('background-color', darkSurf, 'important');
-          el.style.setProperty('color', '#e2e6ec', 'important');
-          el.style.setProperty('border-color', '#2f3540', 'important');
-          el.style.setProperty('filter', 'none', 'important');
-          // Darken light child cards/quote boxes inside the tweet embed (e.g. quoted link preview card)
-          const innerBoxes = el.querySelectorAll('div, article, a, p, span');
-          for (let j = 0; j < innerBoxes.length && j < 60; j++) {
-            const sub = innerBoxes[j];
-            if (!sub || sub.tagName === 'IMG' || sub.tagName === 'VIDEO') continue;
-            const sc = getComputedStyle(sub);
-            const sbg = parseRgba(sc.backgroundColor);
-            if (sbg && sbg.lum > 155 && sbg.a >= 0.35) {
-              sub.style.setProperty('background-color', darkSurf, 'important');
-            }
-            const sfg = parseRgba(sc.color);
-            if (sfg && sfg.lum < 140) {
-              sub.style.setProperty('color', '#e2e6ec', 'important');
-            }
-          }
-          // Keep images, avatars & videos inside embeds un-inverted with natural colors
-          const mediaEls = el.querySelectorAll('img, video');
-          for (let k = 0; k < mediaEls.length; k++) {
-            mediaEls[k].style.setProperty('filter', 'none', 'important');
-          }
-        }
-        const p = el.parentElement;
-        if (p && p !== document.body && p !== document.documentElement) {
-          const pBg = parseRgba(getComputedStyle(p).backgroundColor);
-          if (pBg && pBg.lum > 150) {
-            p.style.setProperty('background-color', darkBg, 'important');
-          }
-        }
-      }
-    } catch (e) {}
-  }
-
-  if (!isInternal && !isSubFrame && cfg.forceDark && cfg.darkenSocialEmbeds !== false) {
-    ensureSocialEmbedDarkStyle();
-    document.addEventListener('DOMContentLoaded', applyDarkToTwitterEmbeds, { once: true });
-    window.addEventListener('load', function() {
-      applyDarkToTwitterEmbeds();
-      setTimeout(applyDarkToTwitterEmbeds, 700);
-      setTimeout(applyDarkToTwitterEmbeds, 1900);
-      setTimeout(applyDarkToTwitterEmbeds, 3800);
-    }, { once: true });
-    if (document.documentElement) {
-      let twObsTimer = null;
-      const twObs = new MutationObserver(function() {
-        if (twObsTimer) return;
-        twObsTimer = setTimeout(function() {
-          twObsTimer = null;
-          applyDarkToTwitterEmbeds();
-          enhanceSocialEmbedsWithClickableLinks();
-        }, 180);
-      });
-      twObs.observe(document.documentElement, { childList: true, subtree: true });
-      setTimeout(function() { twObs.disconnect(); }, 15000);
-    }
-  }
-
-  // Add clickable dark link pills to embedded Twitter/X and Instagram posts
   function extractSocialPostUrl(el) {
     if (!el) return '';
     try {
       const instaPerm = el.getAttribute('data-instgrm-permalink');
       if (instaPerm && /^https?:\/\//i.test(instaPerm)) return instaPerm.split('?')[0];
-      if (el.tagName === 'BLOCKQUOTE') {
-        const links = el.querySelectorAll('a[href]');
+      if (el.tagName === 'BLOCKQUOTE' || el.querySelector) {
+        const links = el.tagName === 'BLOCKQUOTE' ? el.querySelectorAll('a[href]') : el.querySelectorAll('a[href]');
         for (let i = links.length - 1; i >= 0; i--) {
           const h = links[i].href || '';
           if (/^https?:\/\/(www\.)?(twitter\.com|x\.com)\/[^/]+\/status\/\d+/i.test(h)) return h.split('?')[0];
@@ -2613,90 +2500,137 @@
     return '';
   }
 
-  function enhanceSocialEmbedsWithClickableLinks() {
+  function extractSocialPostText(el) {
+    if (!el) return '';
+    try {
+      const clone = el.cloneNode(true);
+      clone.querySelectorAll('img, video, picture, source, svg, iframe, script, style').forEach(function(m) {
+        m.remove();
+      });
+      const pNode = clone.querySelector('p');
+      let rawTxt = pNode ? (pNode.innerText || pNode.textContent || '') : (clone.innerText || clone.textContent || '');
+      rawTxt = rawTxt.replace(/\s+/g, ' ').trim();
+      rawTxt = rawTxt.replace(/^(View this post on Instagram|A post shared by\s+[^—]+—?)\s*/i, '').trim();
+      if (rawTxt.length > 420) rawTxt = rawTxt.slice(0, 417) + '…';
+      return rawTxt;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function stripAndReplaceSocialEmbeds() {
     if (isInternal || isSubFrame || !document.body) return;
     try {
+      // Remove external Twitter/Instagram widget loader scripts so they never re-inject broken iframes
+      document.querySelectorAll('script[src*="platform.twitter.com/widgets.js"], script[src*="platform.x.com/widgets.js"], script[src*="instagram.com/embed.js"]').forEach(function(sc) {
+        sc.remove();
+      });
+
       const nodes = document.querySelectorAll(
-        'blockquote.twitter-tweet, blockquote.instagram-media, iframe[src*="twitter.com"], iframe[src*="x.com"], iframe[src*="instagram.com"]'
+        'blockquote.twitter-tweet, blockquote.twitter-video, blockquote.instagram-media, .twitter-tweet, .twitter-tweet-rendered, .instagram-media, .instagram-media-rendered, [data-twttr-rendered], [data-tweet-id], iframe[src*="twitter.com"], iframe[src*="x.com"], iframe[src*="twimg.com"], iframe[src*="instagram.com"]'
       );
+
       for (let i = 0; i < nodes.length; i++) {
         const el = nodes[i];
-        if (!el) continue;
+        if (!el || !el.isConnected || isHudOwnEl(el)) continue;
         const outerWrap = el.closest
-          ? (el.closest('.twitter-tweet-rendered, .twitter-tweet, .instagram-media-rendered, [data-twttr-rendered], [data-tweet-id]') || el)
+          ? (el.closest('.twitter-tweet-rendered, .twitter-tweet, .instagram-media-rendered, .instagram-media, [data-twttr-rendered], [data-tweet-id]') || el)
           : el;
-        if (outerWrap.tagName === 'IFRAME') {
-          outerWrap.style.setProperty('width', '100%', 'important');
-          outerWrap.style.setProperty('max-width', '100%', 'important');
-          outerWrap.style.setProperty('display', 'block', 'important');
-          outerWrap.style.setProperty('clear', 'both', 'important');
-        } else {
-          outerWrap.style.setProperty('display', 'block', 'important');
-          outerWrap.style.setProperty('width', '100%', 'important');
-          outerWrap.style.setProperty('max-width', '100%', 'important');
-          outerWrap.style.setProperty('clear', 'both', 'important');
-          const innerFrame = outerWrap.querySelector('iframe');
-          if (innerFrame) {
-            innerFrame.style.setProperty('width', '100%', 'important');
-            innerFrame.style.setProperty('max-width', '100%', 'important');
-            innerFrame.style.setProperty('display', 'block', 'important');
-          }
-        }
-        // Remove any stray pill that Twitter's widget script pulled inside the flex wrapper
-        if (outerWrap !== el && outerWrap.querySelector) {
-          const strayInner = outerWrap.querySelectorAll('[id^="__hud_social_link_"]');
-          for (let s = 0; s < strayInner.length; s++) {
-            strayInner[s].remove();
-          }
-        }
-        if (el.getAttribute('data-hud-social-linked') === '1' || outerWrap.getAttribute('data-hud-social-linked') === '1') continue;
+        if (!outerWrap || !outerWrap.isConnected) continue;
+
+        const postUrl = extractSocialPostUrl(outerWrap) || extractSocialPostUrl(el);
+        const postText = extractSocialPostText(outerWrap) || extractSocialPostText(el);
+
+        // Remove any previously inserted duplicate pills right before outerWrap
         const prevSib = outerWrap.previousElementSibling;
         if (prevSib && prevSib.id && prevSib.id.indexOf('__hud_social_link_') === 0) {
-          el.setAttribute('data-hud-social-linked', '1');
-          outerWrap.setAttribute('data-hud-social-linked', '1');
+          prevSib.remove();
+        }
+
+        if (!postUrl && !postText) {
+          outerWrap.remove();
           continue;
         }
-        const postUrl = extractSocialPostUrl(el);
-        if (!postUrl) continue;
-        el.setAttribute('data-hud-social-linked', '1');
-        outerWrap.setAttribute('data-hud-social-linked', '1');
-        const isInsta = /instagram\.com/i.test(postUrl);
-        const pill = document.createElement('a');
-        pill.id = '__hud_social_link_' + Date.now() + '_' + i;
-        pill.href = postUrl;
-        pill.textContent = (isInsta ? '↗ Otvori na Instagramu: ' : '↗ Otvori na X / Twitter: ')
-          + postUrl.replace(/^https?:\/\/(www\.)?/, '');
-        pill.style.cssText =
-          'display:block;width:100%;margin:10px 0 6px 0;padding:8px 12px;' +
-          'border-radius:10px;border:1px solid #303640;background:#1a1d23;color:#38bdf8;' +
-          'font-family:-apple-system,Roboto,sans-serif;font-size:11.5px;font-weight:700;text-decoration:none;' +
-          'white-space:normal;word-break:break-all;box-sizing:border-box;clear:both;';
-        pill.addEventListener('click', function(ev) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          try {
-            if (pickerActive) {
-              sessionStorage.setItem('__hud_reopen_picker_on_load', '1');
+
+        const isInsta = /instagram\.com/i.test(postUrl || outerWrap.className || '');
+        const card = document.createElement('div');
+        card.id = '__hud_social_link_' + Date.now() + '_' + i;
+        card.setAttribute('data-hud-social-card', '1');
+        card.style.cssText =
+          'display:block;width:100%;margin:12px 0;padding:11px 13px;' +
+          'border-radius:12px;border:1px solid #303640;background:#1a1d23;color:#e2e6ec;' +
+          'font-family:-apple-system,Roboto,sans-serif;box-sizing:border-box;clear:both;';
+
+        if (postText) {
+          const textDiv = document.createElement('div');
+          textDiv.textContent = postText;
+          textDiv.style.cssText =
+            'font-size:13px;line-height:1.45;color:#e2e6ec;margin-bottom:' + (postUrl ? '8px' : '0') + ';' +
+            'white-space:normal;word-break:break-word;';
+          card.appendChild(textDiv);
+        }
+
+        if (postUrl) {
+          const linkEl = document.createElement('a');
+          linkEl.href = postUrl;
+          linkEl.textContent = (isInsta ? '↗ Otvori na Instagramu: ' : '↗ Otvori na X / Twitter: ')
+            + postUrl.replace(/^https?:\/\/(www\.)?/, '');
+          linkEl.style.cssText =
+            'display:block;font-size:12px;font-weight:700;color:#38bdf8;text-decoration:none;' +
+            'white-space:normal;word-break:break-all;';
+          linkEl.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            try {
+              if (pickerActive) {
+                sessionStorage.setItem('__hud_reopen_picker_on_load', '1');
+              }
+              window.location.assign(postUrl);
+            } catch (err) {
+              try { window.location.href = postUrl; } catch (e2) {}
             }
-            window.location.assign(postUrl);
-          } catch (err) {
-            try { window.location.href = postUrl; } catch (e2) {}
-          }
-        }, true);
+          }, true);
+          card.appendChild(linkEl);
+        }
+
         if (outerWrap.parentNode) {
-          outerWrap.parentNode.insertBefore(pill, outerWrap);
+          outerWrap.parentNode.replaceChild(card, outerWrap);
         }
       }
     } catch (e) {}
   }
 
   if (!isInternal && !isSubFrame) {
-    document.addEventListener('DOMContentLoaded', enhanceSocialEmbedsWithClickableLinks, { once: true });
+    let socialCss = document.getElementById('__hud_social_embed_strip_css');
+    if (!socialCss) {
+      socialCss = document.createElement('style');
+      socialCss.id = '__hud_social_embed_strip_css';
+      socialCss.textContent =
+        'blockquote.twitter-tweet, blockquote.twitter-video, blockquote.instagram-media, ' +
+        '.twitter-tweet-rendered, .instagram-media-rendered, ' +
+        'iframe[src*="twitter.com"], iframe[src*="x.com"], iframe[src*="twimg.com"], iframe[src*="instagram.com"] ' +
+        '{ display: none !important; }';
+      (document.head || document.documentElement).appendChild(socialCss);
+    }
+    document.addEventListener('DOMContentLoaded', stripAndReplaceSocialEmbeds, { once: true });
     window.addEventListener('load', function() {
-      enhanceSocialEmbedsWithClickableLinks();
-      setTimeout(enhanceSocialEmbedsWithClickableLinks, 1200);
-      setTimeout(enhanceSocialEmbedsWithClickableLinks, 2800);
+      stripAndReplaceSocialEmbeds();
+      setTimeout(stripAndReplaceSocialEmbeds, 600);
+      setTimeout(stripAndReplaceSocialEmbeds, 1600);
+      setTimeout(stripAndReplaceSocialEmbeds, 3200);
     }, { once: true });
+    if (document.documentElement) {
+      let socObsTimer = null;
+      const socObs = new MutationObserver(function() {
+        if (socObsTimer) return;
+        socObsTimer = setTimeout(function() {
+          socObsTimer = null;
+          stripAndReplaceSocialEmbeds();
+        }, 120);
+      });
+      socObs.observe(document.documentElement, { childList: true, subtree: true });
+      setTimeout(function() { socObs.disconnect(); }, 20000);
+    }
   }
 
   window.addEventListener('pageshow', function(ev) {

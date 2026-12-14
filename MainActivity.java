@@ -5366,6 +5366,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         if (tab.legacyChromiumMode || (!globalAdblockEnabled && !globalBlockEmbeds)) {
                             return super.shouldInterceptRequest(view, request);
                         }
+                        String lowReqUrl = fullReqUrl.toLowerCase(Locale.ROOT);
+                        if (lowReqUrl.contains("platform.twitter.com/widgets.js")
+                                || lowReqUrl.contains("platform.x.com/widgets.js")
+                                || lowReqUrl.contains("instagram.com/embed.js")) {
+                            return new WebResourceResponse(
+                                    "application/javascript", "utf-8", new ByteArrayInputStream(new byte[0])
+                            );
+                        }
                         if (isSiteBlockEmbeds(pageHost) && hostSetContains(EMBED_WIDGET_HOSTS, reqHost)) {
                             tab.blockedAds++;
                             return new WebResourceResponse(
