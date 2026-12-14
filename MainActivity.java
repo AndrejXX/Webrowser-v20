@@ -8522,6 +8522,26 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         Toast.makeText(this, "✓ Reset all settings for " + cleanH, Toast.LENGTH_SHORT).show();
     }
 
+    private void removeDomainFromControlCenterList(String host) {
+        if (TextUtils.isEmpty(host)) return;
+        String cleanH = host.toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
+        JSONObject root = getSiteControlCenterJson();
+        JSONObject sitesObj = root.optJSONObject("sites");
+        if (sitesObj != null) {
+            sitesObj.remove(cleanH);
+            try { root.put("sites", sitesObj); } catch (Exception ignored) {}
+            saveSiteControlCenterJson(root);
+        }
+        JSONArray ord = getSiteControlOrderArray();
+        JSONArray nextOrd = new JSONArray();
+        for (int i = 0; i < ord.length(); i++) {
+            String item = ord.optString(i, "").trim().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
+            if (!cleanH.equals(item)) nextOrd.put(ord.optString(i));
+        }
+        saveSiteControlOrderArray(nextOrd);
+        Toast.makeText(this, "Uklonjeno s popisa: " + cleanH, Toast.LENGTH_SHORT).show();
+    }
+
     private void showSiteControlCenterDialog() {
         syncAllSitesIntoControlCenterJson();
         BrowserTab curTab = getCurrentTab();
@@ -8531,6 +8551,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         JSONObject sitesObj = root.optJSONObject("sites");
         if (sitesObj == null) sitesObj = new JSONObject();
 
+        // Build ordered list: current open domain ALWAYS first, then custom order, then most recent visited
         List<String> orderedHosts = new ArrayList<>();
         Set<String> added = new HashSet<>();
         if (!TextUtils.isEmpty(currentHost)) {
@@ -8545,6 +8566,23 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 added.add(h);
             }
         }
+        List<String> recentFromHistory = new ArrayList<>();
+        JSONArray hist = getHistoryArray();
+        for (int i = hist.length() - 1; i >= 0; i--) {
+            JSONObject ho = hist.optJSONObject(i);
+            if (ho != null) {
+                String h = extractHost(ho.optString("url", ""));
+                if (!TextUtils.isEmpty(h) && !added.contains(h) && !recentFromHistory.contains(h)) {
+                    recentFromHistory.add(h);
+                }
+            }
+        }
+        for (String h : recentFromHistory) {
+            if (!added.contains(h)) {
+                orderedHosts.add(h);
+                added.add(h);
+            }
+        }
         Iterator<String> keys = sitesObj.keys();
         while (keys.hasNext()) {
             String h = keys.next();
@@ -8554,144 +8592,232 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
         }
 
+        final int maxRecentLimit = 30;
+        final boolean[] showAllMore = { false };
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(bottomSheetBg());
         box.setPadding(dp(14), dp(14), dp(14), dp(14));
 
         TextView hdr = new TextView(this);
-        hdr.setText("SITE CONTROL CENTER (" + orderedHosts.size() + " SITES • JSON)");
+        hdr.setText("SITE CONTROL CENTER (" + Math.min(maxRecentLimit, orderedHosts.size()) + " / " + orderedHosts.size() + " SITES)");
         hdr.setTextColor(cMint());
         hdr.setTypeface(Typeface.DEFAULT_BOLD);
         hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        hdr.setPadding(0, 0, 0, dp(4));
+        hdr.setPadding(0, 0, 0, dp(6));
         box.addView(hdr);
 
-        TextView sub = new TextView(this);
-        sub.setText("Trenutno otvorena domena je prva. Uredi naziv (✎), redoslijed (↑/↓) ili otvori postavke sitea.");
-        sub.setTextColor(cMuted());
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        sub.setPadding(0, 0, 0, dp(8));
-        box.addView(sub);
-
         AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        // Color Scheme quick selector bar
+        LinearLayout schemeRow = new LinearLayout(this);
+        schemeRow.setOrientation(LinearLayout.HORIZONTAL);
+        schemeRow.setGravity(Gravity.CENTER_VERTICAL);
+        schemeRow.setPadding(0, 0, 0, dp(8));
+
+        TextView lblScheme = new TextView(this);
+        lblScheme.setText("Shema:");
+        lblScheme.setTextColor(cMuted());
+        lblScheme.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        lblScheme.setTypeface(Typeface.DEFAULT_BOLD);
+        lblScheme.setPadding(0, 0, dp(6), 0);
+        schemeRow.addView(lblScheme);
+
+        final String[][] quickSchemes = new String[][] {
+                {"dark_grey", "Dark Grey"},
+                {"dark", "Dark"},
+                {"black", "OLED"},
+                {"grey", "Grey"},
+                {"white", "Light"}
+        };
+        for (final String[] qs : quickSchemes) {
+            boolean activeSc = qs[0].equals(browserSchemeId);
+            TextView scBtn = makeBarButton(qs[1], 10f, activeSc ? cOnPrimary() : cText());
+            scBtn.setPadding(dp(7), dp(4), dp(7), dp(4));
+            scBtn.setBackground(pillBg(activeSc ? cMint() : cSurfaceAlt(), activeSc ? cMint() : cBorder(), 1, 8));
+            scBtn.setOnClickListener(v -> {
+                applyBrowserUiScheme(qs[0]);
+                applyUiTheme();
+                dialog.dismiss();
+                showSiteControlCenterDialog();
+            });
+            LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(0, dp(28), 1f);
+            scLp.setMargins(dp(2), 0, dp(2), 0);
+            schemeRow.addView(scBtn, scLp);
+        }
+        box.addView(schemeRow);
+
+        // Searchable filter input
+        EditText etSearch = styledDialogInput("Pretraži domenu ili naziv...", "", false);
+        box.addView(etSearch, marginBottom(dp(8)));
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
 
-        for (int i = 0; i < orderedHosts.size(); i++) {
-            final int pos = i;
-            final String h = orderedHosts.get(i);
-            final boolean isCur = !TextUtils.isEmpty(currentHost) && h.equals(currentHost);
-            JSONObject sObj = sitesObj.optJSONObject(h);
-            String customName = sObj != null ? sObj.optString("customName", "").trim() : "";
-            int blkCnt = getSiteBlockedSelectors(h).length();
-            int drkCnt = getSiteDarkRules(h).length();
-            int usrCnt = findUserFilterRulesForHost(h).length();
-            String uaMode = getEffectiveUaMode(h);
+        final Runnable[] renderListRef = new Runnable[1];
+        renderListRef[0] = () -> {
+            list.removeAllViews();
+            String q = etSearch.getText() != null ? etSearch.getText().toString().trim().toLowerCase(Locale.ROOT) : "";
 
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(10), dp(8), dp(6), dp(8));
-            row.setBackground(pillBg(isCur ? cMintBg() : cBg(), isCur ? cMint() : cBorder(), 1, 11));
-
-            LinearLayout infoCol = new LinearLayout(this);
-            infoCol.setOrientation(LinearLayout.VERTICAL);
-
-            TextView tvTitle = new TextView(this);
-            String titleStr = (isCur ? "★ " : "") + h + (!TextUtils.isEmpty(customName) ? (" (" + customName + ")") : "");
-            tvTitle.setText(titleStr);
-            tvTitle.setTextColor(isCur ? cMint() : cText());
-            tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
-            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            tvTitle.setSingleLine(true);
-            tvTitle.setEllipsize(TextUtils.TruncateAt.END);
-
-            String meta = "UA:" + uaMode
-                    + (blkCnt > 0 ? (" • Blk:" + blkCnt) : "")
-                    + (drkCnt > 0 ? (" • Dark:" + drkCnt) : "")
-                    + (usrCnt > 0 ? (" • User:" + usrCnt) : "");
-            TextView tvMeta = new TextView(this);
-            tvMeta.setText(meta);
-            tvMeta.setTextColor(cMuted());
-            tvMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-            tvMeta.setSingleLine(true);
-            tvMeta.setEllipsize(TextUtils.TruncateAt.END);
-
-            infoCol.addView(tvTitle);
-            infoCol.addView(tvMeta);
-            infoCol.setOnClickListener(v -> {
-                dialog.dismiss();
-                showDomainControlDetailDialog(h);
-            });
-            row.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            TextView btnRename = makeBarButton("✎", 14, cMint());
-            btnRename.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-            btnRename.setOnClickListener(v -> {
-                dialog.dismiss();
-                AlertDialog.Builder rb = new AlertDialog.Builder(this);
-                rb.setTitle("Naziv za " + h);
-                final EditText etName = new EditText(this);
-                etName.setText(customName);
-                etName.setHint("Prilagođeni naziv sitea...");
-                etName.setTextColor(cText());
-                etName.setSelection(etName.getText().length());
-                rb.setView(etName);
-                rb.setPositiveButton("Spremi", (d2, w2) -> {
-                    setCustomDomainDisplayName(h, etName.getText() != null ? etName.getText().toString().trim() : "");
-                    showSiteControlCenterDialog();
-                });
-                rb.setNegativeButton("Odustani", (d2, w2) -> showSiteControlCenterDialog());
-                rb.show();
-            });
-            LinearLayout.LayoutParams rnLp = new LinearLayout.LayoutParams(dp(30), dp(30));
-            rnLp.setMargins(dp(4), 0, 0, 0);
-            row.addView(btnRename, rnLp);
-
-            if (pos > 0) {
-                TextView btnUp = makeBarButton("↑", 14, cText());
-                btnUp.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                btnUp.setOnClickListener(v -> {
-                    List<String> mutable = new ArrayList<>(orderedHosts);
-                    String tmp = mutable.get(pos - 1);
-                    mutable.set(pos - 1, mutable.get(pos));
-                    mutable.set(pos, tmp);
-                    JSONArray nextOrd = new JSONArray();
-                    for (String itemH : mutable) nextOrd.put(itemH);
-                    saveSiteControlOrderArray(nextOrd);
-                    dialog.dismiss();
-                    showSiteControlCenterDialog();
-                });
-                LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(dp(28), dp(30));
-                uLp.setMargins(dp(3), 0, 0, 0);
-                row.addView(btnUp, uLp);
+            List<String> filtered = new ArrayList<>();
+            for (String h : orderedHosts) {
+                String cName = getCustomDomainDisplayName(h).toLowerCase(Locale.ROOT);
+                if (TextUtils.isEmpty(q) || h.toLowerCase(Locale.ROOT).contains(q) || cName.contains(q)) {
+                    filtered.add(h);
+                }
             }
 
-            if (pos < orderedHosts.size() - 1) {
-                TextView btnDn = makeBarButton("↓", 14, cText());
-                btnDn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                btnDn.setOnClickListener(v -> {
-                    List<String> mutable = new ArrayList<>(orderedHosts);
-                    String tmp = mutable.get(pos + 1);
-                    mutable.set(pos + 1, mutable.get(pos));
-                    mutable.set(pos, tmp);
-                    JSONArray nextOrd = new JSONArray();
-                    for (String itemH : mutable) nextOrd.put(itemH);
-                    saveSiteControlOrderArray(nextOrd);
+            int cap = showAllMore[0] || !TextUtils.isEmpty(q) ? filtered.size() : Math.min(maxRecentLimit, filtered.size());
+            for (int i = 0; i < cap; i++) {
+                final int pos = i;
+                final String h = filtered.get(i);
+                final boolean isCur = !TextUtils.isEmpty(currentHost) && h.equals(currentHost);
+                String customName = getCustomDomainDisplayName(h);
+                int blkCnt = getSiteBlockedSelectors(h).length();
+                int drkCnt = getSiteDarkRules(h).length();
+                int usrCnt = findUserFilterRulesForHost(h).length();
+                String uaMode = getEffectiveUaMode(h);
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(10), dp(8), dp(6), dp(8));
+                row.setBackground(pillBg(isCur ? cMintBg() : cBg(), isCur ? cMint() : cBorder(), 1, 11));
+
+                LinearLayout infoCol = new LinearLayout(this);
+                infoCol.setOrientation(LinearLayout.VERTICAL);
+
+                TextView tvTitle = new TextView(this);
+                String titleStr = (isCur ? "★ " : "") + h + (!TextUtils.isEmpty(customName) ? (" (" + customName + ")") : "");
+                tvTitle.setText(titleStr);
+                tvTitle.setTextColor(isCur ? cMint() : cText());
+                tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+                tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                tvTitle.setSingleLine(true);
+                tvTitle.setEllipsize(TextUtils.TruncateAt.END);
+
+                String meta = "UA:" + uaMode
+                        + (blkCnt > 0 ? (" • Blk:" + blkCnt) : "")
+                        + (drkCnt > 0 ? (" • Dark:" + drkCnt) : "")
+                        + (usrCnt > 0 ? (" • User:" + usrCnt) : "");
+                TextView tvMeta = new TextView(this);
+                tvMeta.setText(meta);
+                tvMeta.setTextColor(cMuted());
+                tvMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                tvMeta.setSingleLine(true);
+                tvMeta.setEllipsize(TextUtils.TruncateAt.END);
+
+                infoCol.addView(tvTitle);
+                infoCol.addView(tvMeta);
+                infoCol.setOnClickListener(v -> {
                     dialog.dismiss();
-                    showSiteControlCenterDialog();
+                    showDomainControlDetailDialog(h);
                 });
-                LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(28), dp(30));
-                dLp.setMargins(dp(3), 0, 0, 0);
-                row.addView(btnDn, dLp);
+                row.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView btnRename = makeBarButton("✎", 14, cMint());
+                btnRename.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                btnRename.setOnClickListener(v -> {
+                    dialog.dismiss();
+                    AlertDialog.Builder rb = new AlertDialog.Builder(this);
+                    rb.setTitle("Naziv za " + h);
+                    final EditText etName = new EditText(this);
+                    etName.setText(customName);
+                    etName.setHint("Prilagođeni naziv sitea...");
+                    etName.setTextColor(cText());
+                    etName.setSelection(etName.getText().length());
+                    rb.setView(etName);
+                    rb.setPositiveButton("Spremi", (d2, w2) -> {
+                        setCustomDomainDisplayName(h, etName.getText() != null ? etName.getText().toString().trim() : "");
+                        showSiteControlCenterDialog();
+                    });
+                    rb.setNegativeButton("Odustani", (d2, w2) -> showSiteControlCenterDialog());
+                    rb.show();
+                });
+                LinearLayout.LayoutParams rnLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+                rnLp.setMargins(dp(3), 0, 0, 0);
+                row.addView(btnRename, rnLp);
+
+                if (pos > 0) {
+                    TextView btnUp = makeBarButton("↑", 13, cText());
+                    btnUp.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnUp.setOnClickListener(v -> {
+                        List<String> mutable = new ArrayList<>(orderedHosts);
+                        int idxA = mutable.indexOf(filtered.get(pos - 1));
+                        int idxB = mutable.indexOf(h);
+                        if (idxA >= 0 && idxB >= 0) {
+                            String tmp = mutable.get(idxA);
+                            mutable.set(idxA, mutable.get(idxB));
+                            mutable.set(idxB, tmp);
+                            JSONArray nextOrd = new JSONArray();
+                            for (String itemH : mutable) nextOrd.put(itemH);
+                            saveSiteControlOrderArray(nextOrd);
+                        }
+                        dialog.dismiss();
+                        showSiteControlCenterDialog();
+                    });
+                    LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(dp(26), dp(28));
+                    uLp.setMargins(dp(2), 0, 0, 0);
+                    row.addView(btnUp, uLp);
+                }
+
+                if (pos < filtered.size() - 1) {
+                    TextView btnDn = makeBarButton("↓", 13, cText());
+                    btnDn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnDn.setOnClickListener(v -> {
+                        List<String> mutable = new ArrayList<>(orderedHosts);
+                        int idxA = mutable.indexOf(h);
+                        int idxB = mutable.indexOf(filtered.get(pos + 1));
+                        if (idxA >= 0 && idxB >= 0) {
+                            String tmp = mutable.get(idxA);
+                            mutable.set(idxA, mutable.get(idxB));
+                            mutable.set(idxB, tmp);
+                            JSONArray nextOrd = new JSONArray();
+                            for (String itemH : mutable) nextOrd.put(itemH);
+                            saveSiteControlOrderArray(nextOrd);
+                        }
+                        dialog.dismiss();
+                        showSiteControlCenterDialog();
+                    });
+                    LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(26), dp(28));
+                    dLp.setMargins(dp(2), 0, 0, 0);
+                    row.addView(btnDn, dLp);
+                }
+
+                TextView btnDel = makeBarButton("×", 16, cDanger());
+                btnDel.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                btnDel.setOnClickListener(v -> {
+                    removeDomainFromControlCenterList(h);
+                    orderedHosts.remove(h);
+                    renderListRef[0].run();
+                });
+                LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(dp(26), dp(28));
+                delLp.setMargins(dp(3), 0, 0, 0);
+                row.addView(btnDel, delLp);
+
+                list.addView(row, marginBottom(dp(5)));
             }
 
-            list.addView(row, marginBottom(dp(5)));
-        }
+            if (!showAllMore[0] && TextUtils.isEmpty(q) && filtered.size() > maxRecentLimit) {
+                int extraCnt = filtered.size() - maxRecentLimit;
+                Button btnMore = makePillActionButton("More (" + extraCnt + " starijih siteova)", cSurfaceAlt(), cMint());
+                btnMore.setOnClickListener(v -> {
+                    showAllMore[0] = true;
+                    renderListRef[0].run();
+                });
+                list.addView(btnMore, marginBottom(dp(5)));
+            }
+        };
 
+        etSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { renderListRef[0].run(); }
+        });
+
+        renderListRef[0].run();
         scroll.addView(list);
         int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.54f);
         box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
