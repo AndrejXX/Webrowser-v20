@@ -951,6 +951,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 result -> {
                     if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null && result.getData().getData() != null) {
                         Uri destUri = result.getData().getData();
+                        String lbl = extractTreeFolderLabel(destUri);
+                        if (!TextUtils.isEmpty(lbl)) {
+                            lastDownloadTreeLabel = lbl;
+                            prefs.edit().putString("last_download_tree_label", lastDownloadTreeLabel).apply();
+                        }
                         downloadToCustomUri(destUri, pendingDlUrl, pendingDlUa, pendingDlReferer, pendingDlMime, pendingDlFileName);
                     }
                 }
@@ -10917,18 +10922,27 @@ JSONArray tbArr = new JSONArray();
             finalName = finalName.replaceAll("[\\\\/:*?\"<>|]", "_");
             dialog.dismiss();
 
+            if (url.startsWith("blob:")) {
+                BrowserTab t = getCurrentTab();
+                if (t != null && t.webView != null) {
+                    t.webView.evaluateJavascript(
+                            "if(window.__hudFetchBlobDownload){window.__hudFetchBlobDownload(" + JSONObject.quote(url) + "," + JSONObject.quote(finalName) + ");}",
+                            null
+                    );
+                }
+                return;
+            }
             pendingDlUrl = url;
             pendingDlUa = userAgent == null ? "" : userAgent;
             pendingDlReferer = refererUrl == null ? "" : refererUrl;
             pendingDlMime = TextUtils.isEmpty(mimeType) ? "*/*" : mimeType;
             pendingDlFileName = finalName;
 
-            Intent treeInt = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-            treeInt.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                    | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-            pickDownloadTreeLauncher.launch(treeInt);
+            Intent createInt = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            createInt.addCategory(Intent.CATEGORY_OPENABLE);
+            createInt.setType(pendingDlMime.contains("*") ? "*/*" : pendingDlMime);
+            createInt.putExtra(Intent.EXTRA_TITLE, finalName);
+            saveDownloadAsLauncher.launch(createInt);
         });
         box.addView(btnPickLoc, marginBottom(dp(8)));
 
