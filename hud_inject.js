@@ -3416,7 +3416,12 @@
       ' outline: 3px solid #ef4444 !important;' +
       ' outline-offset: -3px !important;' +
       ' box-shadow: inset 0 0 0 3px #ef4444 !important;' +
-      '}';
+      '}\n' +
+      '#__hud_picker_bar, #__hud_picker_bar * { box-sizing: border-box !important; }\n' +
+      '#__hud_picker_bar #__hp_drag_handle { display: flex !important; flex-direction: row !important; justify-content: space-between !important; align-items: center !important; gap: 6px !important; margin-bottom: 8px !important; width: 100% !important; }\n' +
+      '#__hud_picker_bar #__hp_btn_grid { display: grid !important; grid-template-columns: repeat(6, minmax(0, 1fr)) !important; gap: 4px !important; width: 100% !important; }\n' +
+      '#__hud_picker_bar #__hp_btn_grid button { display: flex !important; align-items: center !important; justify-content: center !important; width: 100% !important; min-width: 0 !important; max-width: none !important; height: 34px !important; min-height: 34px !important; max-height: 34px !important; margin: 0 !important; padding: 0 2px !important; line-height: 1.05 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }\n' +
+      '#__hud_picker_bar #__hp_dock_toggle { display: inline-flex !important; align-items: center !important; justify-content: center !important; width: 26px !important; min-width: 26px !important; height: 22px !important; margin: 0 !important; padding: 0 !important; }';
     (document.head || document.documentElement).appendChild(pickerCss);
 
     pickerBar = document.createElement('div');
@@ -3432,7 +3437,7 @@
         '<span id="__hud_picker_info" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:10px;color:#a3a8b0;font-family:monospace;">Drag bar or tap element</span>' +
         '<button id="__hp_dock_toggle" type="button" title="Move Top / Bottom" style="flex:0 0 auto;height:22px;padding:0 7px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">↕</button>' +
       '</div>' +
-      '<div style="display:grid;grid-template-columns:1fr 1fr 1.1fr 1.25fr 0.85fr 0.85fr;gap:4px;">' +
+      '<div id="__hp_btn_grid" style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;">' +
         '<button id="__hp_parent" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Broader ↑</button>' +
         '<button id="__hp_child" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Narrower ↓</button>' +
         '<button id="__hp_block" type="button" style="height:33px;border-radius:999px;border:2px solid #ef4444;background:#2a0b0e;color:#ffffff;font-size:10.5px;font-weight:900;opacity:0.95;">Block</button>' +
