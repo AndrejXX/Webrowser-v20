@@ -979,7 +979,17 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                                 .putString("last_download_tree_uri", lastDownloadTreeUri)
                                 .putString("last_download_tree_label", lastDownloadTreeLabel)
                                 .apply();
-                        downloadToTreeFolder(treeUri, pendingDlUrl, pendingDlUa, pendingDlReferer, pendingDlMime, pendingDlFileName);
+                        if (!TextUtils.isEmpty(pendingDlUrl) && pendingDlUrl.startsWith("blob:")) {
+                            BrowserTab t = getCurrentTab();
+                            if (t != null && t.webView != null) {
+                                t.webView.evaluateJavascript(
+                                        "if(window.__hudFetchBlobDownload){window.__hudFetchBlobDownload(" + JSONObject.quote(pendingDlUrl) + "," + JSONObject.quote(pendingDlFileName) + ");}",
+                                        null
+                                );
+                            }
+                        } else {
+                            downloadToTreeFolder(treeUri, pendingDlUrl, pendingDlUa, pendingDlReferer, pendingDlMime, pendingDlFileName);
+                        }
                     }
                 }
         );
@@ -10729,10 +10739,18 @@ JSONArray tbArr = new JSONArray();
             backup.put("blockedSelectors", blockedMap);
 
             JSONObject siteDarkMap = new JSONObject();
-            for (String k : prefs.getAll().keySet()) {
+            Map<String, ?> allPrefs = prefs.getAll();
+            for (String k : allPrefs.keySet()) {
                 if (k.startsWith("site_dark_")) {
                     String hostKey = k.substring("site_dark_".length());
-                    siteDarkMap.put(hostKey, prefs.getBoolean(k, globalForceDark));
+                    Object rawVal = allPrefs.get(k);
+                    boolean boolVal = globalForceDark;
+                    if (rawVal instanceof Boolean) {
+                        boolVal = (Boolean) rawVal;
+                    } else if (rawVal instanceof String) {
+                        boolVal = Boolean.parseBoolean(((String) rawVal).trim());
+                    }
+                    siteDarkMap.put(hostKey, boolVal);
                 }
             }
             backup.put("siteDarkOverrides", siteDarkMap);
@@ -11879,9 +11897,12 @@ JSONArray tbArr = new JSONArray();
         title.setPadding(0, 0, 0, dp(4));
         box.addView(title);
 
+        boolean hasCustomFolder = !TextUtils.isEmpty(lastDownloadTreeUri);
+        String folderTitle = TextUtils.isEmpty(lastDownloadTreeLabel) ? "Custom folder" : lastDownloadTreeLabel;
+
         TextView sub = new TextView(this);
-        sub.setText("Save to Downloads folder or choose another location?");
-        sub.setTextColor(cMuted());
+        sub.setText(hasCustomFolder ? ("Remembered folder: " + folderTitle) : "Save to Downloads folder or choose another location?");
+        sub.setTextColor(hasCustomFolder ? cMint() : cMuted());
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         sub.setPadding(0, 0, 0, dp(10));
         box.addView(sub);
@@ -11891,65 +11912,71 @@ JSONArray tbArr = new JSONArray();
 
         AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
 
-        if (!TextUtils.isEmpty(lastDownloadTreeUri)) {
-            String folderTitle = TextUtils.isEmpty(lastDownloadTreeLabel) ? "Last folder" : lastDownloadTreeLabel;
-            Button btnLastFolder = makePillActionButton("📁 Save to " + folderTitle, cSurfaceAlt(), cMint());
-            btnLastFolder.setBackground(pillBg(cSurfaceAlt(), cMint(), 1, 20));
-            btnLastFolder.setOnClickListener(v -> {
+        if (hasCustomFolder) {
+            Button btnRemembered = makePillActionButton("📁 Save to " + folderTitle, cSurfaceAlt(), cMint());
+            btnRemembered.setBackground(pillBg(cSurfaceAlt(), cMint(), 1, 20));
+            btnRemembered.setOnClickListener(v -> {
                 String finalName = etName.getText().toString().trim();
                 if (TextUtils.isEmpty(finalName)) finalName = suggestedName;
-                finalName = finalName.replaceAll("[\\\\/:*?\"<>|]", "_");
+                finalName = finalName.replaceAll("[\\/:*?\"<>|]", "_");
                 dialog.dismiss();
                 downloadToTreeFolder(Uri.parse(lastDownloadTreeUri), url, userAgent, refererUrl, mimeType, finalName);
             });
-            box.addView(btnLastFolder, marginBottom(dp(8)));
-        }
+            box.addView(btnRemembered, marginBottom(dp(8)));
 
-        Button btnDefault = makePillActionButton("↓ Save to Downloads", cSurfaceAlt(), cSys());
-        btnDefault.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 20));
-        btnDefault.setOnClickListener(v -> {
-            String finalName = etName.getText().toString().trim();
-            if (TextUtils.isEmpty(finalName)) finalName = suggestedName;
-            finalName = finalName.replaceAll("[\\\\/:*?\"<>|]", "_");
-            dialog.dismiss();
-            executeDefaultDownload(url, userAgent, mimeType, refererUrl, finalName);
-        });
-        box.addView(btnDefault, marginBottom(dp(8)));
+            Button btnDefault = makePillActionButton("↓ Save to Downloads (default)", cSurfaceAlt(), cSys());
+            btnDefault.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 20));
+            btnDefault.setOnClickListener(v -> {
+                String finalName = etName.getText().toString().trim();
+                if (TextUtils.isEmpty(finalName)) finalName = suggestedName;
+                finalName = finalName.replaceAll("[\\/:*?\"<>|]", "_");
+                lastDownloadTreeUri = "";
+                lastDownloadTreeLabel = "";
+                prefs.edit().remove("last_download_tree_uri").remove("last_download_tree_label").apply();
+                dialog.dismiss();
+                executeDefaultDownload(url, userAgent, mimeType, refererUrl, finalName);
+            });
+            box.addView(btnDefault, marginBottom(dp(8)));
+        } else {
+            Button btnDefault = makePillActionButton("↓ Save to Downloads", cSurfaceAlt(), cSys());
+            btnDefault.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 20));
+            btnDefault.setOnClickListener(v -> {
+                String finalName = etName.getText().toString().trim();
+                if (TextUtils.isEmpty(finalName)) finalName = suggestedName;
+                finalName = finalName.replaceAll("[\\/:*?\"<>|]", "_");
+                dialog.dismiss();
+                executeDefaultDownload(url, userAgent, mimeType, refererUrl, finalName);
+            });
+            box.addView(btnDefault, marginBottom(dp(8)));
+        }
 
         Button btnPickLoc = makePillActionButton("⊞ Change location...", cSurfaceAlt(), cText());
         btnPickLoc.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 20));
         btnPickLoc.setOnClickListener(v -> {
             String finalName = etName.getText().toString().trim();
             if (TextUtils.isEmpty(finalName)) finalName = suggestedName;
-            finalName = finalName.replaceAll("[\\\\/:*?\"<>|]", "_");
+            finalName = finalName.replaceAll("[\\/:*?\"<>|]", "_");
             dialog.dismiss();
 
-            if (url.startsWith("blob:")) {
-                BrowserTab t = getCurrentTab();
-                if (t != null && t.webView != null) {
-                    t.webView.evaluateJavascript(
-                            "if(window.__hudFetchBlobDownload){window.__hudFetchBlobDownload(" + JSONObject.quote(url) + "," + JSONObject.quote(finalName) + ");}",
-                            null
-                    );
-                }
-                return;
-            }
             pendingDlUrl = url;
-            pendingDlUa = userAgent == null ? "" : userAgent;
-            pendingDlReferer = refererUrl == null ? "" : refererUrl;
+            pendingDlUa = userAgent;
+            pendingDlReferer = refererUrl;
             pendingDlMime = TextUtils.isEmpty(mimeType) ? "*/*" : mimeType;
             pendingDlFileName = finalName;
 
-            Intent createInt = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            createInt.addCategory(Intent.CATEGORY_OPENABLE);
-            createInt.setType(pendingDlMime.contains("*") ? "*/*" : pendingDlMime);
-            createInt.putExtra(Intent.EXTRA_TITLE, finalName);
-            saveDownloadAsLauncher.launch(createInt);
+            Intent treeIntent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            treeIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            if (!TextUtils.isEmpty(lastDownloadTreeUri)) {
+                try {
+                    treeIntent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(lastDownloadTreeUri));
+                } catch (Exception ignored) {}
+            }
+            pickDownloadTreeLauncher.launch(treeIntent);
         });
         box.addView(btnPickLoc, marginBottom(dp(8)));
 
-        Button btnCancel = makePillActionButton("Cancel", cBg(), cMuted());
-        btnCancel.setBackground(pillBg(cBg(), cBorder(), 1, 20));
+        Button btnCancel = makePillActionButton("Cancel", cSurfaceAlt(), cMuted());
+        btnCancel.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 20));
         btnCancel.setOnClickListener(v -> dialog.dismiss());
         box.addView(btnCancel);
 
