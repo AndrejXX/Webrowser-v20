@@ -8264,11 +8264,21 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private void setUaModeForCurrentContext(String host, String uaMode) {
-        if (!TextUtils.isEmpty(host)) {
-            prefs.edit().putString("site_ua_" + host, uaMode).apply();
+        String cleanH = normHostKey(host);
+        if (!TextUtils.isEmpty(cleanH)) {
+            prefs.edit().putString("site_ua_" + cleanH, uaMode).commit();
+            for (BrowserTab t : tabs) {
+                if (t != null && t.webView != null) {
+                    String th = normHostKey(getEffectiveHostForTab(t));
+                    if (TextUtils.isEmpty(th)) th = normHostKey(extractHost(t.url));
+                    if (cleanH.equals(th)) {
+                        applyPerSiteSettingsBeforeLoad(t, cleanH);
+                    }
+                }
+            }
         } else {
             globalUaMode = uaMode;
-            prefs.edit().putString("global_ua_mode", uaMode).apply();
+            prefs.edit().putString("global_ua_mode", uaMode).commit();
         }
     }
 
@@ -8890,12 +8900,30 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         BrowserTab matchedTab = null;
         for (BrowserTab t : tabs) {
-            if (t != null && cleanH.equals(getEffectiveHostForTab(t))) {
+            if (t != null && (cleanH.equals(getEffectiveHostForTab(t)) || cleanH.equals(extractHost(t.url)))) {
                 matchedTab = t;
                 break;
             }
         }
+        if (matchedTab == null && getCurrentTab() != null && !TextUtils.isEmpty(getCurrentTab().url)) {
+            String curH = extractHost(getCurrentTab().url);
+            if (cleanH.equals(curH) || curH.endsWith("." + cleanH) || cleanH.contains(cleanH)) {
+                matchedTab = getCurrentTab();
+            }
+        }
         final BrowserTab targetTab = matchedTab;
+        if (targetTab != null && targetTab.webView != null && !targetTab.legacyChromiumMode) {
+            String effUaNow = getEffectiveUaMode(cleanH);
+            String wantUaStr = resolveUaString(effUaNow);
+            try {
+                if (!wantUaStr.equals(targetTab.webView.getSettings().getUserAgentString())) {
+                    targetTab.webView.getSettings().setUserAgentString(wantUaStr);
+                    if (!TextUtils.isEmpty(targetTab.url) && (targetTab.url.startsWith("http://") || targetTab.url.startsWith("https://"))) {
+                        targetTab.webView.reload();
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -9373,8 +9401,21 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
             String uaMode = getEffectiveUaMode(host);
             String desiredUa = resolveUaString(uaMode);
-            if (!desiredUa.equals(s.getUserAgentString())) {
+            String curUaStr = s.getUserAgentString();
+            if (!desiredUa.equals(curUaStr)) {
                 s.setUserAgentString(desiredUa);
+                if (!TextUtils.isEmpty(tab.url) && (tab.url.startsWith("http://") || tab.url.startsWith("https://"))
+                        && !TextUtils.isEmpty(curUaStr) && tab.webView.getProgress() > 0 && tab.webView.getProgress() < 100) {
+                    final WebView wvRef = tab.webView;
+                    wvRef.post(() -> {
+                        try {
+                            if (wvRef.getSettings() != null && !desiredUa.equals(wvRef.getSettings().getUserAgentString())) {
+                                wvRef.getSettings().setUserAgentString(desiredUa);
+                            }
+                            wvRef.reload();
+                        } catch (Exception ignored) {}
+                    });
+                }
             }
             boolean isDesktop = UA_MODE_DESKTOP.equals(uaMode);
             if (tab.lastDesktopScaleApplied == null || tab.lastDesktopScaleApplied != isDesktop) {
