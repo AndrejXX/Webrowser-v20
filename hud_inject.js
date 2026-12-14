@@ -2661,7 +2661,7 @@
         card.id = '__hud_social_link_' + Date.now() + '_' + i;
         card.setAttribute('data-hud-social-card', '1');
         card.style.cssText =
-          'display:block;width:100%;margin:12px 0;padding:11px 13px;' +
+          'display:block;width:100%;margin:10px 0;padding:11px 13px;' +
           'border-radius:12px;border:1px solid #303640;background:#1a1d23;color:#e2e6ec;' +
           'font-family:-apple-system,Roboto,sans-serif;box-sizing:border-box;clear:both;';
 
