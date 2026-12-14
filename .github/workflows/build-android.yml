@@ -90,6 +90,6 @@ jobs:
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: WebBrowser-v63.0-release
+          name: WebBrowser-v64.0-release
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: warn
