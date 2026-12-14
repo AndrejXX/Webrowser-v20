@@ -5532,6 +5532,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             @Override
             public void onPageStarted(WebView view, String loadedUrl, Bitmap favicon) {
                 String safeUrl = loadedUrl != null ? loadedUrl : "";
+                if (!tab.legacyChromiumMode && !TextUtils.isEmpty(safeUrl) && !BUILTIN_HOME_URL.equals(safeUrl)) {
+                    applyPerSiteSettingsBeforeLoad(tab, extractHost(safeUrl));
+                }
                 tab.url = safeUrl;
                 touchTabActivity(tab);
                 tab.detectedVideos.clear();
@@ -8251,8 +8254,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private String getEffectiveUaMode(String host) {
-        if (!TextUtils.isEmpty(host) && prefs.contains("site_ua_" + host)) {
-            return prefs.getString("site_ua_" + host, globalUaMode);
+        String cleanH = normHostKey(host);
+        if (!TextUtils.isEmpty(cleanH)) {
+            if (prefs.contains("site_ua_" + cleanH)) {
+                return prefs.getString("site_ua_" + cleanH, globalUaMode);
+            }
+            if (!cleanH.equals(host) && !TextUtils.isEmpty(host) && prefs.contains("site_ua_" + host)) {
+                return prefs.getString("site_ua_" + host, globalUaMode);
+            }
         }
         return globalUaMode;
     }
@@ -9402,20 +9411,20 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             String uaMode = getEffectiveUaMode(host);
             String desiredUa = resolveUaString(uaMode);
             String curUaStr = s.getUserAgentString();
-            if (!desiredUa.equals(curUaStr)) {
-                s.setUserAgentString(desiredUa);
-                if (!TextUtils.isEmpty(tab.url) && (tab.url.startsWith("http://") || tab.url.startsWith("https://"))
-                        && !TextUtils.isEmpty(curUaStr) && tab.webView.getProgress() > 0 && tab.webView.getProgress() < 100) {
-                    final WebView wvRef = tab.webView;
-                    wvRef.post(() -> {
-                        try {
-                            if (wvRef.getSettings() != null && !desiredUa.equals(wvRef.getSettings().getUserAgentString())) {
-                                wvRef.getSettings().setUserAgentString(desiredUa);
-                            }
-                            wvRef.reload();
-                        } catch (Exception ignored) {}
-                    });
-                }
+            s.setUserAgentString(desiredUa);
+            if (!desiredUa.equals(curUaStr) && !TextUtils.isEmpty(tab.url)
+                    && (tab.url.startsWith("http://") || tab.url.startsWith("https://"))
+                    && !TextUtils.isEmpty(curUaStr) && !tab.isReloading && tab.webView.getProgress() > 0) {
+                final WebView wvRef = tab.webView;
+                tab.isReloading = true;
+                wvRef.post(() -> {
+                    try {
+                        if (wvRef.getSettings() != null) {
+                            wvRef.getSettings().setUserAgentString(desiredUa);
+                        }
+                        wvRef.reload();
+                    } catch (Exception ignored) {}
+                });
             }
             boolean isDesktop = UA_MODE_DESKTOP.equals(uaMode);
             if (tab.lastDesktopScaleApplied == null || tab.lastDesktopScaleApplied != isDesktop) {
