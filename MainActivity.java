@@ -8323,6 +8323,19 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
+    private boolean isSiteSocialEmbedsAllowed(String host) {
+        String h = normHostKey(host);
+        if (TextUtils.isEmpty(h)) return false;
+        return prefs.getBoolean("site_social_embeds_" + h, false);
+    }
+
+    private void setSiteSocialEmbedsAllowed(String host, boolean allowed) {
+        String h = normHostKey(host);
+        if (!TextUtils.isEmpty(h)) {
+            prefs.edit().putBoolean("site_social_embeds_" + h, allowed).commit();
+        }
+    }
+
     private boolean isSiteAutoTranslate(String host) {
         return !TextUtils.isEmpty(host) && prefs.getBoolean("site_autotrans_" + host, false);
     }
@@ -8508,6 +8521,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 .remove("site_js_" + cleanH)
                 .remove("site_autoplay_" + cleanH)
                 .remove("site_autotrans_" + cleanH)
+                .remove("site_social_embeds_" + cleanH)
                 .remove("site_ua_" + cleanH)
                 .remove("site_blocks_" + cleanH)
                 .remove("site_dark_rules_" + cleanH)
@@ -8940,6 +8954,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         addSwitchRow(list, "Allow video autoplay on this domain", isSiteVideoAutoplay(cleanH), checked -> {
             setSiteVideoAutoplay(cleanH, checked);
             if (targetTab != null) applyPerSiteSettingsBeforeLoad(targetTab, cleanH);
+            syncAllSitesIntoControlCenterJson();
+        });
+
+        addSwitchRow(list, "Allow social embeds (X, IG, FB, TikTok)", isSiteSocialEmbedsAllowed(cleanH), checked -> {
+            setSiteSocialEmbedsAllowed(cleanH, checked);
+            if (targetTab != null && targetTab.webView != null) targetTab.webView.reload();
             syncAllSitesIntoControlCenterJson();
         });
 
@@ -15713,6 +15733,12 @@ JSONArray tbArr = new JSONArray();
                 o.put("backgroundPlay", globalBackgroundPlay);
                 o.put("videoAutoplay", isSiteVideoAutoplay(eff));
                 o.put("blockEmbeds", isSiteBlockEmbeds(eff));
+                boolean socAllowed = isSiteSocialEmbedsAllowed(eff);
+                o.put("socialEmbedsAllowed", socAllowed);
+                o.put("embedTwitter", socAllowed);
+                o.put("embedInstagram", socAllowed);
+                o.put("embedFacebook", socAllowed);
+                o.put("embedTiktok", socAllowed);
                 o.put("darkenSocialEmbeds", true);
                 o.put("targetLang", translateTargetLang);
                 o.put("targetLangName", getShortLanguageName(translateTargetLang));
