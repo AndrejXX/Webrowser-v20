@@ -9026,15 +9026,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         });
 
         String curUa = getEffectiveUaMode(cleanH);
-        addMenuActionRow(list, "User-Agent: " + curUa + " (tap to cycle Chrome/Desktop/Googlebot)", cSys(), v -> {
-            String nextUa = UA_MODE_CHROME.equals(curUa) ? UA_MODE_DESKTOP
-                    : (UA_MODE_DESKTOP.equals(curUa) ? UA_MODE_GOOGLEBOT : UA_MODE_CHROME);
-            setUaModeForCurrentContext(cleanH, nextUa);
-            if (targetTab != null) applyPerSiteSettingsBeforeLoad(targetTab, cleanH);
-            syncAllSitesIntoControlCenterJson();
-            dialog.dismiss();
-            showDomainControlDetailDialog(cleanH);
-        });
 
         int blkCnt = getSiteBlockedSelectors(cleanH).length();
         addMenuActionRow(list, "⊘ Blocked elements (" + blkCnt + ")", cText(), v -> {
