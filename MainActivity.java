@@ -2098,28 +2098,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             return true;
         });
 
-    private void startDarkPickerOnCurrentTab() {
-        BrowserTab ct = getCurrentTab();
-        String h = ct != null ? getEffectiveHostForTab(ct) : "";
-        if (ct == null || ct.webView == null || TextUtils.isEmpty(h)) {
-            Toast.makeText(this, "Open a web page first", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (!isSiteJsEnabled(h)) {
-            ct.darkPickerTempJsEnabled = true;
-            try { ct.webView.getSettings().setJavaScriptEnabled(true); } catch (Exception ignored) {}
-            String startCmd = "if(window.__hudStartDarkPicker){window.__hudStartDarkPicker();}";
-            if (!TextUtils.isEmpty(injectedScriptSource)) {
-                ct.webView.evaluateJavascript(injectedScriptSource + "\n" + startCmd, null);
-            } else {
-                ct.webView.evaluateJavascript(startCmd, null);
-            }
-            Toast.makeText(this, "Darken Picker active (JS temporarily ON for " + h + ")", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        ct.webView.evaluateJavascript("if(window.__hudStartDarkPicker){window.__hudStartDarkPicker();}", null);
-    }
-
         btnDarkPicker = makeBarButton("◑", 15.5f, cMint());
         btnDarkPicker.setOnClickListener(v -> startDarkPickerOnCurrentTab());
         btnDarkPicker.setOnLongClickListener(v -> {
@@ -2188,6 +2166,29 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         btnMenu = makeBarButton("⋮", 20, cText());
         btnMenu.setOnClickListener(v -> showMainMenuDialog());
     }
+    private void startDarkPickerOnCurrentTab() {
+        BrowserTab ct = getCurrentTab();
+        String h = ct != null ? getEffectiveHostForTab(ct) : "";
+        if (ct == null || ct.webView == null || TextUtils.isEmpty(h)) {
+            Toast.makeText(this, "Open a web page first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!isSiteJsEnabled(h)) {
+            ct.darkPickerTempJsEnabled = true;
+            try { ct.webView.getSettings().setJavaScriptEnabled(true); } catch (Exception ignored) {}
+            String startCmd = "if(window.__hudStartDarkPicker){window.__hudStartDarkPicker();}";
+            if (!TextUtils.isEmpty(injectedScriptSource)) {
+                ct.webView.evaluateJavascript(injectedScriptSource + "\n" + startCmd, null);
+            } else {
+                ct.webView.evaluateJavascript(startCmd, null);
+            }
+            Toast.makeText(this, "Darken Picker active (JS temporarily ON for " + h + ")", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ct.webView.evaluateJavascript("if(window.__hudStartDarkPicker){window.__hudStartDarkPicker();}", null);
+    }
+
+
 
     private boolean isToolbarLayoutToken(String id) {
         return id != null && (id.startsWith("spacer_") || id.startsWith("flex_spacer_") || id.startsWith("new_row_"));
