@@ -152,7 +152,8 @@
       adblockEnabled: true,
       youtubeAdSkipEnabled: true,
       hideGoogleAi: true,
-      pinchZoomEnabled: true
+      pinchZoomEnabled: true,
+      videoAutoplay: false
     };
   }
 
@@ -943,6 +944,55 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 3c2. BLOCK VIDEO AUTOPLAY UNTIL USER CLICKS PLAY (WHEN cfg.videoAutoplay === false)
+  // ---------------------------------------------------------------------------
+  let hudVideoAutoplayAllowed = Boolean(cfg.videoAutoplay);
+  let hudLastUserMediaTapTs = 0;
+
+  if (!isInternal) {
+    document.addEventListener('pointerdown', function() { hudLastUserMediaTapTs = Date.now(); }, true);
+    document.addEventListener('touchend', function() { hudLastUserMediaTapTs = Date.now(); }, { capture: true, passive: true });
+    document.addEventListener('click', function() { hudLastUserMediaTapTs = Date.now(); }, true);
+
+    try {
+      if (window.HTMLMediaElement && typeof window.HTMLMediaElement.prototype.play === 'function' && !window.HTMLMediaElement.prototype.play.__hudAutoplayWrapped) {
+        const origMediaPlay = window.HTMLMediaElement.prototype.play;
+        window.HTMLMediaElement.prototype.play = function() {
+          if (!hudVideoAutoplayAllowed && this && this.tagName === 'VIDEO') {
+            const userInitiated = (this.dataset && this.dataset.hudUserStarted === '1') || ((Date.now() - hudLastUserMediaTapTs) < 1200);
+            if (!userInitiated) {
+              try {
+                this.removeAttribute('autoplay');
+                this.autoplay = false;
+                this.pause();
+              } catch (e) {}
+              return Promise.resolve();
+            }
+            if (this.dataset) this.dataset.hudUserStarted = '1';
+          }
+          return origMediaPlay.apply(this, arguments);
+        };
+        window.HTMLMediaElement.prototype.play.__hudAutoplayWrapped = true;
+      }
+    } catch (e) {}
+  }
+
+  window.__hudSetVideoAutoplay = function(allowed) {
+    hudVideoAutoplayAllowed = Boolean(allowed);
+    if (!hudVideoAutoplayAllowed) {
+      try {
+        document.querySelectorAll('video').forEach(function(v) {
+          v.removeAttribute('autoplay');
+          v.autoplay = false;
+          if (!v.paused && (!v.dataset || v.dataset.hudUserStarted !== '1')) {
+            v.pause();
+          }
+        });
+      } catch (e) {}
+    }
+  };
+
+  // ---------------------------------------------------------------------------
   // 3d. HTML5 VIDEO PLAYER, PERSISTENT AUDIO UNMUTE & STREAM DETECTOR
   // ---------------------------------------------------------------------------
   if (!isInternal) {
@@ -1032,6 +1082,14 @@
     function ensureVideoUsable(video) {
       if (!video || video.tagName !== 'VIDEO') return;
       try {
+        if (!hudVideoAutoplayAllowed) {
+          video.removeAttribute('autoplay');
+          video.autoplay = false;
+          const userOk = (video.dataset && video.dataset.hudUserStarted === '1') || ((Date.now() - hudLastUserMediaTapTs) < 1200);
+          if (!video.paused && !userOk) {
+            try { video.pause(); } catch (e) {}
+          }
+        }
         harvestVideoElementSources(video);
         video.setAttribute('playsinline', '');
         video.setAttribute('webkit-playsinline', '');
@@ -1166,6 +1224,7 @@
         if (wrap) {
           const v = wrap.tagName === 'VIDEO' ? wrap : wrap.querySelector('video');
           if (v) {
+            v.dataset.hudUserStarted = '1';
             v.dataset.hudUserMuted = '0';
             unmuteVideoIfNotUserMuted(v);
             notifyNativeVideoPlaying();
@@ -2197,14 +2256,17 @@
       '[class*="product" i][class*="grid" i], [class*="catalog" i], [class*="plp" i], [class*="grid-wrapper" i], [class*="list-view" i] {' +
       ' background-color: ' + bgHex + ' !important;' +
       '}' +
-      '[class*="product-card" i], [class*="product-tile" i], [class*="grid-item" i], [class*="item-card" i], [data-testid*="product" i] {' +
+      '[class*="product-card" i], [class*="product-tile" i], [class*="grid-item" i], [class*="item-card" i], [data-testid*="product" i], article[class*="product" i], li[class*="product" i] {' +
       ' background-color: ' + cardHex + ' !important; color: #e2e6ec !important; border-color: #2f3540 !important;' +
       '}' +
       '[class*="product-card" i] a, [class*="product-tile" i] a, [class*="grid-item" i] a, [class*="product-card" i] [class*="title" i], [class*="product-card" i] [class*="price" i] {' +
       ' color: #e2e6ec !important;' +
       '}' +
-      '[class*="product-card" i] img, [class*="product-tile" i] img, [class*="grid-item" i] img {' +
-      ' background-color: ' + subHex + ' !important; filter: none !important;' +
+      '[class*="product" i] picture, [class*="product" i] figure, [class*="product-image" i], [class*="tile" i] picture, [class*="grid-item" i] picture {' +
+      ' background-color: ' + subHex + ' !important;' +
+      '}' +
+      '[class*="product-card" i] img, [class*="product-tile" i] img, [class*="grid-item" i] img, [class*="product-image" i] img, [data-testid*="product" i] img {' +
+      ' background-color: ' + subHex + ' !important; filter: brightness(0.84) contrast(1.04) !important;' +
       '}';
   }
 

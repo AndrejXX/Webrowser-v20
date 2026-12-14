@@ -191,10 +191,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab",
             "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
             "save_offline", "download_video", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "reader_mode", "tts_reader", "news_feed", "export_pdf", "blocked_elements", "add_speed_dial",
-            "site_dark", "site_adblock", "site_embeds", "site_js", "site_autotrans", "offer_translate", "translate_settings", "site_clear_data",
+            "site_dark", "site_adblock", "site_embeds", "site_js", "site_autoplay", "site_autotrans", "offer_translate", "translate_settings", "site_clear_data",
             "ad_filters", "ad_whitelist", "bottom_bar_icons", "menu_folders", "home_page",
             "restore_session", "dark_ui_theme", "cookie_killer", "popup_blocker",
-            "bg_play", "ext_ip_whois", "ext_clear_urls",
+            "bg_play", "video_autoplay", "ext_ip_whois", "ext_clear_urls",
             "ext_site_notes", "ext_consent_matic", "ext_single_file", "ext_stylus",
             "backup_buttons", "incognito_tab", "clear_cache"
     );
@@ -375,6 +375,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean globalCookieKiller = true;
     private boolean globalPopupBlocker = true;
     private boolean globalBackgroundPlay = true;
+    private boolean globalVideoAutoplay = false;
     private String translateTargetLang = "hr";
     private boolean offerToTranslate = true;
     private boolean showHomeNewsFeed = true;
@@ -570,6 +571,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private ActivityResultLauncher<Intent> fileChooserLauncher;
     private ValueCallback<Uri[]> fileUploadCallback;
     private ActivityResultLauncher<Intent> saveDownloadAsLauncher;
+    private ActivityResultLauncher<Intent> pickDownloadTreeLauncher;
+    private String lastDownloadTreeUri = "";
+    private String lastDownloadTreeLabel = "";
     private ActivityResultLauncher<Intent> qrScanImageLauncher;
     private String pendingDlUrl = "";
     private String pendingDlUa = "";
@@ -783,6 +787,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         globalCookieKiller = prefs.getBoolean("global_cookie_killer", true);
         globalPopupBlocker = prefs.getBoolean("global_popup_blocker", true);
         globalBackgroundPlay = prefs.getBoolean("global_bg_play", true);
+        globalVideoAutoplay = prefs.getBoolean("global_video_autoplay", false);
+        lastDownloadTreeUri = prefs.getString("last_download_tree_uri", "");
+        lastDownloadTreeLabel = prefs.getString("last_download_tree_label", "");
         translateTargetLang = prefs.getString("translate_target_lang", "hr");
         offerToTranslate = prefs.getBoolean("offer_to_translate", true);
         showHomeNewsFeed = prefs.getBoolean("show_home_news_feed", true);
@@ -945,6 +952,27 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null && result.getData().getData() != null) {
                         Uri destUri = result.getData().getData();
                         downloadToCustomUri(destUri, pendingDlUrl, pendingDlUa, pendingDlReferer, pendingDlMime, pendingDlFileName);
+                    }
+                }
+        );
+
+        pickDownloadTreeLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null && result.getData().getData() != null) {
+                        Uri treeUri = result.getData().getData();
+                        try {
+                            int takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+                            getContentResolver().takePersistableUriPermission(treeUri, takeFlags);
+                        } catch (Exception ignored) {}
+                        String folderLabel = extractTreeFolderLabel(treeUri);
+                        lastDownloadTreeUri = treeUri.toString();
+                        lastDownloadTreeLabel = folderLabel;
+                        prefs.edit()
+                                .putString("last_download_tree_uri", lastDownloadTreeUri)
+                                .putString("last_download_tree_label", lastDownloadTreeLabel)
+                                .apply();
+                        downloadToTreeFolder(treeUri, pendingDlUrl, pendingDlUa, pendingDlReferer, pendingDlMime, pendingDlFileName);
                     }
                 }
         );
@@ -5207,7 +5235,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         s.setDisplayZoomControls(false);
         s.setSupportMultipleWindows(true);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
-        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setMediaPlaybackRequiresUserGesture(!globalVideoAutoplay);
         s.setAllowFileAccess(true);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         s.setTextZoom(textZoomPercent);
@@ -8235,6 +8263,78 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
+
+    private String extractTreeFolderLabel(Uri treeUri) {
+        if (treeUri == null) return "Selected folder";
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(treeUri);
+            if (!TextUtils.isEmpty(docId)) {
+                int colon = docId.indexOf(':');
+                String pathPart = colon >= 0 ? docId.substring(colon + 1) : docId;
+                if (!TextUtils.isEmpty(pathPart)) {
+                    int slash = pathPart.lastIndexOf('/');
+                    String leaf = slash >= 0 ? pathPart.substring(slash + 1) : pathPart;
+                    if (!TextUtils.isEmpty(leaf)) return leaf;
+                }
+            }
+        } catch (Exception ignored) {}
+        String seg = treeUri.getLastPathSegment();
+        if (!TextUtils.isEmpty(seg)) {
+            int colon = seg.lastIndexOf(':');
+            String clean = colon >= 0 ? seg.substring(colon + 1) : seg;
+            if (!TextUtils.isEmpty(clean)) return clean;
+        }
+        return "Selected folder";
+    }
+
+    private void downloadToTreeFolder(final Uri treeUri, final String url, final String userAgent, final String refererUrl, final String mimeType, final String fileName) {
+        if (treeUri == null) {
+            executeDefaultDownload(url, userAgent, mimeType, refererUrl, fileName);
+            return;
+        }
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(treeUri);
+            Uri parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+            String effectiveMime = TextUtils.isEmpty(mimeType) || mimeType.contains("*") ? "application/octet-stream" : mimeType;
+            Uri createdDocUri = DocumentsContract.createDocument(getContentResolver(), parentDocUri, effectiveMime, fileName);
+            if (createdDocUri != null) {
+                downloadToCustomUri(createdDocUri, url, userAgent, refererUrl, effectiveMime, fileName);
+                return;
+            }
+        } catch (Exception ignored) {}
+        Toast.makeText(this, "Saved folder unavailable — please choose folder again", Toast.LENGTH_SHORT).show();
+        lastDownloadTreeUri = "";
+        lastDownloadTreeLabel = "";
+        prefs.edit().remove("last_download_tree_uri").remove("last_download_tree_label").apply();
+        executeDefaultDownload(url, userAgent, mimeType, refererUrl, fileName);
+    }
+
+    private boolean isSiteVideoAutoplay(String host) {
+        if (TextUtils.isEmpty(host)) return globalVideoAutoplay;
+        if (prefs.contains("site_autoplay_" + host)) {
+            return prefs.getBoolean("site_autoplay_" + host, globalVideoAutoplay);
+        }
+        return globalVideoAutoplay;
+    }
+
+    private void setSiteVideoAutoplay(String host, boolean enabled) {
+        if (!TextUtils.isEmpty(host)) {
+            prefs.edit().putBoolean("site_autoplay_" + host, enabled).apply();
+        }
+    }
+
+    private void applyVideoAutoplayToAllTabs() {
+        for (BrowserTab t : tabs) {
+            if (t == null || t.webView == null) continue;
+            String h = getEffectiveHostForTab(t);
+            boolean allow = isSiteVideoAutoplay(h);
+            try {
+                t.webView.getSettings().setMediaPlaybackRequiresUserGesture(!allow);
+                t.webView.evaluateJavascript("if(window.__hudSetVideoAutoplay){window.__hudSetVideoAutoplay(" + allow + ");}", null);
+            } catch (Exception ignored) {}
+        }
+    }
+
     private boolean isSiteBlockEmbeds(String host) {
         if (TextUtils.isEmpty(host)) return globalBlockEmbeds;
         Boolean cached = siteEmbedsCache.get(host);
@@ -8294,6 +8394,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             if (s.getJavaScriptEnabled() != jsEnabled) {
                 s.setJavaScriptEnabled(jsEnabled);
             }
+            boolean allowAutoplay = isInternalHome || isSiteVideoAutoplay(host);
+            s.setMediaPlaybackRequiresUserGesture(!allowAutoplay);
 
             String uaMode = getEffectiveUaMode(host);
             String desiredUa = resolveUaString(uaMode);
@@ -10782,6 +10884,20 @@ JSONArray tbArr = new JSONArray();
 
         AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
 
+        if (!TextUtils.isEmpty(lastDownloadTreeUri)) {
+            String folderTitle = TextUtils.isEmpty(lastDownloadTreeLabel) ? "Last folder" : lastDownloadTreeLabel;
+            Button btnLastFolder = makePillActionButton("📁 Save to " + folderTitle, cSurfaceAlt(), cMint());
+            btnLastFolder.setBackground(pillBg(cSurfaceAlt(), cMint(), 1, 20));
+            btnLastFolder.setOnClickListener(v -> {
+                String finalName = etName.getText().toString().trim();
+                if (TextUtils.isEmpty(finalName)) finalName = suggestedName;
+                finalName = finalName.replaceAll("[\\\\/:*?\"<>|]", "_");
+                dialog.dismiss();
+                downloadToTreeFolder(Uri.parse(lastDownloadTreeUri), url, userAgent, refererUrl, mimeType, finalName);
+            });
+            box.addView(btnLastFolder, marginBottom(dp(8)));
+        }
+
         Button btnDefault = makePillActionButton("↓ Save to Downloads", cSurfaceAlt(), cSys());
         btnDefault.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 20));
         btnDefault.setOnClickListener(v -> {
@@ -10801,27 +10917,18 @@ JSONArray tbArr = new JSONArray();
             finalName = finalName.replaceAll("[\\\\/:*?\"<>|]", "_");
             dialog.dismiss();
 
-            if (url.startsWith("blob:")) {
-                BrowserTab t = getCurrentTab();
-                if (t != null && t.webView != null) {
-                    t.webView.evaluateJavascript(
-                            "if(window.__hudFetchBlobDownload){window.__hudFetchBlobDownload(" + JSONObject.quote(url) + "," + JSONObject.quote(finalName) + ");}",
-                            null
-                    );
-                }
-                return;
-            }
             pendingDlUrl = url;
             pendingDlUa = userAgent == null ? "" : userAgent;
             pendingDlReferer = refererUrl == null ? "" : refererUrl;
             pendingDlMime = TextUtils.isEmpty(mimeType) ? "*/*" : mimeType;
             pendingDlFileName = finalName;
 
-            Intent createInt = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            createInt.addCategory(Intent.CATEGORY_OPENABLE);
-            createInt.setType(pendingDlMime.contains("*") ? "*/*" : pendingDlMime);
-            createInt.putExtra(Intent.EXTRA_TITLE, finalName);
-            saveDownloadAsLauncher.launch(createInt);
+            Intent treeInt = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            treeInt.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+            pickDownloadTreeLauncher.launch(treeInt);
         });
         box.addView(btnPickLoc, marginBottom(dp(8)));
 
@@ -11081,6 +11188,7 @@ JSONArray tbArr = new JSONArray();
                 }
                 runOnUiThread(() -> {
                     recordDownloadEntry(fileName, url, mimeType, -1L, destUri.toString(), "");
+                    refreshOpenDownloadsTabs();
                     Toast.makeText(this, "✓ Saved: " + fileName, Toast.LENGTH_LONG).show();
                 });
             } catch (Exception e) {
@@ -11534,6 +11642,7 @@ JSONArray tbArr = new JSONArray();
             case "site_adblock": return "Site Ads";
             case "site_embeds": return "Site Embeds";
             case "site_js": return "Site JS";
+            case "site_autoplay": return "Autoplay";
             case "site_autotrans": return "Site Trans";
             case "offer_translate": return "Offer Trans";
             case "translate_settings": return "Languages";
@@ -11547,6 +11656,7 @@ JSONArray tbArr = new JSONArray();
             case "cookie_killer": return "Cookies";
             case "popup_blocker": return "Pop-ups";
             case "bg_play": return "BG Play";
+            case "video_autoplay": return "Autoplay";
             case "ext_timer": return "Timer Ext";
             case "ext_ip_whois": return "Geo/Whois";
             case "ext_clear_urls": return "ClearURLs";
@@ -11599,6 +11709,7 @@ JSONArray tbArr = new JSONArray();
             case "site_adblock": return "🛡\uFE0E";
             case "site_embeds": return "⊞";
             case "site_js": return "JS";
+            case "site_autoplay": return "▶";
             case "site_autotrans": return "Aあ";
             case "offer_translate": return "⇄";
             case "translate_settings": return "Aあ";
@@ -11612,6 +11723,7 @@ JSONArray tbArr = new JSONArray();
             case "cookie_killer": return "⊘";
             case "popup_blocker": return "⊠";
             case "bg_play": return "▷";
+            case "video_autoplay": return "▶";
             case "ext_ip_whois": return "⊕";
             case "ext_clear_urls": return "✂\uFE0E";
             case "ext_site_notes": return "✎";
@@ -11662,6 +11774,7 @@ JSONArray tbArr = new JSONArray();
             case "site_adblock": return "AdBlock on this domain";
             case "site_embeds": return "Block applets on this domain";
             case "site_js": return "Block Javascript on this domain";
+            case "site_autoplay": return "Allow video autoplay on this domain";
             case "site_autotrans": return "Auto-translate domain";
             case "offer_translate": return "Offer to translate pages";
             case "translate_settings": return "Translate settings (" + getShortLanguageName(translateTargetLang) + ")";
@@ -11676,6 +11789,7 @@ JSONArray tbArr = new JSONArray();
             case "cookie_killer": return "Cookie-Banner Killer";
             case "popup_blocker": return "Pop-up blocker";
             case "bg_play": return "Background playback";
+            case "video_autoplay": return "Allow video autoplay";
             case "ext_ip_whois": return "Country Flags & IP Whois";
             case "ext_clear_urls": return "ClearURLs";
             case "ext_site_notes": return "Domain & Page Notes";
@@ -12655,6 +12769,18 @@ JSONArray tbArr = new JSONArray();
                     }
                 });
                 break;
+            case "site_autoplay":
+                addMinimalTopToggle(parent, icon, label, hasHost && isSiteVideoAutoplay(host), v -> {
+                    dialog.dismiss();
+                    if (hasHost) {
+                        boolean next = !isSiteVideoAutoplay(host);
+                        setSiteVideoAutoplay(host, next);
+                        applyPerSiteSettingsBeforeLoad(tab, host);
+                        tab.webView.evaluateJavascript("if(window.__hudSetVideoAutoplay){window.__hudSetVideoAutoplay(" + next + ");}", null);
+                        Toast.makeText(this, next ? "Video autoplay ON for " + host : "Video autoplay OFF for " + host, Toast.LENGTH_SHORT).show();
+                    }
+                });
+                break;
             case "site_autotrans":
                 addMinimalTopToggle(parent, icon, label, hasHost && isSiteAutoTranslate(host), v -> {
                     dialog.dismiss();
@@ -13279,6 +13405,16 @@ JSONArray tbArr = new JSONArray();
                     });
                 }
                 break;
+            case "site_autoplay":
+                if (hasHost) {
+                    addMinimalSwitchRow(list, "▶", lbl, isSiteVideoAutoplay(host), checked -> {
+                        setSiteVideoAutoplay(host, checked);
+                        applyPerSiteSettingsBeforeLoad(tab, host);
+                        tab.webView.evaluateJavascript("if(window.__hudSetVideoAutoplay){window.__hudSetVideoAutoplay(" + checked + ");}", null);
+                        Toast.makeText(MainActivity.this, checked ? ("Video autoplay ON for " + host) : ("Video autoplay OFF for " + host), Toast.LENGTH_SHORT).show();
+                    });
+                }
+                break;
             case "site_autotrans":
                 if (hasHost) {
                     addMinimalSwitchRow(list, "Aあ", lbl, isSiteAutoTranslate(host), checked -> {
@@ -13389,6 +13525,13 @@ JSONArray tbArr = new JSONArray();
                     globalBackgroundPlay = checked;
                     prefs.edit().putBoolean("global_bg_play", checked).apply();
                     for (BrowserTab t : tabs) { if (t.webView != null) t.webView.backgroundPlayEnabled = checked; }
+                });
+                break;
+            case "video_autoplay":
+                addMinimalSwitchRow(list, "▶", lbl, globalVideoAutoplay, checked -> {
+                    globalVideoAutoplay = checked;
+                    prefs.edit().putBoolean("global_video_autoplay", checked).apply();
+                    applyVideoAutoplayToAllTabs();
                 });
                 break;
             case "ext_timer":
@@ -14525,6 +14668,7 @@ JSONArray tbArr = new JSONArray();
                 o.put("darkBgStyle", darkBgStyle);
                 o.put("desktopMode", UA_MODE_DESKTOP.equals(getEffectiveUaMode(eff)));
                 o.put("backgroundPlay", globalBackgroundPlay);
+                o.put("videoAutoplay", isSiteVideoAutoplay(eff));
                 o.put("blockEmbeds", isSiteBlockEmbeds(eff));
                 o.put("darkenSocialEmbeds", true);
                 o.put("targetLang", translateTargetLang);
