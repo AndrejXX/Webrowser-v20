@@ -144,6 +144,7 @@
       blockEmbeds: false,
       targetLang: 'hr',
       blockedSelectors: [],
+      darkRules: [],
       adFilterCss: [],
       stylusCss: '',
       clearUrlsEnabled: true,
@@ -312,8 +313,69 @@
     st.textContent = chunks.join('\n');
   }
 
+  function buildCssForDarkRule(rule) {
+    if (!rule || typeof rule !== 'object') return '';
+    const sel = typeof rule.selector === 'string' ? rule.selector.trim() : '';
+    const mode = typeof rule.mode === 'string' ? rule.mode.trim() : 'bg_text';
+    if (!sel) return '';
+    const isGray = hudDarkBgStyle === 'gray';
+    const bgHex = isGray ? '#16181c' : '#000000';
+    const cardHex = isGray ? '#1d2026' : '#0c0e11';
+    if (mode === 'bg_only') {
+      return sel + ' { background-color: ' + cardHex + ' !important; background-image: none !important; border-color: #2f3540 !important; }';
+    }
+    if (mode === 'bg_text') {
+      return sel + ' { background-color: ' + cardHex + ' !important; background-image: none !important; color: #e2e6ec !important; border-color: #2f3540 !important; }\n' +
+             sel + ' * { color: #e2e6ec !important; border-color: #2f3540 !important; }\n' +
+             sel + ' a, ' + sel + ' a * { color: #38bdf8 !important; }';
+    }
+    if (mode === 'text_only') {
+      return sel + ', ' + sel + ' * { color: #e2e6ec !important; text-shadow: none !important; }\n' +
+             sel + ' a, ' + sel + ' a * { color: #38bdf8 !important; }';
+    }
+    if (mode === 'dim_media') {
+      return sel + ' { background-color: ' + bgHex + ' !important; filter: brightness(0.76) contrast(1.06) !important; }\n' +
+             sel + ' img, ' + sel + ' video, ' + sel + ' picture, ' + sel + ' svg { filter: brightness(0.76) contrast(1.06) !important; }';
+    }
+    if (mode === 'strip_bg') {
+      return sel + ', ' + sel + ' * { background-image: none !important; background-color: ' + cardHex + ' !important; color: #e2e6ec !important; }';
+    }
+    if (mode === 'invert_soft') {
+      return sel + ' { filter: invert(0.88) hue-rotate(180deg) !important; }\n' +
+             sel + ' img, ' + sel + ' video { filter: invert(1) hue-rotate(180deg) !important; }';
+    }
+    return sel + ' { background-color: ' + cardHex + ' !important; color: #e2e6ec !important; }';
+  }
+
+  let activeHudDarkRules = Array.isArray(cfg.darkRules) ? cfg.darkRules : [];
+
+  function applyDarkRules(rules) {
+    activeHudDarkRules = Array.isArray(rules) ? rules : [];
+    let st = document.getElementById('__hud_custom_dark_rules');
+    if (!st) {
+      st = document.createElement('style');
+      st.id = '__hud_custom_dark_rules';
+      (document.head || document.documentElement).appendChild(st);
+    }
+    if (activeHudDarkRules.length === 0) {
+      st.textContent = '';
+      return;
+    }
+    const cssParts = [];
+    for (let i = 0; i < activeHudDarkRules.length; i++) {
+      const ruleCss = buildCssForDarkRule(activeHudDarkRules[i]);
+      if (ruleCss) cssParts.push(ruleCss);
+    }
+    st.textContent = cssParts.join('\n');
+  }
+
+  window.__hudApplyDarkRules = applyDarkRules;
+
   if (!isInternal && !isSubFrame && cfg.blockedSelectors && cfg.blockedSelectors.length > 0) {
     applyBlockedSelectors(cfg.blockedSelectors);
+  }
+  if (!isInternal && !isSubFrame && activeHudDarkRules.length > 0) {
+    applyDarkRules(activeHudDarkRules);
   }
   if (!isInternal && !isSubFrame && cfg.adFilterCss && cfg.adFilterCss.length > 0) {
     applyAdFilterCss(cfg.adFilterCss);
@@ -2273,6 +2335,7 @@
   window.__hudSetDarkStyle = function(styleName) {
     hudDarkBgStyle = styleName === 'black' ? 'black' : 'gray';
     ensureCatalogFastDarkStyle(hudDarkDesired);
+    if (activeHudDarkRules.length > 0) applyDarkRules(activeHudDarkRules);
     if (hudDarkDesired && !isInternal) {
       window.__hudSetForceDark(true, hudDarkSmart);
     }
@@ -3798,6 +3861,387 @@
     document.addEventListener('mouseup', onPickerDocSuppress, true);
     document.addEventListener('click', onPickerDocClick, true);
     window.addEventListener('scroll', onPickerScroll, { capture: true, passive: true });
+  };
+
+  // ---------------------------------------------------------------------------
+  // 8a. INTERACTIVE ELEMENT DARKEN PICKER (MULTI-MODE DARKEN + UNDO + PER-DOMAIN)
+  // ---------------------------------------------------------------------------
+  let darkPickerActive = false;
+  let darkPickedEl = null;
+  let darkHighlightedEl = null;
+  let darkPickerHistoryStack = [];
+  let darkPickerBar = null;
+  let darkPickerCss = null;
+  let darkPickerTouchX = 0;
+  let darkPickerTouchY = 0;
+  let darkPickerTouchMoved = false;
+  let darkPickerLastTouchTs = 0;
+  let selectedDarkModeKey = 'bg_text';
+
+  const DARK_PICKER_MODES = [
+    { key: 'bg_text', label: 'Tamna pozadina + svijetli tekst' },
+    { key: 'bg_only', label: 'Samo tamna pozadina (siva/crna)' },
+    { key: 'text_only', label: 'Samo tekst u svijetlo' },
+    { key: 'dim_media', label: 'Priguši slike / filter' },
+    { key: 'strip_bg', label: 'Ukloni svijetlu pozadinsku sliku/gradijent' },
+    { key: 'invert_soft', label: 'Pametna inverzija elementa' }
+  ];
+
+  function clearDarkPickedOutline() {
+    if (darkHighlightedEl) {
+      try { darkHighlightedEl.removeAttribute('data-hud-dark-picked'); } catch (e) {}
+      darkHighlightedEl = null;
+    }
+    try {
+      document.querySelectorAll('[data-hud-dark-picked="1"]').forEach(function(el) {
+        el.removeAttribute('data-hud-dark-picked');
+      });
+    } catch (e) {}
+  }
+
+  function updateDarkPickerHighlight() {
+    clearDarkPickedOutline();
+    const applyBtn = document.getElementById('__hdp_apply');
+    if (applyBtn) {
+      applyBtn.style.background = darkPickedEl ? '#34d399' : '#132a22';
+      applyBtn.style.color = darkPickedEl ? '#000000' : '#34d399';
+      applyBtn.style.border = '2px solid #34d399';
+      applyBtn.style.opacity = darkPickedEl ? '1' : '0.88';
+    }
+    if (!darkPickedEl || !darkPickedEl.isConnected) {
+      const infoEmpty = document.getElementById('__hud_dark_picker_info');
+      if (infoEmpty) infoEmpty.textContent = 'Dodirni element za zatamnjenje';
+      return;
+    }
+    darkPickedEl.setAttribute('data-hud-dark-picked', '1');
+    darkHighlightedEl = darkPickedEl;
+    const r = darkPickedEl.getBoundingClientRect();
+    const info = document.getElementById('__hud_dark_picker_info');
+    if (info) {
+      const dims = ' (' + Math.round(r.width) + '×' + Math.round(r.height) + ')';
+      const sel = buildCssSelector(darkPickedEl);
+      info.textContent = (sel.length > 32 ? sel.slice(0, 32) + '…' : sel) + dims;
+    }
+  }
+
+  function pickDarkElementAt(clientX, clientY) {
+    if (!darkPickerActive) return;
+    darkPickerHistoryStack = [];
+    let hit = null;
+    try {
+      hit = document.elementFromPoint(clientX, clientY);
+    } catch (e) {}
+    if (hit && !isHudOwnEl(hit) && hit !== document.body && hit !== document.documentElement) {
+      darkPickedEl = hit;
+      updateDarkPickerHighlight();
+    }
+  }
+
+  function isDarkPickerBarTarget(target) {
+    if (!target) return false;
+    if (darkPickerBar && (target === darkPickerBar || darkPickerBar.contains(target))) return true;
+    return false;
+  }
+
+  function onDarkPickerTouchStart(e) {
+    if (!darkPickerActive || isDarkPickerBarTarget(e.target)) return;
+    if (e.touches && e.touches.length === 1) {
+      darkPickerTouchX = e.touches[0].clientX;
+      darkPickerTouchY = e.touches[0].clientY;
+      darkPickerTouchMoved = false;
+    }
+  }
+
+  function onDarkPickerTouchMove(e) {
+    if (!darkPickerActive || !e.touches || e.touches.length !== 1) return;
+    if (Math.abs(e.touches[0].clientX - darkPickerTouchX) > 12 || Math.abs(e.touches[0].clientY - darkPickerTouchY) > 12) {
+      darkPickerTouchMoved = true;
+    }
+  }
+
+  function onDarkPickerTouchEnd(e) {
+    if (!darkPickerActive || isDarkPickerBarTarget(e.target)) return;
+    if (darkPickerTouchMoved) return;
+    if (e.changedTouches && e.changedTouches.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      darkPickerLastTouchTs = Date.now();
+      pickDarkElementAt(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+    }
+  }
+
+  function onDarkPickerSuppress(e) {
+    if (!darkPickerActive || isDarkPickerBarTarget(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+  }
+
+  function onDarkPickerClick(e) {
+    if (!darkPickerActive || isDarkPickerBarTarget(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (Date.now() - darkPickerLastTouchTs < 600) return;
+    pickDarkElementAt(e.clientX, e.clientY);
+  }
+
+  function onDarkPickerScroll() {
+    if (darkPickerActive && darkPickedEl) updateDarkPickerHighlight();
+  }
+
+  window.__hudStopDarkPicker = function() {
+    darkPickerActive = false;
+    darkPickedEl = null;
+    darkPickerHistoryStack = [];
+    clearDarkPickedOutline();
+    document.removeEventListener('touchstart', onDarkPickerTouchStart, true);
+    document.removeEventListener('touchmove', onDarkPickerTouchMove, true);
+    document.removeEventListener('touchend', onDarkPickerTouchEnd, true);
+    document.removeEventListener('pointerdown', onDarkPickerSuppress, true);
+    document.removeEventListener('pointerup', onDarkPickerSuppress, true);
+    document.removeEventListener('mousedown', onDarkPickerSuppress, true);
+    document.removeEventListener('mouseup', onDarkPickerSuppress, true);
+    document.removeEventListener('click', onDarkPickerClick, true);
+    window.removeEventListener('scroll', onDarkPickerScroll, true);
+    if (darkPickerBar && typeof darkPickerBar.__hudCleanupDrag === 'function') {
+      try { darkPickerBar.__hudCleanupDrag(); } catch (e) {}
+    }
+    if (darkPickerCss) { darkPickerCss.remove(); darkPickerCss = null; }
+    if (darkPickerBar) { darkPickerBar.remove(); darkPickerBar = null; }
+    try {
+      if (window.HudBridge && typeof window.HudBridge.onDarkPickerClosed === 'function') {
+        window.HudBridge.onDarkPickerClosed(host);
+      }
+    } catch (e) {}
+  };
+
+  window.__hudStartDarkPicker = function() {
+    if (isInternal) return;
+    if (pickerActive && typeof window.__hudStopPicker === 'function') {
+      window.__hudStopPicker();
+    }
+    if (darkPickerActive) {
+      window.__hudStopDarkPicker();
+      return;
+    }
+    darkPickerActive = true;
+    darkPickedEl = null;
+    darkPickerHistoryStack = [];
+
+    darkPickerCss = document.createElement('style');
+    darkPickerCss.id = '__hud_dark_picker_css';
+    darkPickerCss.textContent =
+      '[data-hud-dark-picked="1"] {' +
+      ' outline: 3px solid #34d399 !important;' +
+      ' outline-offset: -3px !important;' +
+      ' box-shadow: inset 0 0 0 3px #34d399 !important;' +
+      '}\n' +
+      '#__hud_dark_picker_bar, #__hud_dark_picker_bar * { box-sizing: border-box !important; }\n' +
+      '#__hud_dark_picker_bar #__hdp_drag_handle { display: flex !important; flex-direction: row !important; justify-content: space-between !important; align-items: center !important; gap: 6px !important; margin-bottom: 7px !important; width: 100% !important; }\n' +
+      '#__hud_dark_picker_bar #__hdp_mode_row { display: flex !important; align-items: center !important; gap: 6px !important; margin-bottom: 7px !important; width: 100% !important; }\n' +
+      '#__hud_dark_picker_bar #__hdp_mode_select { flex: 1 !important; min-width: 0 !important; height: 32px !important; padding: 0 8px !important; border-radius: 9px !important; border: 1px solid #34d399 !important; background: #14171c !important; color: #e2e6ec !important; font-size: 11px !important; font-weight: 700 !important; }\n' +
+      '#__hud_dark_picker_bar #__hdp_btn_grid { display: grid !important; grid-template-columns: repeat(5, minmax(0, 1fr)) !important; gap: 4px !important; width: 100% !important; }\n' +
+      '#__hud_dark_picker_bar #__hdp_btn_grid button { display: flex !important; align-items: center !important; justify-content: center !important; width: 100% !important; min-width: 0 !important; max-width: none !important; height: 34px !important; min-height: 34px !important; max-height: 34px !important; margin: 0 !important; padding: 0 2px !important; line-height: 1.05 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }\n' +
+      '#__hud_dark_picker_bar #__hdp_dock_toggle { display: inline-flex !important; align-items: center !important; justify-content: center !important; width: 26px !important; min-width: 26px !important; height: 22px !important; margin: 0 !important; padding: 0 !important; }';
+    (document.head || document.documentElement).appendChild(darkPickerCss);
+
+    let modeOptionsHtml = '';
+    for (let i = 0; i < DARK_PICKER_MODES.length; i++) {
+      const m = DARK_PICKER_MODES[i];
+      const selAttr = m.key === selectedDarkModeKey ? ' selected' : '';
+      modeOptionsHtml += '<option value="' + m.key + '"' + selAttr + '>' + m.label + '</option>';
+    }
+
+    darkPickerBar = document.createElement('div');
+    darkPickerBar.id = '__hud_dark_picker_bar';
+    darkPickerBar.style.cssText =
+      'position:fixed;top:8px;left:8px;width:calc(100vw - 16px);max-width:540px;z-index:2147483647;' +
+      'background:#0a0a0a;border:1px solid #34d399;border-radius:14px;padding:10px;box-sizing:border-box;' +
+      'cursor:grab;font-family:-apple-system,Roboto,sans-serif;color:#c8ccd0;box-shadow:0 10px 30px rgba(0,0,0,0.92);';
+
+    darkPickerBar.innerHTML =
+      '<div id="__hdp_drag_handle" style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:7px;cursor:grab;">' +
+        '<span style="font-size:11.5px;font-weight:900;color:#34d399;letter-spacing:0.06em;white-space:nowrap;">⋮⋮ DARKEN PICKER</span>' +
+        '<span id="__hud_dark_picker_info" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:10px;color:#a3a8b0;font-family:monospace;">Dodirni element za zatamnjenje</span>' +
+        '<button id="__hdp_dock_toggle" type="button" title="Move Top / Bottom" style="flex:0 0 auto;height:22px;padding:0 7px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">↕</button>' +
+      '</div>' +
+      '<div id="__hdp_mode_row">' +
+        '<span style="font-size:10px;color:#9aa0a6;font-weight:800;white-space:nowrap;">Način:</span>' +
+        '<select id="__hdp_mode_select">' + modeOptionsHtml + '</select>' +
+      '</div>' +
+      '<div id="__hdp_btn_grid">' +
+        '<button id="__hdp_parent" type="button" style="border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Broader ↑</button>' +
+        '<button id="__hdp_child" type="button" style="border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Narrower ↓</button>' +
+        '<button id="__hdp_apply" type="button" style="border-radius:999px;border:2px solid #34d399;background:#132a22;color:#34d399;font-size:10.5px;font-weight:900;">Darken</button>' +
+        '<button id="__hdp_undo" type="button" style="border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:10px;font-weight:800;">Undo</button>' +
+        '<button id="__hdp_done" type="button" style="border-radius:999px;border:none;background:#c8ccd0;color:#000000;font-size:10px;font-weight:900;">Done</button>' +
+      '</div>';
+
+    document.documentElement.appendChild(darkPickerBar);
+
+    (function setupDarkPickerBarDrag(bar) {
+      let dragging = false;
+      let startClientX = 0;
+      let startClientY = 0;
+      let startLeft = 8;
+      let startTop = 8;
+
+      function clampPos(nextLeft, nextTop) {
+        const rect = bar.getBoundingClientRect();
+        const vw = Math.max(240, window.innerWidth || document.documentElement.clientWidth || 360);
+        const vh = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 640);
+        const maxLeft = Math.max(4, vw - rect.width - 4);
+        const maxTop = Math.max(4, vh - rect.height - 4);
+        bar.style.left = Math.min(maxLeft, Math.max(4, nextLeft)) + 'px';
+        bar.style.top = Math.min(maxTop, Math.max(4, nextTop)) + 'px';
+        bar.style.right = 'auto';
+        bar.style.bottom = 'auto';
+      }
+
+      function beginDrag(cx, cy, target) {
+        if (target && target.closest && target.closest('button, select, option')) return false;
+        const rect = bar.getBoundingClientRect();
+        dragging = true;
+        startClientX = cx;
+        startClientY = cy;
+        startLeft = rect.left;
+        startTop = rect.top;
+        bar.style.cursor = 'grabbing';
+        return true;
+      }
+
+      bar.addEventListener('touchstart', function(ev) {
+        if (!ev.touches || ev.touches.length !== 1) return;
+        const t = ev.touches[0];
+        if (beginDrag(t.clientX, t.clientY, ev.target)) ev.stopPropagation();
+      }, { capture: true, passive: true });
+
+      bar.addEventListener('touchmove', function(ev) {
+        if (!dragging || !ev.touches || ev.touches.length !== 1) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const t = ev.touches[0];
+        clampPos(startLeft + (t.clientX - startClientX), startTop + (t.clientY - startClientY));
+      }, { capture: true, passive: false });
+
+      bar.addEventListener('touchend', function(ev) {
+        if (!dragging) return;
+        ev.stopPropagation();
+        dragging = false;
+        bar.style.cursor = 'grab';
+      }, { capture: true, passive: true });
+
+      bar.addEventListener('touchcancel', function() { dragging = false; bar.style.cursor = 'grab'; }, { capture: true, passive: true });
+
+      bar.addEventListener('mousedown', function(ev) {
+        if (ev.button !== 0) return;
+        if (beginDrag(ev.clientX, ev.clientY, ev.target)) {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+      }, true);
+
+      const onWinMove = function(ev) {
+        if (!dragging) return;
+        clampPos(startLeft + (ev.clientX - startClientX), startTop + (ev.clientY - startClientY));
+      };
+      const onWinUp = function() {
+        if (!dragging) return;
+        dragging = false;
+        bar.style.cursor = 'grab';
+      };
+      window.addEventListener('mousemove', onWinMove, true);
+      window.addEventListener('mouseup', onWinUp, true);
+      bar.__hudCleanupDrag = function() {
+        window.removeEventListener('mousemove', onWinMove, true);
+        window.removeEventListener('mouseup', onWinUp, true);
+      };
+
+      const dockBtn = document.getElementById('__hdp_dock_toggle');
+      if (dockBtn) {
+        dockBtn.addEventListener('click', function(ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const rect = bar.getBoundingClientRect();
+          const vh = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 640);
+          const isUpper = (rect.top + rect.height / 2) < (vh / 2);
+          clampPos(rect.left, isUpper ? (vh - rect.height - 12) : 8);
+        }, true);
+      }
+    })(darkPickerBar);
+
+    const modeSelect = document.getElementById('__hdp_mode_select');
+    if (modeSelect) {
+      modeSelect.addEventListener('change', function(ev) {
+        selectedDarkModeKey = ev.target.value || 'bg_text';
+      }, true);
+    }
+
+    document.getElementById('__hdp_parent').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (darkPickedEl && darkPickedEl.parentElement && darkPickedEl.parentElement !== document.body && darkPickedEl.parentElement !== document.documentElement) {
+        darkPickerHistoryStack.push(darkPickedEl);
+        darkPickedEl = darkPickedEl.parentElement;
+        updateDarkPickerHighlight();
+      }
+    }, true);
+
+    document.getElementById('__hdp_child').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (darkPickerHistoryStack.length > 0) {
+        darkPickedEl = darkPickerHistoryStack.pop();
+        updateDarkPickerHighlight();
+      }
+    }, true);
+
+    document.getElementById('__hdp_apply').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!darkPickedEl) return;
+      const sel = buildCssSelector(darkPickedEl);
+      if (!sel) return;
+      const modeVal = (document.getElementById('__hdp_mode_select') && document.getElementById('__hdp_mode_select').value) || selectedDarkModeKey || 'bg_text';
+      if (window.HudBridge && typeof window.HudBridge.addDarkRule === 'function') {
+        try {
+          const updated = JSON.parse(window.HudBridge.addDarkRule(host, sel, modeVal));
+          applyDarkRules(updated);
+        } catch (err) {}
+      }
+      darkPickedEl = null;
+      darkPickerHistoryStack = [];
+      updateDarkPickerHighlight();
+    }, true);
+
+    document.getElementById('__hdp_undo').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (window.HudBridge && typeof window.HudBridge.undoDarkRule === 'function') {
+        try {
+          const updated = JSON.parse(window.HudBridge.undoDarkRule(host));
+          applyDarkRules(updated);
+        } catch (err) {}
+      }
+    }, true);
+
+    document.getElementById('__hdp_done').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      window.__hudStopDarkPicker();
+    }, true);
+
+    document.addEventListener('touchstart', onDarkPickerTouchStart, { capture: true, passive: true });
+    document.addEventListener('touchmove', onDarkPickerTouchMove, { capture: true, passive: true });
+    document.addEventListener('touchend', onDarkPickerTouchEnd, { capture: true, passive: false });
+    document.addEventListener('pointerdown', onDarkPickerSuppress, true);
+    document.addEventListener('pointerup', onDarkPickerSuppress, true);
+    document.addEventListener('mousedown', onDarkPickerSuppress, true);
+    document.addEventListener('mouseup', onDarkPickerSuppress, true);
+    document.addEventListener('click', onDarkPickerClick, true);
+    window.addEventListener('scroll', onDarkPickerScroll, { capture: true, passive: true });
   };
 
   // ---------------------------------------------------------------------------
