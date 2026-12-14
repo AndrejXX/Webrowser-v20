@@ -8280,22 +8280,39 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
+    private final Map<String, Boolean> siteForceDarkCache = new ConcurrentHashMap<>();
+
+    private String normHostKey(String host) {
+        if (TextUtils.isEmpty(host)) return "";
+        return host.trim().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
+    }
+
     private boolean hasSiteForceDarkOverride(String host) {
-        return !TextUtils.isEmpty(host) && prefs.contains("site_dark_" + host);
+        String h = normHostKey(host);
+        return !TextUtils.isEmpty(h) && (siteForceDarkCache.containsKey(h) || prefs.contains("site_dark_" + h));
     }
 
     private boolean isSiteForceDark(String host) {
-        if (TextUtils.isEmpty(host)) return false;
-        // Sites with a custom Styler layout ignore Force Dark!
-        if (hasActiveStylusForHost(host)) return false;
-        if (prefs.contains("site_dark_" + host)) {
-            return prefs.getBoolean("site_dark_" + host, globalForceDark);
+        String h = normHostKey(host);
+        if (TextUtils.isEmpty(h)) return false;
+        Boolean memVal = siteForceDarkCache.get(h);
+        if (memVal != null) {
+            return memVal;
+        }
+        if (prefs.contains("site_dark_" + h)) {
+            boolean pv = prefs.getBoolean("site_dark_" + h, globalForceDark);
+            siteForceDarkCache.put(h, pv);
+            return pv;
         }
         return globalForceDark;
     }
 
     private void setSiteForceDark(String host, boolean enabled) {
-        if (!TextUtils.isEmpty(host)) prefs.edit().putBoolean("site_dark_" + host, enabled).apply();
+        String h = normHostKey(host);
+        if (!TextUtils.isEmpty(h)) {
+            siteForceDarkCache.put(h, enabled);
+            prefs.edit().putBoolean("site_dark_" + h, enabled).commit();
+        }
     }
 
     private boolean isSiteAutoTranslate(String host) {
@@ -8487,6 +8504,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 .remove("site_blocks_" + cleanH)
                 .remove("site_dark_rules_" + cleanH)
                 .apply();
+        siteForceDarkCache.remove(cleanH);
         siteAdblockCache.remove(cleanH);
         siteEmbedsCache.remove(cleanH);
         adHostDecisionCache.clear();
