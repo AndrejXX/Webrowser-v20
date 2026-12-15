@@ -229,7 +229,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     };
 
     private static final Set<String> ANTI_ADBLOCK_SAFELIST = new HashSet<>(Arrays.asList(
-            "html-load.com", "error-report.com", "ad-shield.io", "ad-shield.team", "btloader.com", "bubblyrabbit.pro",
+            "html-load.com", "content-loader.com", "error-report.com", "ad-shield.io", "ad-shield.team", "adshield.io", "adshield.team", "btloader.com", "bubblyrabbit.pro", "fb-cdn.com",
             "youtube.com", "m.youtube.com", "youtu.be", "googlevideo.com", "ytimg.com",
             "ggpht.com", "gstatic.com", "googleapis.com",
             "brid.tv", "services.brid.tv", "cdn.brid.tv", "cdn-eu.brid.tv",
@@ -266,7 +266,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "fbclid", "gclid", "gclsrc", "dclid", "wbraid", "gbraid",
             "msclkid", "yclid", "mc_cid", "mc_eid", "_hsenc", "_hsmi",
             "igshid", "si", "ref", "ref_", "tag", "linkcode", "linkid",
-            "camp", "creative", "creativeasin", "ascsubtag", "th", "psc"
+            "camp", "creative", "creativeasin", "ascsubtag", "th", "psc", "_as_bfa_retry"
     ));
     private static final Set<String> DOC_START_HTTP_ORIGINS = new HashSet<>(Arrays.asList("http://*", "https://*"));
     private static final Pattern PAT_BANDWIDTH = Pattern.compile("BANDWIDTH=(\\d+)");
@@ -5455,14 +5455,27 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                                     "text/plain", "utf-8", new ByteArrayInputStream(new byte[0])
                             );
                         }
-                        boolean isIndexPage = "index.hr".equals(pageHost) || (pageHost != null && pageHost.endsWith(".index.hr"));
-                        boolean isAntiAdblockProbe = reqHost.contains("html-load") || reqHost.contains("error-report")
-                                || reqHost.contains("ad-shield") || reqHost.contains("adshield")
-                                || reqHost.contains("bubblyrabbit") || lowReqUrl.contains("ad-shield")
-                                || lowReqUrl.contains("html-load");
-                        if (!isAntiAdblockProbe && globalAdblockEnabled && isSiteAdblockEnabled(pageHost) && !isHostWhitelisted(pageHost)
+                        boolean isIndexPage = "index.hr".equals(pageHost) || (pageHost != null && pageHost.endsWith(".index.hr"))
+                                || "index.hr".equals(refHost) || (refHost != null && refHost.endsWith(".index.hr"));
+                        boolean isIndexFirstParty = isIndexPage && ("index.hr".equals(reqHost) || reqHost.endsWith(".index.hr"));
+                        boolean isAntiAdblockProbe = reqHost.contains("html-load") || reqHost.contains("content-loader")
+                                || reqHost.contains("error-report") || reqHost.contains("ad-shield")
+                                || reqHost.contains("adshield") || reqHost.contains("bubblyrabbit")
+                                || reqHost.contains("btloader") || lowReqUrl.contains("ad-shield")
+                                || lowReqUrl.contains("html-load") || lowReqUrl.contains("content-loader")
+                                || lowReqUrl.contains("_as_bfa_retry");
+                        if (!isIndexFirstParty && !isAntiAdblockProbe && globalAdblockEnabled && isSiteAdblockEnabled(pageHost) && !isHostWhitelisted(pageHost)
                                 && (isAdHostBlockedFast(reqHost, pageHost) || (!isIndexPage && isAdUrlPathBlocked(reqHost, fullReqUrl)))) {
                             tab.blockedAds++;
+                            if (lowReqUrl.endsWith(".js") || lowReqUrl.contains(".js?")) {
+                                return new WebResourceResponse(
+                                        "application/javascript", "utf-8", new ByteArrayInputStream("/* */".getBytes(StandardCharsets.UTF_8))
+                                );
+                            } else if (lowReqUrl.endsWith(".css") || lowReqUrl.contains(".css?")) {
+                                return new WebResourceResponse(
+                                        "text/css", "utf-8", new ByteArrayInputStream(new byte[0])
+                                );
+                            }
                             return new WebResourceResponse(
                                     "text/plain", "utf-8", new ByteArrayInputStream(new byte[0])
                             );
@@ -5495,7 +5508,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         String targetHostLow = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
                         if (!tab.legacyChromiumMode && request.isForMainFrame()
                                 && (targetHostLow.equals("error-report.com") || targetHostLow.endsWith(".error-report.com")
-                                || targetHostLow.contains("html-load"))) {
+                                || targetHostLow.contains("html-load") || targetHostLow.contains("content-loader"))) {
+                            tab.blockedAds++;
+                            return true;
+                        }
+                        if (!tab.legacyChromiumMode && request.isForMainFrame() && target.contains("_as_bfa_retry")) {
                             tab.blockedAds++;
                             return true;
                         }

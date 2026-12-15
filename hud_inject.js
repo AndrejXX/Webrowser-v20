@@ -56,7 +56,7 @@
   const __hudAudioContexts = [];
   try {
     const OrigAC = window.AudioContext || window.webkitAudioContext;
-    if (OrigAC && !OrigAC.__hudWrapped) {
+    if (!__hudIsStrictAntiTaintHost && OrigAC && !OrigAC.__hudWrapped) {
       const WrappedAC = function() {
         const ctx = new OrigAC(...arguments);
         __hudAudioContexts.push(ctx);
@@ -407,7 +407,49 @@
   if (!isInternal && !isSubFrame && cfg.fullArticleImages === true) {
     window.__hudSetFullArticleImages(true);
   }
-  if (!isInternal && !isSubFrame && cfg.adblockEnabled) {
+  if (!isInternal && !isSubFrame && __hudIsStrictAntiTaintHost) {
+    try {
+      if (location.search && location.search.indexOf('_as_bfa_retry') !== -1) {
+        const cleanUrl = new URL(location.href);
+        cleanUrl.searchParams.delete('_as_bfa_retry');
+        history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+      }
+    } catch (e) {}
+    function cleanAdShieldWall() {
+      try {
+        const bodyTxt = document.body ? (document.body.innerText || '') : '';
+        if (bodyTxt.indexOf('Please allow ads on this site') === -1
+            && bodyTxt.indexOf('html-load.com is tainted') === -1
+            && bodyTxt.indexOf('Allow Ads to Continue') === -1) {
+          return;
+        }
+        const candidates = document.querySelectorAll('div, section, aside, iframe');
+        for (let i = 0; i < candidates.length; i++) {
+          const el = candidates[i];
+          if (!el || isHudOwnEl(el)) continue;
+          const cs = getComputedStyle(el);
+          if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
+          const txt = el.innerText || '';
+          if (txt.indexOf('Please allow ads on this site') !== -1
+              || txt.indexOf('html-load.com is tainted') !== -1
+              || txt.indexOf('error-report.com') !== -1) {
+            el.style.setProperty('display', 'none', 'important');
+            el.style.setProperty('visibility', 'hidden', 'important');
+            el.style.setProperty('pointer-events', 'none', 'important');
+          }
+        }
+        if (document.documentElement) document.documentElement.style.setProperty('overflow', 'auto', 'important');
+        if (document.body) document.body.style.setProperty('overflow', 'auto', 'important');
+      } catch (e) {}
+    }
+    document.addEventListener('DOMContentLoaded', cleanAdShieldWall, { once: true });
+    window.addEventListener('load', function() {
+      cleanAdShieldWall();
+      setTimeout(cleanAdShieldWall, 800);
+      setTimeout(cleanAdShieldWall, 2200);
+    }, { once: true });
+  }
+  if (!isInternal && !isSubFrame && cfg.adblockEnabled && !__hudIsStrictAntiTaintHost) {
     const builtinAdCss = document.createElement('style');
     builtinAdCss.id = '__hud_builtin_ad_css';
     builtinAdCss.textContent = [
@@ -1064,7 +1106,7 @@
     document.addEventListener('click', function(e) { markPlayerContainerUserStarted(e.target); }, true);
 
     try {
-      if (window.HTMLMediaElement && typeof window.HTMLMediaElement.prototype.play === 'function' && !window.HTMLMediaElement.prototype.play.__hudAutoplayWrapped) {
+      if (!__hudIsStrictAntiTaintHost && window.HTMLMediaElement && typeof window.HTMLMediaElement.prototype.play === 'function' && !window.HTMLMediaElement.prototype.play.__hudAutoplayWrapped) {
         const origMediaPlay = window.HTMLMediaElement.prototype.play;
         window.HTMLMediaElement.prototype.play = function() {
           if (!hudVideoAutoplayAllowed && this && this.tagName === 'VIDEO') {
@@ -2912,7 +2954,7 @@
         return u;
       };
     }
-    if (window.HTMLAnchorElement && typeof window.HTMLAnchorElement.prototype.click === 'function' && !window.__hudOrigAnchorClick) {
+    if (!__hudIsStrictAntiTaintHost && window.HTMLAnchorElement && typeof window.HTMLAnchorElement.prototype.click === 'function' && !window.__hudOrigAnchorClick) {
       window.__hudOrigAnchorClick = window.HTMLAnchorElement.prototype.click;
       window.HTMLAnchorElement.prototype.click = function() {
         try {
