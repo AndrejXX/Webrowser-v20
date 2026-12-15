@@ -189,7 +189,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private static final List<String> DEFAULT_MENU_LIST_ORDER = Arrays.asList(
             "site_control", "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab",
-            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "global_default_fullscreen", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
+            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "global_default_fullscreen", "fs_gesture_cycle", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
             "save_offline", "download_video", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "reader_mode", "tts_reader", "news_feed", "export_pdf", "blocked_elements", "darkened_elements", "add_speed_dial",
             "site_dark", "site_adblock", "site_embeds", "site_js", "site_autoplay", "site_autotrans", "offer_translate", "translate_settings", "site_clear_data",
             "ad_filters", "ad_whitelist", "bottom_bar_icons", "menu_folders", "home_page",
@@ -439,6 +439,25 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private String customHomeUrl = BUILTIN_HOME_URL;
     private boolean isFullScreenMode = false;
     private boolean globalDefaultFullScreen = false;
+    // Full screen bottom-bar gesture modes: 0=Off, 1=Double Tap, 2=Long Press, 3=Swipe Up
+    private int fullScreenGestureMode = 0;
+    private boolean fullScreenPeekActive = false;
+    private long lastBottomTapMs = 0L;
+    private float lastBottomTapX = 0f;
+    private float lastBottomTapY = 0f;
+    private float bottomGestureDownX = 0f;
+    private float bottomGestureDownY = 0f;
+    private long bottomGestureDownMs = 0L;
+    private boolean bottomLongPressTriggered = false;
+    private final Runnable fullScreenPeekHideRunnable = () -> {
+        fullScreenPeekActive = false;
+        syncBottomBarVisibility();
+    };
+    private final Runnable bottomLongPressRunnable = () -> {
+        if (!isFullScreenMode || fullScreenGestureMode != 2) return;
+        bottomLongPressTriggered = true;
+        triggerFullScreenPeek();
+    };
     private boolean isOneHandMode = false;
     private boolean autoHideBottomBar = false;
     private boolean edgeGesturesEnabled = true;
@@ -831,6 +850,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         extSingleFileEnabled = prefs.getBoolean("ext_single_file_enabled", true);
         extStylusEnabled = prefs.getBoolean("ext_stylus_enabled", true);
         globalDefaultFullScreen = prefs.getBoolean("global_default_fullscreen", false);
+        fullScreenGestureMode = Math.max(0, Math.min(3, prefs.getInt("fullscreen_gesture_mode", 0)));
 
         registerBackupLaunchers();
         loadBuiltinAdblockList();
@@ -3083,15 +3103,20 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     // AUTO-HIDE BOTTOM BAR ON SCROLL + SAFETY VISIBILITY SYNC
     // =========================================================================
     private void syncBottomBarVisibility() {
+        if (!isFullScreenMode) {
+            fullScreenPeekActive = false;
+            uiHandler.removeCallbacks(fullScreenPeekHideRunnable);
+        }
         boolean emptyBar = toolbarOrder.isEmpty();
         boolean noMenuAccess = !toolbarOrder.contains("menu") && !toolbarOrder.contains("tabs");
-        boolean hideBar = isFullScreenMode || emptyBar || bottomBarAutoHidden;
+        boolean peekShowing = isFullScreenMode && fullScreenPeekActive && !emptyBar;
+        boolean hideBar = (isFullScreenMode && !peekShowing) || emptyBar || bottomBarAutoHidden;
 
         if (bottomBar != null) bottomBar.setVisibility(hideBar ? View.GONE : View.VISIBLE);
         if (bottomDivider != null) bottomDivider.setVisibility(hideBar ? View.GONE : View.VISIBLE);
 
         if (fullScreenExitBtn != null) {
-            fullScreenExitBtn.setVisibility(isFullScreenMode ? View.VISIBLE : View.GONE);
+            fullScreenExitBtn.setVisibility((isFullScreenMode && !peekShowing) ? View.VISIBLE : View.GONE);
         }
         if (floatingMenuBtn != null) {
             boolean showFloat = !isFullScreenMode && (emptyBar || bottomBarAutoHidden || noMenuAccess);
@@ -3099,6 +3124,106 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             floatingMenuBtn.setVisibility(showFloat ? View.VISIBLE : View.GONE);
         }
     }
+
+    private String getFullScreenGestureLabel(int mode) {
+        switch (mode) {
+            case 1: return "Double Tap";
+            case 2: return "Long Press";
+            case 3: return "Swipe Up";
+            default: return "Off";
+        }
+    }
+
+    private void cycleFullScreenGestureMode() {
+        fullScreenGestureMode = (fullScreenGestureMode + 1) % 4;
+        prefs.edit().putInt("fullscreen_gesture_mode", fullScreenGestureMode).apply();
+        if (fullScreenGestureMode == 0) {
+            fullScreenPeekActive = false;
+            uiHandler.removeCallbacks(fullScreenPeekHideRunnable);
+            if (isFullScreenMode) syncBottomBarVisibility();
+        }
+        Toast.makeText(this, "Full Screen gesture: " + getFullScreenGestureLabel(fullScreenGestureMode), Toast.LENGTH_SHORT).show();
+    }
+
+    private void triggerFullScreenPeek() {
+        if (!isFullScreenMode || toolbarOrder.isEmpty()) return;
+        fullScreenPeekActive = true;
+        syncBottomBarVisibility();
+        resetFullScreenPeekTimer();
+    }
+
+    private void resetFullScreenPeekTimer() {
+        uiHandler.removeCallbacks(fullScreenPeekHideRunnable);
+        if (isFullScreenMode && fullScreenPeekActive) {
+            uiHandler.postDelayed(fullScreenPeekHideRunnable, 4000L);
+        }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev != null && isFullScreenMode && fullScreenGestureMode != 0) {
+            int action = ev.getActionMasked();
+            float x = ev.getRawX();
+            float y = ev.getRawY();
+            float screenH = getResources().getDisplayMetrics().heightPixels;
+            float zoneTop = screenH - dp(56);
+
+            if (fullScreenPeekActive) {
+                if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+                    resetFullScreenPeekTimer();
+                }
+            } else if (y >= zoneTop) {
+                long now = System.currentTimeMillis();
+                if (fullScreenGestureMode == 1) {
+                    if (action == MotionEvent.ACTION_DOWN) {
+                        if (now - lastBottomTapMs <= 360L
+                                && Math.abs(x - lastBottomTapX) <= dp(48)
+                                && Math.abs(y - lastBottomTapY) <= dp(48)) {
+                            lastBottomTapMs = 0L;
+                            triggerFullScreenPeek();
+                        } else {
+                            lastBottomTapMs = now;
+                            lastBottomTapX = x;
+                            lastBottomTapY = y;
+                        }
+                    }
+                } else if (fullScreenGestureMode == 2) {
+                    if (action == MotionEvent.ACTION_DOWN) {
+                        bottomGestureDownX = x;
+                        bottomGestureDownY = y;
+                        bottomGestureDownMs = now;
+                        bottomLongPressTriggered = false;
+                        uiHandler.removeCallbacks(bottomLongPressRunnable);
+                        uiHandler.postDelayed(bottomLongPressRunnable, 480L);
+                    } else if (action == MotionEvent.ACTION_MOVE) {
+                        if (Math.hypot(x - bottomGestureDownX, y - bottomGestureDownY) > dp(16)) {
+                            uiHandler.removeCallbacks(bottomLongPressRunnable);
+                        }
+                    } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                        uiHandler.removeCallbacks(bottomLongPressRunnable);
+                        if (bottomLongPressTriggered) {
+                            bottomLongPressTriggered = false;
+                            return true;
+                        }
+                    }
+                } else if (fullScreenGestureMode == 3) {
+                    if (action == MotionEvent.ACTION_DOWN) {
+                        bottomGestureDownX = x;
+                        bottomGestureDownY = y;
+                        bottomGestureDownMs = now;
+                    } else if (action == MotionEvent.ACTION_UP) {
+                        float dyUp = bottomGestureDownY - y;
+                        long dt = now - bottomGestureDownMs;
+                        if (dyUp >= dp(28) && dt <= 600L) {
+                            triggerFullScreenPeek();
+                        }
+                    }
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
 
     private void setBottomBarAutoHidden(boolean hidden) {
         if (bottomBarAutoHidden == hidden) {
@@ -13672,6 +13797,7 @@ JSONArray tbArr = new JSONArray();
             case "hide_google_ai": return "Hide AI";
             case "pinch_zoom": return "Pinch Zoom";
             case "global_default_fullscreen": return "Default Full Screen (All)";
+            case "fs_gesture_cycle": return "FS Bar: " + getFullScreenGestureLabel(fullScreenGestureMode);
             case "legacy_chromium": return "Legacy Cr";
             case "native_address_bar": return "Native Address Bar";
             case "download_video": return "Get Video";
@@ -13742,6 +13868,7 @@ JSONArray tbArr = new JSONArray();
             case "hide_google_ai": return "✦";
             case "pinch_zoom": return "⤢";
             case "global_default_fullscreen": return "⛶";
+            case "fs_gesture_cycle": return "⭮";
             case "legacy_chromium": return "Cr";
             case "download_video": return "⬇";
             case "font_size": return "Aa";
@@ -13806,6 +13933,7 @@ JSONArray tbArr = new JSONArray();
             case "hide_google_ai": return "Hide Google AI in search results";
             case "pinch_zoom": return "Allow pinch-to-zoom on websites";
             case "global_default_fullscreen": return "Open all sites in Full Screen by default";
+            case "fs_gesture_cycle": return "Cycle Full Screen bottom bar peek (Double Tap / Long Press / Swipe Up / Off)";
             case "legacy_chromium": return "Legacy Chromium mode (active tab)";
             case "download_video": return "Download video";
             case "qr_scanner": return "QR skener (kamera / galerija)";
@@ -14740,6 +14868,12 @@ JSONArray tbArr = new JSONArray();
                     Toast.makeText(this, globalDefaultFullScreen ? "Default Full Screen ON (All sites)" : "Default Full Screen OFF (All sites)", Toast.LENGTH_SHORT).show();
                 });
                 break;
+            case "fs_gesture_cycle":
+                addMinimalTopAction(parent, icon, "FS: " + getFullScreenGestureLabel(fullScreenGestureMode), v -> {
+                    cycleFullScreenGestureMode();
+                    dialog.dismiss();
+                });
+                break;
             case "legacy_chromium":
                 addMinimalTopToggle(parent, icon, label, tab != null && tab.legacyChromiumMode, v -> {
                     dialog.dismiss();
@@ -15400,6 +15534,13 @@ JSONArray tbArr = new JSONArray();
                         }
                     }
                     Toast.makeText(this, checked ? "Default Full Screen ON (All sites)" : "Default Full Screen OFF (All sites)", Toast.LENGTH_SHORT).show();
+                });
+                break;
+            case "fs_gesture_cycle":
+                addMinimalListRow(list, "⭮", lbl, getFullScreenGestureLabel(fullScreenGestureMode), v -> {
+                    cycleFullScreenGestureMode();
+                    if (onRefreshMenu != null) onRefreshMenu.run();
+                    else dialog.dismiss();
                 });
                 break;
             case "legacy_chromium":
