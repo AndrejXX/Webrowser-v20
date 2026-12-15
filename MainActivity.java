@@ -444,15 +444,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean pullDownOpensSettings = true;
     private boolean pullDownOpensRefresh = false;
     private boolean globalHideGoogleAi = true;
-    private final Runnable autoHideBarIdleRunnable = () -> {
-        if (autoHideBottomBar && !isFullScreenMode && !bottomBarAutoHidden) {
-            if (urlInput != null && urlInput.hasFocus()) return;
-            if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return;
-            BrowserTab cur = getCurrentTab();
-            if (cur != null && BUILTIN_HOME_URL.equals(cur.url)) return;
-            setBottomBarAutoHidden(true);
-        }
-    };
     private boolean globalPinchZoom = true;
     private boolean nativeAddressBarMode = false;
     private AudioManager audioManager;
@@ -490,6 +481,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private int textZoomPercent = 100;
     private int gridIconScalePercent = 100;
     private boolean bottomBarAutoHidden = false;
+    private final Runnable autoHideBarIdleRunnable = () -> {
+        if (autoHideBottomBar && !isFullScreenMode && !bottomBarAutoHidden) {
+            if (urlInput != null && urlInput.hasFocus()) return;
+            if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return;
+            BrowserTab cur = getCurrentTab();
+            if (cur != null && BUILTIN_HOME_URL.equals(cur.url)) return;
+            setBottomBarAutoHidden(true);
+        }
+    };
     private int scrollAccumY = 0;
     private long lastAutoHideToggleMs = 0L;
     private boolean suppressAutocomplete = false;
