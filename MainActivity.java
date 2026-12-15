@@ -5678,6 +5678,33 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
 
             @Override
+            public boolean onJsConfirm(WebView view, String url, String message, android.webkit.JsResult result) {
+                String low = message != null ? message.toLowerCase(Locale.ROOT) : "";
+                if (!tab.legacyChromiumMode && (low.contains("allow ads on this site")
+                        || low.contains("error-report.com")
+                        || low.contains("html-load.com")
+                        || low.contains("adblocker"))) {
+                    tab.blockedAds++;
+                    if (result != null) result.cancel();
+                    return true;
+                }
+                return super.onJsConfirm(view, url, message, result);
+            }
+
+            @Override
+            public boolean onJsAlert(WebView view, String url, String message, android.webkit.JsResult result) {
+                String low = message != null ? message.toLowerCase(Locale.ROOT) : "";
+                if (!tab.legacyChromiumMode && (low.contains("allow ads on this site")
+                        || low.contains("error-report.com")
+                        || low.contains("html-load.com"))) {
+                    tab.blockedAds++;
+                    if (result != null) result.cancel();
+                    return true;
+                }
+                return super.onJsAlert(view, url, message, result);
+            }
+
+            @Override
             public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
                 try {
                     if (globalPopupBlocker && !isUserGesture) {
