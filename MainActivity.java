@@ -325,6 +325,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private TextView btnOneHand;
     private TextView btnPicker;
     private TextView btnDarkPicker;
+    private TextView btnSiteControl;
     private TextView btnColorPicker;
     private TextView btnLegacyChromium;
     private TextView btnQrScanner;
@@ -2124,12 +2125,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             return true;
         });
 
-        btnColorPicker = makeBarButton("🎨", 15f, cMint());
+        btnColorPicker = makeBarButton("◩︎", 15f, cMint());
         btnColorPicker.setOnClickListener(v -> showColorPickerDialog("#38BDF8"));
         btnColorPicker.setOnLongClickListener(v -> {
             triggerPageColorPicker(getCurrentTab());
             return true;
         });
+
+        btnSiteControl = makeBarButton("⚙", 15f, cMint());
+        btnSiteControl.setOnClickListener(v -> showSiteControlCenterDialog());
 
         btnLegacyChromium = makeBarButton("Cr", 11.5f, cText());
         btnLegacyChromium.setOnClickListener(v -> toggleLegacyChromiumForCurrentTab());
@@ -2373,6 +2377,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(32), dp(34));
             lp.setMargins(dp(2), 0, dp(3), 0);
             targetRow.addView(btnColorPicker, lp);
+        } else if ("site_control".equals(id)) {
+            detachFromParentSafe(btnSiteControl);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(32), dp(34));
+            lp.setMargins(dp(2), 0, dp(3), 0);
+            targetRow.addView(btnSiteControl, lp);
         } else if ("ip_whois".equals(id)) {
             detachFromParentSafe(btnIpWhois);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
@@ -6161,6 +6170,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (btnColorPicker != null && btnColorPicker.getParent() != null) {
             btnColorPicker.setTextColor(cText());
             btnColorPicker.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
+        }
+        if (btnSiteControl != null && btnSiteControl.getParent() != null) {
+            btnSiteControl.setTextColor(cMint());
+            btnSiteControl.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
         }
         if (btnUrlCopy != null) btnUrlCopy.setTextColor(cText());
         if (btnUrlPaste != null) btnUrlPaste.setTextColor(cMint());
@@ -10385,7 +10398,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             case "onehand": return "◱ One Hand mode";
             case "picker": return "⌖ Element Picker";
             case "dark_picker": return "◑ Darken Picker";
-            case "color_picker": return "🎨 Color Picker";
+            case "color_picker": return "◩︎ Color Picker";
             case "site_control": return "⚙ Site Control Center";
             case "legacy_chromium": return "Cr Legacy Chromium (tab)";
             case "qr_scanner": return "⊞ QR Scanner";
@@ -13600,7 +13613,7 @@ JSONArray tbArr = new JSONArray();
             case "onehand": return "◱";
             case "picker": return "⌖";
             case "dark_picker": return "◑";
-            case "color_picker": return "🎨";
+            case "color_picker": return "◩︎";
             case "site_control": return "⚙︎";
             case "qr_scanner": return "⊞";
             case "qr_generator": return "❖";
@@ -14508,7 +14521,7 @@ JSONArray tbArr = new JSONArray();
                 });
                 break;
             case "color_picker":
-                addMinimalTopAction(parent, "🎨", lbl, v -> {
+                addMinimalTopAction(parent, "◩︎", lbl, v -> {
                     dialog.dismiss();
                     showColorPickerDialog("#38BDF8");
                 });
@@ -17740,7 +17753,7 @@ JSONArray tbArr = new JSONArray();
         p1Lp.setMargins(0, 0, dp(6), 0);
         toolsRow.addView(btnPrevNews, p1Lp);
 
-        Button btnCssEdit = makePillActionButton("🎨 CSS Editor", cSurfaceAlt(), cMint());
+        Button btnCssEdit = makePillActionButton("◩︎ CSS Editor", cSurfaceAlt(), cMint());
         btnCssEdit.setOnClickListener(v -> {
             dialog.dismiss();
             showRssCssEditorDialog();
@@ -20602,7 +20615,7 @@ JSONArray tbArr = new JSONArray();
         box.setPadding(dp(16), dp(14), dp(16), dp(14));
 
         TextView title = new TextView(this);
-        title.setText("🎨 Color Mixer — " + fieldLabel);
+        title.setText("◩︎ Color Mixer — " + fieldLabel);
         title.setTextColor(cMint());
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
@@ -20788,7 +20801,7 @@ JSONArray tbArr = new JSONArray();
         }));
         row.addView(colorCube, new LinearLayout.LayoutParams(dp(34), dp(34)));
 
-        TextView btnPickEye = makeBarButton("🎨", 13f, cMint());
+        TextView btnPickEye = makeBarButton("◩︎", 13f, cMint());
         btnPickEye.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
         btnPickEye.setOnClickListener(v -> showColorPickerDialog(hexHolder[0]));
         LinearLayout.LayoutParams peLp = new LinearLayout.LayoutParams(dp(30), dp(34));
