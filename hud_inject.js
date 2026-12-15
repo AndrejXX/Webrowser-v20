@@ -17,8 +17,6 @@
     try { return window.self !== window.top; } catch (e) { return true; }
   })();
 
-
-
   if (isSubFrame && typeof document.open === 'function' && !document.open.__hudWrapped) {
     const origDocOpen = document.open;
     document.open = function() {
@@ -33,12 +31,10 @@
     document.open.__hudWrapped = true;
   }
 
-  const __hudIsStrictAntiTaintHost = /(^|\.)index\.hr$/i.test(location.hostname || '');
-
   // Capture Shadow DOM roots (including closed shadow roots used by poll/widget applets)
   const __hudShadowRoots = new WeakMap();
   try {
-    if (!__hudIsStrictAntiTaintHost && Element.prototype.attachShadow && !Element.prototype.attachShadow.__hudWrapped) {
+    if (Element.prototype.attachShadow && !Element.prototype.attachShadow.__hudWrapped) {
       const origAttachShadow = Element.prototype.attachShadow;
       Element.prototype.attachShadow = function(init) {
         const sr = origAttachShadow.apply(this, arguments);
@@ -102,7 +98,7 @@
   }
 
   try {
-    if (!__hudIsStrictAntiTaintHost && typeof window.fetch === 'function' && !window.fetch.__hudWrapped) {
+    if (typeof window.fetch === 'function' && !window.fetch.__hudWrapped) {
       const origFetch = window.fetch;
       window.fetch = function(input, init) {
         try {
@@ -113,7 +109,7 @@
       };
       window.fetch.__hudWrapped = true;
     }
-    if (!__hudIsStrictAntiTaintHost && window.XMLHttpRequest && !window.XMLHttpRequest.prototype.open.__hudWrapped) {
+    if (window.XMLHttpRequest && !window.XMLHttpRequest.prototype.open.__hudWrapped) {
       const origOpen = window.XMLHttpRequest.prototype.open;
       window.XMLHttpRequest.prototype.open = function(method, url) {
         try {
@@ -2810,7 +2806,7 @@
   let __hudLastAnchorDownloadName = '';
 
   try {
-    if (!__hudIsStrictAntiTaintHost && window.URL && typeof window.URL.createObjectURL === 'function' && !window.__hudOrigCreateObjUrl) {
+    if (window.URL && typeof window.URL.createObjectURL === 'function' && !window.__hudOrigCreateObjUrl) {
       window.__hudOrigCreateObjUrl = window.URL.createObjectURL.bind(window.URL);
       window.URL.createObjectURL = function(obj) {
         const u = window.__hudOrigCreateObjUrl(obj);

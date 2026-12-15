@@ -229,7 +229,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     };
 
     private static final Set<String> ANTI_ADBLOCK_SAFELIST = new HashSet<>(Arrays.asList(
-            "html-load.com", "error-report.com", "ad-shield.io", "ad-shield.team", "btloader.com", "bubblyrabbit.pro",
+            "html-load.com", "error-report.com", "ad-shield.io", "ad-shield.team", "btloader.com",
             "youtube.com", "m.youtube.com", "youtu.be", "googlevideo.com", "ytimg.com",
             "ggpht.com", "gstatic.com", "googleapis.com",
             "brid.tv", "services.brid.tv", "cdn.brid.tv", "cdn-eu.brid.tv",
@@ -5390,13 +5390,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                                     "text/plain", "utf-8", new ByteArrayInputStream(new byte[0])
                             );
                         }
-                        boolean isIndexPage = "index.hr".equals(pageHost) || (pageHost != null && pageHost.endsWith(".index.hr"));
-                        boolean isAntiAdblockProbe = reqHost.contains("html-load") || reqHost.contains("error-report")
-                                || reqHost.contains("ad-shield") || reqHost.contains("adshield")
-                                || reqHost.contains("bubblyrabbit") || lowReqUrl.contains("ad-shield")
-                                || lowReqUrl.contains("html-load");
-                        if (!isAntiAdblockProbe && globalAdblockEnabled && isSiteAdblockEnabled(pageHost) && !isHostWhitelisted(pageHost)
-                                && (isAdHostBlockedFast(reqHost, pageHost) || (!isIndexPage && isAdUrlPathBlocked(reqHost, fullReqUrl)))) {
+                        if (globalAdblockEnabled && isSiteAdblockEnabled(pageHost) && !isHostWhitelisted(pageHost)
+                                && (isAdHostBlockedFast(reqHost, pageHost) || isAdUrlPathBlocked(reqHost, fullReqUrl))) {
                             tab.blockedAds++;
                             return new WebResourceResponse(
                                     "text/plain", "utf-8", new ByteArrayInputStream(new byte[0])
@@ -5427,13 +5422,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     }
                     if ("http".equals(scheme) || "https".equals(scheme) || "file".equals(scheme)) {
                         String target = uri.toString();
-                        String targetHostLow = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
-                        if (!tab.legacyChromiumMode && request.isForMainFrame()
-                                && (targetHostLow.equals("error-report.com") || targetHostLow.endsWith(".error-report.com")
-                                || targetHostLow.contains("html-load"))) {
-                            tab.blockedAds++;
-                            return true;
-                        }
                         if (!tab.legacyChromiumMode && extClearUrlsEnabled && ("http".equals(scheme) || "https".equals(scheme)) && request.isForMainFrame()) {
                             String cleaned = stripTrackingParamsFromUrl(target);
                             long nowMs = System.currentTimeMillis();
@@ -5681,33 +5669,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             @Override
             public void onReceivedTitle(WebView view, String title) {
                 if (!TextUtils.isEmpty(title)) tab.title = title;
-            }
-
-            @Override
-            public boolean onJsConfirm(WebView view, String url, String message, android.webkit.JsResult result) {
-                String low = message != null ? message.toLowerCase(Locale.ROOT) : "";
-                if (!tab.legacyChromiumMode && (low.contains("allow ads on this site")
-                        || low.contains("error-report.com")
-                        || low.contains("html-load.com")
-                        || low.contains("adblocker"))) {
-                    tab.blockedAds++;
-                    if (result != null) result.cancel();
-                    return true;
-                }
-                return super.onJsConfirm(view, url, message, result);
-            }
-
-            @Override
-            public boolean onJsAlert(WebView view, String url, String message, android.webkit.JsResult result) {
-                String low = message != null ? message.toLowerCase(Locale.ROOT) : "";
-                if (!tab.legacyChromiumMode && (low.contains("allow ads on this site")
-                        || low.contains("error-report.com")
-                        || low.contains("html-load.com"))) {
-                    tab.blockedAds++;
-                    if (result != null) result.cancel();
-                    return true;
-                }
-                return super.onJsAlert(view, url, message, result);
             }
 
             @Override
@@ -10870,43 +10831,13 @@ JSONArray tbArr = new JSONArray();
 
             if (data.has("passwords")) {
                 JSONArray impP = data.getJSONArray("passwords");
-                JSONArray curP = getPasswordsArray();
-                Map<String, Integer> keyToIdx = new HashMap<>();
-                for (int k = 0; k < curP.length(); k++) {
-                    JSONObject existing = curP.optJSONObject(k);
-                    if (existing != null) {
-                        String eh = normHostKey(existing.optString("host", ""));
-                        String eu = existing.optString("username", "");
-                        keyToIdx.put(eh + " " + eu, k);
-                    }
-                }
                 for (int i = 0; i < impP.length(); i++) {
                     JSONObject o = impP.optJSONObject(i);
-                    if (o == null) continue;
-                    String rawHost = o.optString("host", "").trim();
-                    String rawPass = o.optString("password", "");
-                    if (TextUtils.isEmpty(rawHost) || TextUtils.isEmpty(rawPass)) continue;
-                    String cleanHost = normHostKey(rawHost);
-                    if (TextUtils.isEmpty(cleanHost)) cleanHost = rawHost.toLowerCase(Locale.ROOT);
-                    String rawUser = o.optString("username", "");
-                    String mapKey = cleanHost + " " + rawUser;
-                    try {
-                        JSONObject entry = new JSONObject();
-                        entry.put("id", o.optString("id", UUID.randomUUID().toString()));
-                        entry.put("host", cleanHost);
-                        entry.put("username", rawUser);
-                        entry.put("password", rawPass);
-                        entry.put("updatedAt", o.optLong("updatedAt", System.currentTimeMillis()));
-                        if (keyToIdx.containsKey(mapKey)) {
-                            curP.put(keyToIdx.get(mapKey), entry);
-                        } else {
-                            keyToIdx.put(mapKey, curP.length());
-                            curP.put(entry);
-                        }
+                    if (o != null && !TextUtils.isEmpty(o.optString("host")) && !TextUtils.isEmpty(o.optString("password"))) {
+                        upsertPassword(o.optString("host"), o.optString("username", ""), o.optString("password"));
                         pCount++;
-                    } catch (Exception ignored) {}
+                    }
                 }
-                prefs.edit().putString("passwords_v1", curP.toString()).commit();
             }
 
             if (data.has("bookmarks")) {
@@ -17949,7 +17880,7 @@ JSONArray tbArr = new JSONArray();
 
     private void saveStylerSchemesForMode(int mode, JSONArray arr) {
         String key = (mode == 1) ? "styler_browser_schemes_v1" : ((mode == 2) ? "styler_rss_schemes_v1" : "styler_site_schemes_v1");
-        prefs.edit().putString(key, arr.toString()).commit();
+        prefs.edit().putString(key, arr.toString()).apply();
     }
 
     private JSONArray getStylerSchemes(boolean isBrowserMode) {
@@ -18007,10 +17938,9 @@ JSONArray tbArr = new JSONArray();
         String accent = TextUtils.isEmpty(accentHex) ? "#34d399" : accentHex.trim();
         String btn = TextUtils.isEmpty(btnHex) ? card : btnHex.trim();
         return "html, body { background-color: " + bg + " !important; color: " + text + " !important; }\n" +
-               "main, article, section, header, footer, nav, aside, div:not([class*='image' i]):not([class*='photo' i]):not([class*='media' i]):not([class*='gallery' i]), li, td, th, blockquote { background-color: " + card + " !important; color: " + text + " !important; border-color: " + btn + " !important; }\n" +
+               "main, article, section, header, footer, nav, aside, div, li, td, th, blockquote { background-color: " + card + " !important; color: " + text + " !important; border-color: " + btn + " !important; }\n" +
                "p, span, h1, h2, h3, h4, h5, h6, label, strong, em, small { color: " + text + " !important; }\n" +
                "a, a * { color: " + accent + " !important; }\n" +
-               "img, picture, figure { max-width: 100% !important; height: auto !important; }\n" +
                "button, input, select, textarea, [role='button'] { background-color: " + btn + " !important; color: " + text + " !important; border-color: " + accent + " !important; }";
     }
 
@@ -18616,12 +18546,11 @@ JSONArray tbArr = new JSONArray();
                     curRawCss[0] = existingSite.optString("css", "");
                 } else {
                     JSONArray siteSchemes = getStylerSchemesForMode(0);
-                    String remSchemeId = prefs.getString("styler_selected_scheme_" + normHostKey(targetDomain[0]), "dark_grey");
                     if (siteSchemes.length() > 0 && siteSchemes.optJSONObject(0) != null) {
                         JSONObject so = siteSchemes.optJSONObject(0);
                         for (int si = 0; si < siteSchemes.length(); si++) {
                             JSONObject cand = siteSchemes.optJSONObject(si);
-                            if (cand != null && remSchemeId.equals(cand.optString("id"))) { so = cand; break; }
+                            if (cand != null && "dark_grey".equals(cand.optString("id"))) { so = cand; break; }
                         }
                         editingSchemeId[0] = so.optString("id", "dark_grey");
                         editingSchemeName[0] = so.optString("name", "Dark Grey");
@@ -18950,10 +18879,7 @@ JSONArray tbArr = new JSONArray();
                             saveHomeNewsCustomCss(curRawCss[0]);
                             Toast.makeText(this, "✓ RSS shema primijenjena: " + scName, Toast.LENGTH_SHORT).show();
                         } else if (!TextUtils.isEmpty(targetDomain[0])) {
-                            String freshCss = buildSiteCssFromColors(sBg, sCard, sText, sAcc, sBtn);
-                            curRawCss[0] = freshCss;
-                            prefs.edit().putString("styler_selected_scheme_" + normHostKey(targetDomain[0]), scId).commit();
-                            upsertDomainStylerEntry(targetDomain[0], scId, scName, sBg, sCard, sText, sAcc, sBtn, freshCss, true);
+                            upsertDomainStylerEntry(targetDomain[0], scId, scName, sBg, sCard, sText, sAcc, sBtn, null, true);
                             Toast.makeText(this, "✓ Applied \"" + scName + "\" to " + targetDomain[0], Toast.LENGTH_SHORT).show();
                         } else {
                             Toast.makeText(this, "Unesi ciljanu domenu iznad", Toast.LENGTH_SHORT).show();
@@ -19220,11 +19146,7 @@ JSONArray tbArr = new JSONArray();
                         Toast.makeText(this, "Unesi ciljanu domenu iznad", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    String cssToApply = !TextUtils.isEmpty(curRawCss[0]) ? curRawCss[0]
-                            : buildSiteCssFromColors(curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
-                    curRawCss[0] = cssToApply;
-                    prefs.edit().putString("styler_selected_scheme_" + normHostKey(targetDomain[0]), editingSchemeId[0]).commit();
-                    upsertDomainStylerEntry(targetDomain[0], editingSchemeId[0], nm, curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0], cssToApply, true);
+                    upsertDomainStylerEntry(targetDomain[0], editingSchemeId[0], nm, curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0], curRawCss[0], true);
                     Toast.makeText(this, "✓ Primijenjeno na " + targetDomain[0], Toast.LENGTH_SHORT).show();
                 }
                 rebuildContent[0].run();
