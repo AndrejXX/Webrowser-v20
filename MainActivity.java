@@ -440,6 +440,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean isFullScreenMode = false;
     private boolean isOneHandMode = false;
     private boolean autoHideBottomBar = false;
+    private boolean edgeGesturesEnabled = true;
+    private boolean pullDownOpensSettings = true;
+    private boolean pullDownOpensRefresh = false;
+    private boolean globalHideGoogleAi = true;
     private final Runnable autoHideBarIdleRunnable = () -> {
         if (autoHideBottomBar && !isFullScreenMode && !bottomBarAutoHidden) {
             if (urlInput != null && urlInput.hasFocus()) return;
@@ -449,10 +453,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             setBottomBarAutoHidden(true);
         }
     };
-    private boolean edgeGesturesEnabled = true;
-    private boolean pullDownOpensSettings = true;
-    private boolean pullDownOpensRefresh = false;
-    private boolean globalHideGoogleAi = true;
     private boolean globalPinchZoom = true;
     private boolean nativeAddressBarMode = false;
     private AudioManager audioManager;
