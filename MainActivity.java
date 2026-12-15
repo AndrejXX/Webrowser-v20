@@ -17949,7 +17949,7 @@ JSONArray tbArr = new JSONArray();
 
     private void saveStylerSchemesForMode(int mode, JSONArray arr) {
         String key = (mode == 1) ? "styler_browser_schemes_v1" : ((mode == 2) ? "styler_rss_schemes_v1" : "styler_site_schemes_v1");
-        prefs.edit().putString(key, arr.toString()).apply();
+        prefs.edit().putString(key, arr.toString()).commit();
     }
 
     private JSONArray getStylerSchemes(boolean isBrowserMode) {
@@ -18007,9 +18007,10 @@ JSONArray tbArr = new JSONArray();
         String accent = TextUtils.isEmpty(accentHex) ? "#34d399" : accentHex.trim();
         String btn = TextUtils.isEmpty(btnHex) ? card : btnHex.trim();
         return "html, body { background-color: " + bg + " !important; color: " + text + " !important; }\n" +
-               "main, article, section, header, footer, nav, aside, div, li, td, th, blockquote { background-color: " + card + " !important; color: " + text + " !important; border-color: " + btn + " !important; }\n" +
+               "main, article, section, header, footer, nav, aside, div:not([class*='image' i]):not([class*='photo' i]):not([class*='media' i]):not([class*='gallery' i]), li, td, th, blockquote { background-color: " + card + " !important; color: " + text + " !important; border-color: " + btn + " !important; }\n" +
                "p, span, h1, h2, h3, h4, h5, h6, label, strong, em, small { color: " + text + " !important; }\n" +
                "a, a * { color: " + accent + " !important; }\n" +
+               "img, picture, figure { max-width: 100% !important; height: auto !important; }\n" +
                "button, input, select, textarea, [role='button'] { background-color: " + btn + " !important; color: " + text + " !important; border-color: " + accent + " !important; }";
     }
 
@@ -18615,11 +18616,12 @@ JSONArray tbArr = new JSONArray();
                     curRawCss[0] = existingSite.optString("css", "");
                 } else {
                     JSONArray siteSchemes = getStylerSchemesForMode(0);
+                    String remSchemeId = prefs.getString("styler_selected_scheme_" + normHostKey(targetDomain[0]), "dark_grey");
                     if (siteSchemes.length() > 0 && siteSchemes.optJSONObject(0) != null) {
                         JSONObject so = siteSchemes.optJSONObject(0);
                         for (int si = 0; si < siteSchemes.length(); si++) {
                             JSONObject cand = siteSchemes.optJSONObject(si);
-                            if (cand != null && "dark_grey".equals(cand.optString("id"))) { so = cand; break; }
+                            if (cand != null && remSchemeId.equals(cand.optString("id"))) { so = cand; break; }
                         }
                         editingSchemeId[0] = so.optString("id", "dark_grey");
                         editingSchemeName[0] = so.optString("name", "Dark Grey");
@@ -18948,7 +18950,10 @@ JSONArray tbArr = new JSONArray();
                             saveHomeNewsCustomCss(curRawCss[0]);
                             Toast.makeText(this, "✓ RSS shema primijenjena: " + scName, Toast.LENGTH_SHORT).show();
                         } else if (!TextUtils.isEmpty(targetDomain[0])) {
-                            upsertDomainStylerEntry(targetDomain[0], scId, scName, sBg, sCard, sText, sAcc, sBtn, null, true);
+                            String freshCss = buildSiteCssFromColors(sBg, sCard, sText, sAcc, sBtn);
+                            curRawCss[0] = freshCss;
+                            prefs.edit().putString("styler_selected_scheme_" + normHostKey(targetDomain[0]), scId).commit();
+                            upsertDomainStylerEntry(targetDomain[0], scId, scName, sBg, sCard, sText, sAcc, sBtn, freshCss, true);
                             Toast.makeText(this, "✓ Applied \"" + scName + "\" to " + targetDomain[0], Toast.LENGTH_SHORT).show();
                         } else {
                             Toast.makeText(this, "Unesi ciljanu domenu iznad", Toast.LENGTH_SHORT).show();
@@ -19215,7 +19220,11 @@ JSONArray tbArr = new JSONArray();
                         Toast.makeText(this, "Unesi ciljanu domenu iznad", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    upsertDomainStylerEntry(targetDomain[0], editingSchemeId[0], nm, curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0], curRawCss[0], true);
+                    String cssToApply = !TextUtils.isEmpty(curRawCss[0]) ? curRawCss[0]
+                            : buildSiteCssFromColors(curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
+                    curRawCss[0] = cssToApply;
+                    prefs.edit().putString("styler_selected_scheme_" + normHostKey(targetDomain[0]), editingSchemeId[0]).commit();
+                    upsertDomainStylerEntry(targetDomain[0], editingSchemeId[0], nm, curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0], cssToApply, true);
                     Toast.makeText(this, "✓ Primijenjeno na " + targetDomain[0], Toast.LENGTH_SHORT).show();
                 }
                 rebuildContent[0].run();
