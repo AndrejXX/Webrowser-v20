@@ -16690,9 +16690,9 @@ JSONArray tbArr = new JSONArray();
                     } catch (Exception ignored) {}
                 }
             });
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(24), dp(28));
-            bLp.setMargins(0, 0, dp(3), 0);
-            row.addView(btnBot, bLp);
+            LinearLayout.LayoutParams sdBotLp = new LinearLayout.LayoutParams(dp(24), dp(28));
+            sdBotLp.setMargins(0, 0, dp(3), 0);
+            row.addView(btnBot, sdBotLp);
 
             TextView btnEdit = makeBarButton("✎", 13f, cMint());
             btnEdit.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
