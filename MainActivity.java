@@ -189,7 +189,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private static final List<String> DEFAULT_MENU_LIST_ORDER = Arrays.asList(
             "site_control", "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab",
-            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "global_default_fullscreen", "fs_gesture_cycle", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
+            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "global_default_fullscreen", "fs_gesture_cycle", "auto_refullscreen_exit", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
             "save_offline", "download_video", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "reader_mode", "tts_reader", "news_feed", "export_pdf", "blocked_elements", "darkened_elements", "add_speed_dial",
             "site_dark", "site_adblock", "site_embeds", "site_js", "site_autoplay", "site_autotrans", "offer_translate", "translate_settings", "site_clear_data",
             "ad_filters", "ad_whitelist", "bottom_bar_icons", "menu_folders", "home_page",
@@ -442,6 +442,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     // Full screen bottom-bar gesture modes: 0=Off, 1=Double Tap, 2=Long Press, 3=Swipe Up
     private int fullScreenGestureMode = 0;
     private boolean fullScreenPeekActive = false;
+    private boolean autoRefullscreenAfterExit = false;
+    private final Runnable autoRefullscreenRunnable = () -> {
+        if (!isFullScreenMode && autoRefullscreenAfterExit) {
+            isFullScreenMode = true;
+            applyFullScreenState();
+            updateBottomBarUi();
+            Toast.makeText(this, "Full Screen ON (auto)", Toast.LENGTH_SHORT).show();
+        }
+    };
     private long lastBottomTapMs = 0L;
     private float lastBottomTapX = 0f;
     private float lastBottomTapY = 0f;
@@ -851,6 +860,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         extStylusEnabled = prefs.getBoolean("ext_stylus_enabled", true);
         globalDefaultFullScreen = prefs.getBoolean("global_default_fullscreen", false);
         fullScreenGestureMode = Math.max(0, Math.min(3, prefs.getInt("fullscreen_gesture_mode", 0)));
+        autoRefullscreenAfterExit = prefs.getBoolean("auto_refullscreen_after_exit", false);
 
         registerBackupLaunchers();
         loadBuiltinAdblockList();
@@ -1380,7 +1390,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         fullScreenExitBtn = makeBarButton("⤢", 15, cText());
         fullScreenExitBtn.setAlpha(0.68f);
         fullScreenExitBtn.setVisibility(View.GONE);
-        fullScreenExitBtn.setOnClickListener(v -> toggleFullScreenMode());
+        fullScreenExitBtn.setOnClickListener(v -> {
+            boolean wasFull = isFullScreenMode;
+            toggleFullScreenMode();
+            if (wasFull && !isFullScreenMode && autoRefullscreenAfterExit) {
+                uiHandler.removeCallbacks(autoRefullscreenRunnable);
+                uiHandler.postDelayed(autoRefullscreenRunnable, 4000L);
+            }
+        });
         FrameLayout.LayoutParams fsLp = new FrameLayout.LayoutParams(dp(38), dp(38));
         fsLp.gravity = Gravity.BOTTOM | Gravity.END;
         fsLp.rightMargin = dp(12);
@@ -3058,6 +3075,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void applyFullScreenState() {
         Window window = getWindow();
         WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(window, window.getDecorView());
+        uiHandler.removeCallbacks(autoRefullscreenRunnable);
         if (isFullScreenMode) {
             if (wic != null) {
                 wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -13798,6 +13816,7 @@ JSONArray tbArr = new JSONArray();
             case "pinch_zoom": return "Pinch Zoom";
             case "global_default_fullscreen": return "Default Full Screen (All)";
             case "fs_gesture_cycle": return "FS Bar: " + getFullScreenGestureLabel(fullScreenGestureMode);
+            case "auto_refullscreen_exit": return "Auto Full Screen after Exit (4s)";
             case "legacy_chromium": return "Legacy Cr";
             case "native_address_bar": return "Native Address Bar";
             case "download_video": return "Get Video";
@@ -13869,6 +13888,7 @@ JSONArray tbArr = new JSONArray();
             case "pinch_zoom": return "⤢";
             case "global_default_fullscreen": return "⛶";
             case "fs_gesture_cycle": return "⭮";
+            case "auto_refullscreen_exit": return "⤢";
             case "legacy_chromium": return "Cr";
             case "download_video": return "⬇";
             case "font_size": return "Aa";
@@ -13934,6 +13954,7 @@ JSONArray tbArr = new JSONArray();
             case "pinch_zoom": return "Allow pinch-to-zoom on websites";
             case "global_default_fullscreen": return "Open all sites in Full Screen by default";
             case "fs_gesture_cycle": return "Cycle Full Screen bottom bar peek (Double Tap / Long Press / Swipe Up / Off)";
+            case "auto_refullscreen_exit": return "Re-enable Full Screen 4s after tapping bottom-right exit icon";
             case "legacy_chromium": return "Legacy Chromium mode (active tab)";
             case "download_video": return "Download video";
             case "qr_scanner": return "QR skener (kamera / galerija)";
@@ -14874,6 +14895,15 @@ JSONArray tbArr = new JSONArray();
                     dialog.dismiss();
                 });
                 break;
+            case "auto_refullscreen_exit":
+                addMinimalTopToggle(parent, icon, label, autoRefullscreenAfterExit, v -> {
+                    autoRefullscreenAfterExit = !autoRefullscreenAfterExit;
+                    prefs.edit().putBoolean("auto_refullscreen_after_exit", autoRefullscreenAfterExit).apply();
+                    if (!autoRefullscreenAfterExit) uiHandler.removeCallbacks(autoRefullscreenRunnable);
+                    dialog.dismiss();
+                    Toast.makeText(this, autoRefullscreenAfterExit ? "Auto Full Screen after Exit (4s) ON" : "Auto Full Screen after Exit (4s) OFF", Toast.LENGTH_SHORT).show();
+                });
+                break;
             case "legacy_chromium":
                 addMinimalTopToggle(parent, icon, label, tab != null && tab.legacyChromiumMode, v -> {
                     dialog.dismiss();
@@ -15541,6 +15571,14 @@ JSONArray tbArr = new JSONArray();
                     cycleFullScreenGestureMode();
                     if (onRefreshMenu != null) onRefreshMenu.run();
                     else dialog.dismiss();
+                });
+                break;
+            case "auto_refullscreen_exit":
+                addMinimalSwitchRow(list, "⤢", lbl, autoRefullscreenAfterExit, checked -> {
+                    autoRefullscreenAfterExit = checked;
+                    prefs.edit().putBoolean("auto_refullscreen_after_exit", checked).apply();
+                    if (!checked) uiHandler.removeCallbacks(autoRefullscreenRunnable);
+                    Toast.makeText(this, checked ? "Auto Full Screen after Exit (4s) ON" : "Auto Full Screen after Exit (4s) OFF", Toast.LENGTH_SHORT).show();
                 });
                 break;
             case "legacy_chromium":
