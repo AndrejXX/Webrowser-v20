@@ -175,14 +175,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private static final List<String> ALL_TOOLBAR_IDS = Arrays.asList(
             "back", "refresh", "home", "url", "embeds", "js", "bookmarks", "history", "downloads",
             "offline", "find", "translate", "tts_reader", "adblock", "darken", "googlebot",
-            "fullscreen", "onehand", "picker", "dark_picker", "site_control", "legacy_chromium", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "ip_whois", "clear_urls", "site_notes",
+            "fullscreen", "onehand", "picker", "dark_picker", "color_picker", "site_control", "legacy_chromium", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "ip_whois", "clear_urls", "site_notes",
             "consent_matic", "single_file", "stylus", "tabs", "menu"
     );
 
     private static final List<String> DEFAULT_MENU_TOP_ORDER = Arrays.asList(
             "back", "forward", "refresh", "home", "bookmark", "find",
             "adblock", "translate", "desktop", "history",
-            "fullscreen", "onehand", "picker", "dark_picker", "site_control", "legacy_chromium", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "googlebot",
+            "fullscreen", "onehand", "picker", "dark_picker", "color_picker", "site_control", "legacy_chromium", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "googlebot",
             "ip_whois", "clear_urls", "site_notes",
             "consent_matic", "single_file"
     );
@@ -325,6 +325,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private TextView btnOneHand;
     private TextView btnPicker;
     private TextView btnDarkPicker;
+    private TextView btnColorPicker;
     private TextView btnLegacyChromium;
     private TextView btnQrScanner;
     private TextView btnQrGenerator;
@@ -2123,6 +2124,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             return true;
         });
 
+        btnColorPicker = makeBarButton("🎨", 15f, cMint());
+        btnColorPicker.setOnClickListener(v -> showColorPickerDialog("#38BDF8"));
+        btnColorPicker.setOnLongClickListener(v -> {
+            triggerPageColorPicker(getCurrentTab());
+            return true;
+        });
+
         btnLegacyChromium = makeBarButton("Cr", 11.5f, cText());
         btnLegacyChromium.setOnClickListener(v -> toggleLegacyChromiumForCurrentTab());
 
@@ -2360,6 +2368,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(32), dp(34));
             lp.setMargins(dp(2), 0, dp(3), 0);
             targetRow.addView(btnDarkPicker, lp);
+        } else if ("color_picker".equals(id)) {
+            detachFromParentSafe(btnColorPicker);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(32), dp(34));
+            lp.setMargins(dp(2), 0, dp(3), 0);
+            targetRow.addView(btnColorPicker, lp);
         } else if ("ip_whois".equals(id)) {
             detachFromParentSafe(btnIpWhois);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
@@ -6144,6 +6157,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             int siteDarkCnt = !TextUtils.isEmpty(host) ? getSiteDarkRules(host).length() : 0;
             btnDarkPicker.setTextColor((darkPickerNow || siteDarkCnt > 0) ? cMint() : cText());
             btnDarkPicker.setBackground(pillBg(darkPickerNow ? cMintBg() : cSurfaceAlt(), (darkPickerNow || siteDarkCnt > 0) ? cMint() : cBorder(), 1, 11));
+        }
+        if (btnColorPicker != null && btnColorPicker.getParent() != null) {
+            btnColorPicker.setTextColor(cText());
+            btnColorPicker.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
         }
         if (btnUrlCopy != null) btnUrlCopy.setTextColor(cText());
         if (btnUrlPaste != null) btnUrlPaste.setTextColor(cMint());
@@ -10368,6 +10385,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             case "onehand": return "◱ One Hand mode";
             case "picker": return "⌖ Element Picker";
             case "dark_picker": return "◑ Darken Picker";
+            case "color_picker": return "🎨 Color Picker";
             case "site_control": return "⚙ Site Control Center";
             case "legacy_chromium": return "Cr Legacy Chromium (tab)";
             case "qr_scanner": return "⊞ QR Scanner";
@@ -13582,6 +13600,7 @@ JSONArray tbArr = new JSONArray();
             case "onehand": return "◱";
             case "picker": return "⌖";
             case "dark_picker": return "◑";
+            case "color_picker": return "🎨";
             case "site_control": return "⚙︎";
             case "qr_scanner": return "⊞";
             case "qr_generator": return "❖";
@@ -13614,6 +13633,7 @@ JSONArray tbArr = new JSONArray();
             case "onehand": return "One Hand";
             case "picker": return "Picker";
             case "dark_picker": return "Dark Picker";
+            case "color_picker": return "Color Picker";
             case "site_control": return "Site Control";
             case "qr_scanner": return "QR Scan";
             case "qr_generator": return "QR Code";
@@ -14485,6 +14505,12 @@ JSONArray tbArr = new JSONArray();
                 addMinimalTopToggle(parent, "◑", lbl, false, v -> {
                     dialog.dismiss();
                     startDarkPickerOnCurrentTab();
+                });
+                break;
+            case "color_picker":
+                addMinimalTopAction(parent, "🎨", lbl, v -> {
+                    dialog.dismiss();
+                    showColorPickerDialog("#38BDF8");
                 });
                 break;
             case "site_control":
@@ -16785,6 +16811,11 @@ JSONArray tbArr = new JSONArray();
         @JavascriptInterface
         public boolean isLegacyChromiumMode() {
             return tab != null && tab.legacyChromiumMode;
+        }
+
+        @JavascriptInterface
+        public void onColorPicked(final String hexColor) {
+            runOnUiThread(() -> showColorPickerDialog(hexColor));
         }
 
         @JavascriptInterface
@@ -20756,6 +20787,13 @@ JSONArray tbArr = new JSONArray();
             if (onColorChanged != null) onColorChanged.run();
         }));
         row.addView(colorCube, new LinearLayout.LayoutParams(dp(34), dp(34)));
+
+        TextView btnPickEye = makeBarButton("🎨", 13f, cMint());
+        btnPickEye.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+        btnPickEye.setOnClickListener(v -> showColorPickerDialog(hexHolder[0]));
+        LinearLayout.LayoutParams peLp = new LinearLayout.LayoutParams(dp(30), dp(34));
+        peLp.setMargins(dp(4), 0, 0, 0);
+        row.addView(btnPickEye, peLp);
 
         etHex.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
