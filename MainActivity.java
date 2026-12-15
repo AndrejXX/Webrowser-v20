@@ -9863,7 +9863,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                             prefs.edit().putString("styler_selected_scheme_" + cleanH, sId).commit();
                             upsertDomainStylerEntry(cleanH, sId, sName, sBg, sCard, sText, sAcc, sBtn, freshCss, true);
                             syncAllSitesIntoControlCenterJson();
-                            Toast.makeText(this, "Applied "" + sName + "" to " + cleanH, Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "Applied \"" + sName + "\" to " + cleanH, Toast.LENGTH_SHORT).show();
                             renderDetailItems[0].run();
                         });
                         LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(28), 1f);
