@@ -229,7 +229,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     };
 
     private static final Set<String> ANTI_ADBLOCK_SAFELIST = new HashSet<>(Arrays.asList(
-            "html-load.com", "error-report.com", "ad-shield.io", "ad-shield.team", "btloader.com",
+            "html-load.com", "error-report.com", "ad-shield.io", "ad-shield.team", "btloader.com", "bubblyrabbit.pro",
             "youtube.com", "m.youtube.com", "youtu.be", "googlevideo.com", "ytimg.com",
             "ggpht.com", "gstatic.com", "googleapis.com",
             "brid.tv", "services.brid.tv", "cdn.brid.tv", "cdn-eu.brid.tv",
@@ -5422,6 +5422,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     }
                     if ("http".equals(scheme) || "https".equals(scheme) || "file".equals(scheme)) {
                         String target = uri.toString();
+                        String targetHostLow = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+                        if (!tab.legacyChromiumMode && request.isForMainFrame()
+                                && (targetHostLow.equals("error-report.com") || targetHostLow.endsWith(".error-report.com"))) {
+                            tab.blockedAds++;
+                            return true;
+                        }
                         if (!tab.legacyChromiumMode && extClearUrlsEnabled && ("http".equals(scheme) || "https".equals(scheme)) && request.isForMainFrame()) {
                             String cleaned = stripTrackingParamsFromUrl(target);
                             long nowMs = System.currentTimeMillis();
@@ -10831,13 +10837,43 @@ JSONArray tbArr = new JSONArray();
 
             if (data.has("passwords")) {
                 JSONArray impP = data.getJSONArray("passwords");
-                for (int i = 0; i < impP.length(); i++) {
-                    JSONObject o = impP.optJSONObject(i);
-                    if (o != null && !TextUtils.isEmpty(o.optString("host")) && !TextUtils.isEmpty(o.optString("password"))) {
-                        upsertPassword(o.optString("host"), o.optString("username", ""), o.optString("password"));
-                        pCount++;
+                JSONArray curP = getPasswordsArray();
+                Map<String, Integer> keyToIdx = new HashMap<>();
+                for (int k = 0; k < curP.length(); k++) {
+                    JSONObject existing = curP.optJSONObject(k);
+                    if (existing != null) {
+                        String eh = normHostKey(existing.optString("host", ""));
+                        String eu = existing.optString("username", "");
+                        keyToIdx.put(eh + " " + eu, k);
                     }
                 }
+                for (int i = 0; i < impP.length(); i++) {
+                    JSONObject o = impP.optJSONObject(i);
+                    if (o == null) continue;
+                    String rawHost = o.optString("host", "").trim();
+                    String rawPass = o.optString("password", "");
+                    if (TextUtils.isEmpty(rawHost) || TextUtils.isEmpty(rawPass)) continue;
+                    String cleanHost = normHostKey(rawHost);
+                    if (TextUtils.isEmpty(cleanHost)) cleanHost = rawHost.toLowerCase(Locale.ROOT);
+                    String rawUser = o.optString("username", "");
+                    String mapKey = cleanHost + " " + rawUser;
+                    try {
+                        JSONObject entry = new JSONObject();
+                        entry.put("id", o.optString("id", UUID.randomUUID().toString()));
+                        entry.put("host", cleanHost);
+                        entry.put("username", rawUser);
+                        entry.put("password", rawPass);
+                        entry.put("updatedAt", o.optLong("updatedAt", System.currentTimeMillis()));
+                        if (keyToIdx.containsKey(mapKey)) {
+                            curP.put(keyToIdx.get(mapKey), entry);
+                        } else {
+                            keyToIdx.put(mapKey, curP.length());
+                            curP.put(entry);
+                        }
+                        pCount++;
+                    } catch (Exception ignored) {}
+                }
+                prefs.edit().putString("passwords_v1", curP.toString()).commit();
             }
 
             if (data.has("bookmarks")) {

@@ -17,6 +17,33 @@
     try { return window.self !== window.top; } catch (e) { return true; }
   })();
 
+  if (!isBuiltinHomeFile) {
+    try {
+      const origConfirm = window.confirm;
+      if (typeof origConfirm === 'function' && !origConfirm.__hudWrapped) {
+        window.confirm = function(msg) {
+          const s = String(msg || '').toLowerCase();
+          if (s.includes('allow ads on this site') || s.includes('error-report.com') || s.includes('adblocker')) {
+            return false;
+          }
+          return origConfirm.apply(this, arguments);
+        };
+        window.confirm.__hudWrapped = true;
+      }
+      const origAlert = window.alert;
+      if (typeof origAlert === 'function' && !origAlert.__hudWrapped) {
+        window.alert = function(msg) {
+          const s = String(msg || '').toLowerCase();
+          if (s.includes('allow ads on this site') || s.includes('error-report.com')) {
+            return;
+          }
+          return origAlert.apply(this, arguments);
+        };
+        window.alert.__hudWrapped = true;
+      }
+    } catch (e) {}
+  }
+
   if (isSubFrame && typeof document.open === 'function' && !document.open.__hudWrapped) {
     const origDocOpen = document.open;
     document.open = function() {
