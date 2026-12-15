@@ -20151,7 +20151,7 @@ JSONArray tbArr = new JSONArray();
                     @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                     @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
                     @Override public void afterTextChanged(Editable s) {
-                        targetDomain[0] = s != null ? s.toString().trim().toLowerCase(Locale.ROOT).replaceFirst("^www\.", "") : "";
+                        targetDomain[0] = s != null ? s.toString().trim().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "") : "";
                         updateMiniVisual.run();
                     }
                 });
@@ -20247,7 +20247,7 @@ JSONArray tbArr = new JSONArray();
                             curRawCss[0] = freshCss;
                             prefs.edit().putString("styler_selected_scheme_" + normHostKey(targetDomain[0]), scId).commit();
                             upsertDomainStylerEntry(targetDomain[0], scId, scName, sBg, sCard, sText, sAcc, sBtn, freshCss, true);
-                            Toast.makeText(this, "Applied "" + scName + "" to " + targetDomain[0], Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "Applied \"" + scName + "\" to " + targetDomain[0], Toast.LENGTH_SHORT).show();
                         } else {
                             Toast.makeText(this, "Enter a target domain above", Toast.LENGTH_SHORT).show();
                         }
