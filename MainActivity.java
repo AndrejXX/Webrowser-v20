@@ -229,7 +229,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     };
 
     private static final Set<String> ANTI_ADBLOCK_SAFELIST = new HashSet<>(Arrays.asList(
-            "html-load.com", "error-report.com", "ad-shield.io", "ad-shield.team", "btloader.com",
+            "html-load.com", "error-report.com", "ad-shield.io", "ad-shield.team", "btloader.com", "bubblyrabbit.pro",
             "youtube.com", "m.youtube.com", "youtu.be", "googlevideo.com", "ytimg.com",
             "ggpht.com", "gstatic.com", "googleapis.com",
             "brid.tv", "services.brid.tv", "cdn.brid.tv", "cdn-eu.brid.tv",
@@ -4628,7 +4628,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         prefs.edit().putInt("text_zoom_percent", textZoomPercent).apply();
         for (BrowserTab t : tabs) {
             if (t.webView != null && !BUILTIN_HOME_URL.equals(t.url)) {
-                t.webView.getSettings().setTextZoom(textZoomPercent);
+                String h = getEffectiveHostForTab(t);
+                int siteZoom = getSiteTextZoom(h);
+                t.webView.getSettings().setTextZoom(siteZoom > 0 ? siteZoom : textZoomPercent);
             }
         }
     }
@@ -5390,8 +5392,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                                     "text/plain", "utf-8", new ByteArrayInputStream(new byte[0])
                             );
                         }
-                        if (globalAdblockEnabled && isSiteAdblockEnabled(pageHost) && !isHostWhitelisted(pageHost)
-                                && (isAdHostBlockedFast(reqHost, pageHost) || isAdUrlPathBlocked(reqHost, fullReqUrl))) {
+                        boolean isIndexPage = "index.hr".equals(pageHost) || (pageHost != null && pageHost.endsWith(".index.hr"));
+                        boolean isAntiAdblockProbe = reqHost.contains("html-load") || reqHost.contains("error-report")
+                                || reqHost.contains("ad-shield") || reqHost.contains("adshield")
+                                || reqHost.contains("bubblyrabbit") || lowReqUrl.contains("ad-shield")
+                                || lowReqUrl.contains("html-load");
+                        if (!isAntiAdblockProbe && globalAdblockEnabled && isSiteAdblockEnabled(pageHost) && !isHostWhitelisted(pageHost)
+                                && (isAdHostBlockedFast(reqHost, pageHost) || (!isIndexPage && isAdUrlPathBlocked(reqHost, fullReqUrl)))) {
                             tab.blockedAds++;
                             return new WebResourceResponse(
                                     "text/plain", "utf-8", new ByteArrayInputStream(new byte[0])
@@ -5422,6 +5429,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     }
                     if ("http".equals(scheme) || "https".equals(scheme) || "file".equals(scheme)) {
                         String target = uri.toString();
+                        String targetHostLow = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+                        if (!tab.legacyChromiumMode && request.isForMainFrame()
+                                && (targetHostLow.equals("error-report.com") || targetHostLow.endsWith(".error-report.com")
+                                || targetHostLow.contains("html-load"))) {
+                            tab.blockedAds++;
+                            return true;
+                        }
                         if (!tab.legacyChromiumMode && extClearUrlsEnabled && ("http".equals(scheme) || "https".equals(scheme)) && request.isForMainFrame()) {
                             String cleaned = stripTrackingParamsFromUrl(target);
                             long nowMs = System.currentTimeMillis();
@@ -5669,6 +5683,33 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             @Override
             public void onReceivedTitle(WebView view, String title) {
                 if (!TextUtils.isEmpty(title)) tab.title = title;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView view, String url, String message, android.webkit.JsResult result) {
+                String low = message != null ? message.toLowerCase(Locale.ROOT) : "";
+                if (!tab.legacyChromiumMode && (low.contains("allow ads on this site")
+                        || low.contains("error-report.com")
+                        || low.contains("html-load.com")
+                        || low.contains("adblocker"))) {
+                    tab.blockedAds++;
+                    if (result != null) result.cancel();
+                    return true;
+                }
+                return super.onJsConfirm(view, url, message, result);
+            }
+
+            @Override
+            public boolean onJsAlert(WebView view, String url, String message, android.webkit.JsResult result) {
+                String low = message != null ? message.toLowerCase(Locale.ROOT) : "";
+                if (!tab.legacyChromiumMode && (low.contains("allow ads on this site")
+                        || low.contains("error-report.com")
+                        || low.contains("html-load.com"))) {
+                    tab.blockedAds++;
+                    if (result != null) result.cancel();
+                    return true;
+                }
+                return super.onJsAlert(view, url, message, result);
             }
 
             @Override
@@ -8385,6 +8426,298 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
+    private boolean isSiteFullArticleImages(String host) {
+        String h = normHostKey(host);
+        if (TextUtils.isEmpty(h)) return true;
+        return prefs.getBoolean("site_full_img_" + h, true);
+    }
+
+    private void setSiteFullArticleImages(String host, boolean enabled) {
+        String h = normHostKey(host);
+        if (!TextUtils.isEmpty(h)) {
+            prefs.edit().putBoolean("site_full_img_" + h, enabled).commit();
+        }
+    }
+
+    private int getSiteTextZoom(String host) {
+        String h = normHostKey(host);
+        if (TextUtils.isEmpty(h)) return 0;
+        int z = prefs.getInt("site_text_zoom_" + h, 0);
+        if (z <= 0) return 0;
+        return Math.max(70, Math.min(160, z));
+    }
+
+    private void setSiteTextZoom(String host, int zoomPercent) {
+        String h = normHostKey(host);
+        if (TextUtils.isEmpty(h)) return;
+        if (zoomPercent <= 0) {
+            prefs.edit().remove("site_text_zoom_" + h).commit();
+        } else {
+            int clamped = Math.max(70, Math.min(160, zoomPercent));
+            prefs.edit().putInt("site_text_zoom_" + h, clamped).commit();
+        }
+    }
+
+    private boolean isSccAutoReloadEnabled() {
+        return prefs.getBoolean("scc_auto_reload_on_change", false);
+    }
+
+    private void setSccAutoReloadEnabled(boolean enabled) {
+        prefs.edit().putBoolean("scc_auto_reload_on_change", enabled).commit();
+    }
+
+    private static final List<String> DEFAULT_SCC_DETAIL_ORDER = Arrays.asList(
+            "dark", "adblock", "whitelist", "full_img", "text_zoom", "styler_scheme", "ua_mode",
+            "embeds", "js", "autoplay", "social", "autotrans", "nevertrans", "legacy",
+            "blocked_els", "dark_els", "user_rules", "styler_css", "notes", "open_tab", "reset_site"
+    );
+
+    private String getSccOptionDisplayName(String optId) {
+        if ("dark".equals(optId)) return "Force Dark na domeni";
+        if ("adblock".equals(optId)) return "AdBlock na domeni";
+        if ("whitelist".equals(optId)) return "Whitelist domena (zaobiđi AdBlock)";
+        if ("full_img".equals(optId)) return "Puna širina slika u člancima (100%)";
+        if ("text_zoom".equals(optId)) return "Veličina teksta na domeni (%)";
+        if ("styler_scheme".equals(optId)) return "Brza Styler shema za domenu";
+        if ("ua_mode".equals(optId)) return "User-Agent (Android / Googlebot / Desktop)";
+        if ("embeds".equals(optId)) return "Blokiraj applete / embede na domeni";
+        if ("js".equals(optId)) return "Blokiraj JavaScript na domeni";
+        if ("autoplay".equals(optId)) return "Dopusti video autoplay na domeni";
+        if ("social".equals(optId)) return "Dopusti social embede (X, IG, FB, TikTok)";
+        if ("autotrans".equals(optId)) return "Automatski prevedi domenu";
+        if ("nevertrans".equals(optId)) return "Nikad ne prevodi domenu";
+        if ("legacy".equals(optId)) return "Legacy Chromium mod (kartica)";
+        if ("blocked_els".equals(optId)) return "Blokirani elementi (popis)";
+        if ("dark_els".equals(optId)) return "Darken / Black picker pravila";
+        if ("user_rules".equals(optId)) return "User filter pravila za domenu";
+        if ("styler_css".equals(optId)) return "Styler shema i CSS uređivač";
+        if ("notes".equals(optId)) return "Bilješke za domenu";
+        if ("open_tab".equals(optId)) return "Otvori domenu u kartici";
+        if ("reset_site".equals(optId)) return "Reset site (vrati sve na zadano)";
+        return optId;
+    }
+
+    private List<String> getSccDetailOrderList() {
+        List<String> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("scc_detail_order_v1", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                String id = arr.optString(i, "").trim();
+                if (!TextUtils.isEmpty(id) && DEFAULT_SCC_DETAIL_ORDER.contains(id) && seen.add(id)) {
+                    out.add(id);
+                }
+            }
+        } catch (Exception ignored) {}
+        for (String defId : DEFAULT_SCC_DETAIL_ORDER) {
+            if (seen.add(defId)) out.add(defId);
+        }
+        return out;
+    }
+
+    private void saveSccDetailOrderList(List<String> list) {
+        JSONArray arr = new JSONArray();
+        for (String id : list) arr.put(id);
+        prefs.edit().putString("scc_detail_order_v1", arr.toString()).commit();
+    }
+
+    private Set<String> getSccDetailHiddenSet() {
+        Set<String> hidden = new HashSet<>();
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("scc_detail_hidden_v1", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                String id = arr.optString(i, "").trim();
+                if (!TextUtils.isEmpty(id) && DEFAULT_SCC_DETAIL_ORDER.contains(id)) {
+                    hidden.add(id);
+                }
+            }
+        } catch (Exception ignored) {}
+        return hidden;
+    }
+
+    private void saveSccDetailHiddenSet(Set<String> hidden) {
+        JSONArray arr = new JSONArray();
+        for (String id : hidden) arr.put(id);
+        prefs.edit().putString("scc_detail_hidden_v1", arr.toString()).commit();
+    }
+
+    private void showSccOptionsCustomizerDialog(final Runnable onClosedCallback) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+        TextView hdr = new TextView(this);
+        hdr.setText("UREDI OPCIJE U SITE CONTROL CENTRU");
+        hdr.setTextColor(cMint());
+        hdr.setTypeface(Typeface.DEFAULT_BOLD);
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        hdr.setPadding(0, 0, 0, dp(4));
+        box.addView(hdr);
+
+        TextView sub = new TextView(this);
+        sub.setText("Pomiči opcije gore/dolje (↑ ↓) ili ukloni/sakrij (×) one koje ne koristiš.");
+        sub.setTextColor(cMuted());
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        sub.setPadding(0, 0, 0, dp(8));
+        box.addView(sub);
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        final List<String> order = getSccDetailOrderList();
+        final Set<String> hidden = getSccDetailHiddenSet();
+
+        final Runnable[] renderOpts = new Runnable[1];
+        renderOpts[0] = () -> {
+            list.removeAllViews();
+            List<String> visibleIds = new ArrayList<>();
+            List<String> hiddenIds = new ArrayList<>();
+            for (String id : order) {
+                if (hidden.contains(id)) hiddenIds.add(id);
+                else visibleIds.add(id);
+            }
+
+            for (int i = 0; i < visibleIds.size(); i++) {
+                final int vPos = i;
+                final String optId = visibleIds.get(i);
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(10), dp(7), dp(6), dp(7));
+                row.setBackground(pillBg(cBg(), cBorder(), 1, 10));
+
+                TextView tvName = new TextView(this);
+                tvName.setText((i + 1) + ". " + getSccOptionDisplayName(optId));
+                tvName.setTextColor(cText());
+                tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                tvName.setSingleLine(true);
+                tvName.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(tvName, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                if (vPos > 0) {
+                    TextView btnUp = makeBarButton("↑", 13, cText());
+                    btnUp.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnUp.setOnClickListener(v -> {
+                        String prevId = visibleIds.get(vPos - 1);
+                        int idxA = order.indexOf(prevId);
+                        int idxB = order.indexOf(optId);
+                        if (idxA >= 0 && idxB >= 0) {
+                            Collections.swap(order, idxA, idxB);
+                            saveSccDetailOrderList(order);
+                        }
+                        renderOpts[0].run();
+                    });
+                    LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+                    uLp.setMargins(dp(3), 0, 0, 0);
+                    row.addView(btnUp, uLp);
+                }
+
+                if (vPos < visibleIds.size() - 1) {
+                    TextView btnDn = makeBarButton("↓", 13, cText());
+                    btnDn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnDn.setOnClickListener(v -> {
+                        String nextId = visibleIds.get(vPos + 1);
+                        int idxA = order.indexOf(optId);
+                        int idxB = order.indexOf(nextId);
+                        if (idxA >= 0 && idxB >= 0) {
+                            Collections.swap(order, idxA, idxB);
+                            saveSccDetailOrderList(order);
+                        }
+                        renderOpts[0].run();
+                    });
+                    LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+                    dLp.setMargins(dp(3), 0, 0, 0);
+                    row.addView(btnDn, dLp);
+                }
+
+                TextView btnHide = makeBarButton("×", 16, cDanger());
+                btnHide.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                btnHide.setOnClickListener(v -> {
+                    hidden.add(optId);
+                    saveSccDetailHiddenSet(hidden);
+                    renderOpts[0].run();
+                });
+                LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+                hLp.setMargins(dp(4), 0, 0, 0);
+                row.addView(btnHide, hLp);
+
+                list.addView(row, marginBottom(dp(5)));
+            }
+
+            if (!hiddenIds.isEmpty()) {
+                addMinimalSectionLabel(list, "UKLONJENE / SKRIVENE OPCIJE (" + hiddenIds.size() + ")");
+                for (final String hidId : hiddenIds) {
+                    LinearLayout hRow = new LinearLayout(this);
+                    hRow.setOrientation(LinearLayout.HORIZONTAL);
+                    hRow.setGravity(Gravity.CENTER_VERTICAL);
+                    hRow.setPadding(dp(10), dp(7), dp(6), dp(7));
+                    hRow.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
+
+                    TextView tvH = new TextView(this);
+                    tvH.setText(getSccOptionDisplayName(hidId));
+                    tvH.setTextColor(cMuted());
+                    tvH.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                    tvH.setSingleLine(true);
+                    tvH.setEllipsize(TextUtils.TruncateAt.END);
+                    hRow.addView(tvH, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    TextView btnRestore = makeBarButton("+ Vrati", 11f, cMint());
+                    btnRestore.setPadding(dp(8), dp(3), dp(8), dp(3));
+                    btnRestore.setBackground(pillBg(cBg(), cMint(), 1, 8));
+                    btnRestore.setOnClickListener(v -> {
+                        hidden.remove(hidId);
+                        saveSccDetailHiddenSet(hidden);
+                        renderOpts[0].run();
+                    });
+                    hRow.addView(btnRestore);
+                    list.addView(hRow, marginBottom(dp(5)));
+                }
+            }
+        };
+
+        renderOpts[0].run();
+        scroll.addView(list);
+        int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.56f);
+        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setPadding(0, dp(8), 0, 0);
+
+        Button btnResetDef = makePillActionButton("↺ Zadano", cSurfaceAlt(), cSecondary());
+        btnResetDef.setOnClickListener(v -> {
+            order.clear();
+            order.addAll(DEFAULT_SCC_DETAIL_ORDER);
+            hidden.clear();
+            saveSccDetailOrderList(order);
+            saveSccDetailHiddenSet(hidden);
+            Toast.makeText(this, "↺ Vraćene sve opcije i zadani redoslijed", Toast.LENGTH_SHORT).show();
+            renderOpts[0].run();
+        });
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        rLp.setMargins(0, 0, dp(6), 0);
+        footer.addView(btnResetDef, rLp);
+
+        Button btnDone = makePillActionButton("✓ Gotovo", cMint(), Color.BLACK);
+        btnDone.setOnClickListener(v -> {
+            dialog.dismiss();
+            if (onClosedCallback != null) onClosedCallback.run();
+        });
+        footer.addView(btnDone, new LinearLayout.LayoutParams(0, dp(38), 1f));
+
+        box.addView(footer);
+        dialog.setOnCancelListener(d -> {
+            if (onClosedCallback != null) onClosedCallback.run();
+        });
+        dialog.show();
+        styleBottomSheetDialog(dialog);
+    }
+
     // =========================================================================
     // SITE CONTROL CENTER (PER-DOMAIN JSON MODEL + CUSTOM ORDER & NAMES + BACKUP)
     // =========================================================================
@@ -8477,6 +8810,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             o.put("blockEmbeds", isSiteBlockEmbeds(cleanH));
             o.put("jsEnabled", isSiteJsEnabled(cleanH));
             o.put("videoAutoplay", isSiteVideoAutoplay(cleanH));
+            o.put("fullArticleImages", isSiteFullArticleImages(cleanH));
+            o.put("siteTextZoom", getSiteTextZoom(cleanH));
             o.put("autoTranslate", isSiteAutoTranslate(cleanH));
             o.put("neverTranslate", neverTranslateSites.contains(cleanH));
             o.put("legacyChromium", activeTabForHost != null && activeTabForHost.legacyChromiumMode);
@@ -8546,6 +8881,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 .remove("site_block_embeds_" + cleanH)
                 .remove("site_js_" + cleanH)
                 .remove("site_autoplay_" + cleanH)
+                .remove("site_full_img_" + cleanH)
+                .remove("site_text_zoom_" + cleanH)
                 .remove("site_autotrans_" + cleanH)
                 .remove("site_social_embeds_" + cleanH)
                 .remove("site_ua_" + cleanH)
@@ -8608,6 +8945,27 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         Toast.makeText(this, "Uklonjeno s popisa: " + cleanH, Toast.LENGTH_SHORT).show();
     }
 
+    private boolean hasDomainCustomOverrides(String cleanH) {
+        if (TextUtils.isEmpty(cleanH)) return false;
+        return hasSiteForceDarkOverride(cleanH)
+                || !isSiteAdblockEnabled(cleanH)
+                || isHostWhitelisted(cleanH)
+                || isSiteBlockEmbeds(cleanH)
+                || !isSiteJsEnabled(cleanH)
+                || !isSiteFullArticleImages(cleanH)
+                || getSiteTextZoom(cleanH) > 0
+                || isSiteVideoAutoplay(cleanH)
+                || isSiteSocialEmbedsAllowed(cleanH)
+                || isSiteAutoTranslate(cleanH)
+                || neverTranslateSites.contains(cleanH)
+                || !UA_MODE_CHROME.equals(getEffectiveUaMode(cleanH))
+                || getSiteBlockedSelectors(cleanH).length() > 0
+                || getSiteDarkRules(cleanH).length() > 0
+                || findUserFilterRulesForHost(cleanH).length() > 0
+                || !TextUtils.isEmpty(getActiveStylusCssForHost(cleanH))
+                || !TextUtils.isEmpty(getCustomDomainDisplayName(cleanH));
+    }
+
     private void showSiteControlCenterDialog() {
         syncAllSitesIntoControlCenterJson();
         BrowserTab curTab = getCurrentTab();
@@ -8660,27 +9018,42 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         final int maxRecentLimit = 30;
         final boolean[] showAllMore = { false };
+        final boolean[] onlyCustomFilter = { false };
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(bottomSheetBg());
         box.setPadding(dp(14), dp(14), dp(14), dp(14));
 
+        LinearLayout hdrRow = new LinearLayout(this);
+        hdrRow.setOrientation(LinearLayout.HORIZONTAL);
+        hdrRow.setGravity(Gravity.CENTER_VERTICAL);
+        hdrRow.setPadding(0, 0, 0, dp(6));
+
         TextView hdr = new TextView(this);
-        hdr.setText("SITE CONTROL CENTER (" + Math.min(maxRecentLimit, orderedHosts.size()) + " / " + orderedHosts.size() + " SITES)");
+        hdr.setText("SITE CONTROL CENTER (" + orderedHosts.size() + ")");
         hdr.setTextColor(cMint());
         hdr.setTypeface(Typeface.DEFAULT_BOLD);
         hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        hdr.setPadding(0, 0, 0, dp(6));
-        box.addView(hdr);
+        hdrRow.addView(hdr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        TextView btnCustomizeOpts = makeBarButton("⚙ Opcije", 11f, cMint());
+        btnCustomizeOpts.setPadding(dp(9), dp(4), dp(9), dp(4));
+        btnCustomizeOpts.setBackground(pillBg(cSurfaceAlt(), cMint(), 1, 9));
+        btnCustomizeOpts.setOnClickListener(v -> {
+            dialog.dismiss();
+            showSccOptionsCustomizerDialog(this::showSiteControlCenterDialog);
+        });
+        hdrRow.addView(btnCustomizeOpts);
+        box.addView(hdrRow);
 
         // Color Scheme quick selector bar
         LinearLayout schemeRow = new LinearLayout(this);
         schemeRow.setOrientation(LinearLayout.HORIZONTAL);
         schemeRow.setGravity(Gravity.CENTER_VERTICAL);
-        schemeRow.setPadding(0, 0, 0, dp(8));
+        schemeRow.setPadding(0, 0, 0, dp(6));
 
         TextView lblScheme = new TextView(this);
         lblScheme.setText("Shema:");
@@ -8714,6 +9087,21 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
         box.addView(schemeRow);
 
+        // Auto-reload switch + Domain list filter pills (Svi / Prilagođeni)
+        addSwitchRow(box, "Automatski osvježi stranicu nakon izmjena", isSccAutoReloadEnabled(), this::setSccAutoReloadEnabled);
+
+        LinearLayout filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterRow.setPadding(0, dp(2), 0, dp(6));
+
+        final TextView pillAll = makeBarButton("Svi siteovi", 11f, cOnPrimary());
+        final TextView pillCustom = makeBarButton("Samo prilagođeni", 11f, cText());
+        LinearLayout.LayoutParams f1Lp = new LinearLayout.LayoutParams(0, dp(30), 1f);
+        f1Lp.setMargins(0, 0, dp(4), 0);
+        filterRow.addView(pillAll, f1Lp);
+        filterRow.addView(pillCustom, new LinearLayout.LayoutParams(0, dp(30), 1f));
+        box.addView(filterRow);
+
         // Searchable filter input
         EditText etSearch = styledDialogInput("Pretraži domenu ili naziv...", "", false);
         box.addView(etSearch, marginBottom(dp(8)));
@@ -8724,11 +9112,17 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         final Runnable[] renderListRef = new Runnable[1];
         renderListRef[0] = () -> {
+            pillAll.setTextColor(!onlyCustomFilter[0] ? Color.BLACK : cText());
+            pillAll.setBackground(pillBg(!onlyCustomFilter[0] ? cMint() : cSurfaceAlt(), !onlyCustomFilter[0] ? cMint() : cBorder(), 1, 9));
+            pillCustom.setTextColor(onlyCustomFilter[0] ? Color.BLACK : cText());
+            pillCustom.setBackground(pillBg(onlyCustomFilter[0] ? cMint() : cSurfaceAlt(), onlyCustomFilter[0] ? cMint() : cBorder(), 1, 9));
+
             list.removeAllViews();
             String q = etSearch.getText() != null ? etSearch.getText().toString().trim().toLowerCase(Locale.ROOT) : "";
 
             List<String> filtered = new ArrayList<>();
             for (String h : orderedHosts) {
+                if (onlyCustomFilter[0] && !hasDomainCustomOverrides(h)) continue;
                 String cName = getCustomDomainDisplayName(h).toLowerCase(Locale.ROOT);
                 if (TextUtils.isEmpty(q) || h.toLowerCase(Locale.ROOT).contains(q) || cName.contains(q)) {
                     filtered.add(h);
@@ -8744,6 +9138,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 int blkCnt = getSiteBlockedSelectors(h).length();
                 int drkCnt = getSiteDarkRules(h).length();
                 int usrCnt = findUserFilterRulesForHost(h).length();
+                int zPct = getSiteTextZoom(h);
                 String uaMode = getEffectiveUaMode(h);
 
                 LinearLayout row = new LinearLayout(this);
@@ -8765,6 +9160,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 tvTitle.setEllipsize(TextUtils.TruncateAt.END);
 
                 String meta = "UA:" + uaMode
+                        + (zPct > 0 ? (" • Txt:" + zPct + "%") : "")
+                        + (!isSiteFullArticleImages(h) ? " • Img:orig" : "")
                         + (blkCnt > 0 ? (" • Blk:" + blkCnt) : "")
                         + (drkCnt > 0 ? (" • Dark:" + drkCnt) : "")
                         + (usrCnt > 0 ? (" • User:" + usrCnt) : "");
@@ -8877,6 +9274,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
         };
 
+        pillAll.setOnClickListener(v -> {
+            onlyCustomFilter[0] = false;
+            renderListRef[0].run();
+        });
+        pillCustom.setOnClickListener(v -> {
+            onlyCustomFilter[0] = true;
+            renderListRef[0].run();
+        });
+
         etSearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -8885,7 +9291,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         renderListRef[0].run();
         scroll.addView(list);
-        int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.54f);
+        int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.50f);
         box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
 
         Button btnClose = makePillActionButton("Close", cSurfaceAlt(), cText());
@@ -8913,7 +9319,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
         if (matchedTab == null && getCurrentTab() != null && !TextUtils.isEmpty(getCurrentTab().url)) {
             String curH = extractHost(getCurrentTab().url);
-            if (cleanH.equals(curH) || curH.endsWith("." + cleanH) || cleanH.contains(cleanH)) {
+            if (cleanH.equals(curH) || curH.endsWith("." + cleanH)) {
                 matchedTab = getCurrentTab();
             }
         }
@@ -8933,140 +9339,459 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         box.setBackground(bottomSheetBg());
         box.setPadding(dp(14), dp(14), dp(14), dp(14));
 
+        LinearLayout hdrRow = new LinearLayout(this);
+        hdrRow.setOrientation(LinearLayout.HORIZONTAL);
+        hdrRow.setGravity(Gravity.CENTER_VERTICAL);
+        hdrRow.setPadding(0, 0, 0, dp(8));
+
         String customName = getCustomDomainDisplayName(cleanH);
         TextView hdr = new TextView(this);
         hdr.setText(cleanH + (!TextUtils.isEmpty(customName) ? (" • " + customName) : ""));
         hdr.setTextColor(cMint());
         hdr.setTypeface(Typeface.DEFAULT_BOLD);
         hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        hdr.setPadding(0, 0, 0, dp(8));
-        box.addView(hdr);
+        hdr.setSingleLine(true);
+        hdr.setEllipsize(TextUtils.TruncateAt.END);
+        hdrRow.addView(hdr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final boolean[] editOptionsMode = { false };
+        final TextView btnEditOpts = makeBarButton("✎ Uredi opcije", 11f, cMint());
+        btnEditOpts.setPadding(dp(9), dp(4), dp(9), dp(4));
+        btnEditOpts.setBackground(pillBg(cSurfaceAlt(), cMint(), 1, 9));
+        hdrRow.addView(btnEditOpts);
+
+        if (targetTab != null && targetTab.webView != null) {
+            TextView btnReloadTop = makeBarButton("↻", 14f, cText());
+            btnReloadTop.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 9));
+            btnReloadTop.setOnClickListener(v -> targetTab.webView.reload());
+            LinearLayout.LayoutParams rlLp = new LinearLayout.LayoutParams(dp(30), dp(28));
+            rlLp.setMargins(dp(5), 0, 0, 0);
+            hdrRow.addView(btnReloadTop, rlLp);
+        }
+        box.addView(hdrRow);
 
         AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+        final Runnable maybeAutoReloadTab = () -> {
+            if (isSccAutoReloadEnabled() && targetTab != null && targetTab.webView != null) {
+                targetTab.webView.reload();
+            }
+        };
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
 
-        addSwitchRow(list, "Force Dark on this domain", isSiteForceDark(cleanH), checked -> {
-            setSiteForceDark(cleanH, checked);
-            if (targetTab != null && targetTab.webView != null) {
-                targetTab.webView.evaluateJavascript("if(window.__hudSetForceDark){window.__hudSetForceDark(" + checked + ", false);}", null);
+        final List<String> detailOrder = getSccDetailOrderList();
+        final Set<String> detailHidden = getSccDetailHiddenSet();
+
+        final Runnable[] renderDetailItems = new Runnable[1];
+        renderDetailItems[0] = () -> {
+            btnEditOpts.setText(editOptionsMode[0] ? "✓ Gotovo" : "✎ Uredi opcije");
+            btnEditOpts.setTextColor(editOptionsMode[0] ? Color.BLACK : cMint());
+            btnEditOpts.setBackground(pillBg(editOptionsMode[0] ? cMint() : cSurfaceAlt(), cMint(), 1, 9));
+
+            list.removeAllViews();
+            List<String> visibleOpts = new ArrayList<>();
+            for (String id : detailOrder) {
+                if (!detailHidden.contains(id)) visibleOpts.add(id);
             }
-            syncAllSitesIntoControlCenterJson();
-            updateBottomBarUi();
-        });
 
-        addSwitchRow(list, "AdBlock on this domain", isSiteAdblockEnabled(cleanH), checked -> {
-            setSiteAdblockEnabled(cleanH, checked);
-            syncAllSitesIntoControlCenterJson();
-            updateBottomBarUi();
-        });
+            for (int i = 0; i < visibleOpts.size(); i++) {
+                final int vPos = i;
+                final String optId = visibleOpts.get(i);
 
-        addSwitchRow(list, "Whitelist domain (bypass AdBlock)", isHostWhitelisted(cleanH), checked -> {
-            if (checked) {
-                addHostToWhitelist(cleanH);
-            } else {
-                JSONArray wl = getAdblockWhitelistArray();
-                JSONArray nextWl = new JSONArray();
-                for (int i = 0; i < wl.length(); i++) {
-                    String d = wl.optString(i, "").trim().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
-                    if (!cleanH.equals(d)) nextWl.put(wl.optString(i));
+                LinearLayout itemHost = new LinearLayout(this);
+                itemHost.setOrientation(LinearLayout.VERTICAL);
+
+                if ("dark".equals(optId)) {
+                    addSwitchRow(itemHost, "Force Dark on this domain", isSiteForceDark(cleanH), checked -> {
+                        setSiteForceDark(cleanH, checked);
+                        if (targetTab != null && targetTab.webView != null) {
+                            targetTab.webView.evaluateJavascript("if(window.__hudSetForceDark){window.__hudSetForceDark(" + checked + ", false);}", null);
+                        }
+                        syncAllSitesIntoControlCenterJson();
+                        updateBottomBarUi();
+                        maybeAutoReloadTab.run();
+                    });
+                } else if ("adblock".equals(optId)) {
+                    addSwitchRow(itemHost, "AdBlock on this domain", isSiteAdblockEnabled(cleanH), checked -> {
+                        setSiteAdblockEnabled(cleanH, checked);
+                        syncAllSitesIntoControlCenterJson();
+                        updateBottomBarUi();
+                        maybeAutoReloadTab.run();
+                    });
+                } else if ("whitelist".equals(optId)) {
+                    addSwitchRow(itemHost, "Whitelist domain (bypass AdBlock)", isHostWhitelisted(cleanH), checked -> {
+                        if (checked) {
+                            addHostToWhitelist(cleanH);
+                        } else {
+                            JSONArray wl = getAdblockWhitelistArray();
+                            JSONArray nextWl = new JSONArray();
+                            for (int k = 0; k < wl.length(); k++) {
+                                String d = wl.optString(k, "").trim().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
+                                if (!cleanH.equals(d)) nextWl.put(wl.optString(k));
+                            }
+                            saveAdblockWhitelistArray(nextWl);
+                        }
+                        syncAllSitesIntoControlCenterJson();
+                        updateBottomBarUi();
+                        maybeAutoReloadTab.run();
+                    });
+                } else if ("full_img".equals(optId)) {
+                    addSwitchRow(itemHost, "Puna širina slika u člancima (100%)", isSiteFullArticleImages(cleanH), checked -> {
+                        setSiteFullArticleImages(cleanH, checked);
+                        if (targetTab != null && targetTab.webView != null) {
+                            targetTab.webView.evaluateJavascript("if(window.__hudSetFullArticleImages){window.__hudSetFullArticleImages(" + checked + ");}", null);
+                        }
+                        syncAllSitesIntoControlCenterJson();
+                        maybeAutoReloadTab.run();
+                    });
+                } else if ("text_zoom".equals(optId)) {
+                    LinearLayout zRow = new LinearLayout(this);
+                    zRow.setOrientation(LinearLayout.HORIZONTAL);
+                    zRow.setGravity(Gravity.CENTER_VERTICAL);
+                    zRow.setPadding(dp(12), dp(8), dp(10), dp(8));
+                    zRow.setBackground(pillBg(cBg(), cBorder(), 1, 11));
+
+                    final TextView tvZoomLbl = new TextView(this);
+                    int curZ = getSiteTextZoom(cleanH);
+                    tvZoomLbl.setText("Veličina teksta: " + (curZ > 0 ? (curZ + "%") : ("Global (" + textZoomPercent + "%)")));
+                    tvZoomLbl.setTextColor(cText());
+                    tvZoomLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                    zRow.addView(tvZoomLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    TextView btnZMinus = makeBarButton("A-", 12f, cText());
+                    btnZMinus.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnZMinus.setOnClickListener(v -> {
+                        int base = getSiteTextZoom(cleanH) > 0 ? getSiteTextZoom(cleanH) : textZoomPercent;
+                        int next = Math.max(70, base - 5);
+                        setSiteTextZoom(cleanH, next);
+                        tvZoomLbl.setText("Veličina teksta: " + next + "%");
+                        if (targetTab != null && targetTab.webView != null) {
+                            targetTab.webView.getSettings().setTextZoom(next);
+                        }
+                        syncAllSitesIntoControlCenterJson();
+                    });
+                    zRow.addView(btnZMinus, new LinearLayout.LayoutParams(dp(34), dp(28)));
+
+                    TextView btnZReset = makeBarButton("Auto", 10.5f, cMint());
+                    btnZReset.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnZReset.setOnClickListener(v -> {
+                        setSiteTextZoom(cleanH, 0);
+                        tvZoomLbl.setText("Veličina teksta: Global (" + textZoomPercent + "%)");
+                        if (targetTab != null && targetTab.webView != null) {
+                            targetTab.webView.getSettings().setTextZoom(textZoomPercent);
+                        }
+                        syncAllSitesIntoControlCenterJson();
+                    });
+                    LinearLayout.LayoutParams zrLp = new LinearLayout.LayoutParams(dp(42), dp(28));
+                    zrLp.setMargins(dp(4), 0, dp(4), 0);
+                    zRow.addView(btnZReset, zrLp);
+
+                    TextView btnZPlus = makeBarButton("A+", 12f, cText());
+                    btnZPlus.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnZPlus.setOnClickListener(v -> {
+                        int base = getSiteTextZoom(cleanH) > 0 ? getSiteTextZoom(cleanH) : textZoomPercent;
+                        int next = Math.min(160, base + 5);
+                        setSiteTextZoom(cleanH, next);
+                        tvZoomLbl.setText("Veličina teksta: " + next + "%");
+                        if (targetTab != null && targetTab.webView != null) {
+                            targetTab.webView.getSettings().setTextZoom(next);
+                        }
+                        syncAllSitesIntoControlCenterJson();
+                    });
+                    zRow.addView(btnZPlus, new LinearLayout.LayoutParams(dp(34), dp(28)));
+                    itemHost.addView(zRow, marginBottom(dp(6)));
+                } else if ("styler_scheme".equals(optId)) {
+                    LinearLayout scBox = new LinearLayout(this);
+                    scBox.setOrientation(LinearLayout.VERTICAL);
+                    scBox.setPadding(dp(10), dp(8), dp(10), dp(8));
+                    scBox.setBackground(pillBg(cBg(), cBorder(), 1, 11));
+
+                    JSONObject activeEntry = findStylerEntryForHost(cleanH);
+                    String activeScId = activeEntry != null ? activeEntry.optString("schemeId", "") : "";
+                    String activeScName = activeEntry != null ? activeEntry.optString("name", "Custom") : "Zadano (Force Dark)";
+
+                    TextView tvScHdr = new TextView(this);
+                    tvScHdr.setText("✦ Styler shema: " + activeScName);
+                    tvScHdr.setTextColor(cMint());
+                    tvScHdr.setTypeface(Typeface.DEFAULT_BOLD);
+                    tvScHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                    tvScHdr.setPadding(0, 0, 0, dp(6));
+                    scBox.addView(tvScHdr);
+
+                    LinearLayout scPills = new LinearLayout(this);
+                    scPills.setOrientation(LinearLayout.HORIZONTAL);
+                    JSONArray siteSchemes = getStylerSchemesForMode(0);
+                    int maxChips = Math.min(4, siteSchemes.length());
+                    for (int si = 0; si < maxChips; si++) {
+                        JSONObject so = siteSchemes.optJSONObject(si);
+                        if (so == null) continue;
+                        final String sId = so.optString("id", "");
+                        final String sName = so.optString("name", "Scheme");
+                        final String sBg = so.optString("bg", "#16181c");
+                        final String sCard = so.optString("card", "#1f2228");
+                        final String sText = so.optString("text", "#d4d8dc");
+                        final String sAcc = so.optString("accent", "#34d399");
+                        final String sBtn = so.optString("btn", "#282c34");
+                        boolean isChosen = sId.equals(activeScId);
+
+                        TextView chip = makeBarButton(sName, 10f, isChosen ? Color.BLACK : cText());
+                        chip.setSingleLine(true);
+                        chip.setEllipsize(TextUtils.TruncateAt.END);
+                        chip.setBackground(pillBg(isChosen ? cMint() : cSurfaceAlt(), isChosen ? cMint() : cBorder(), 1, 8));
+                        chip.setOnClickListener(v -> {
+                            String freshCss = buildSiteCssFromColors(sBg, sCard, sText, sAcc, sBtn);
+                            prefs.edit().putString("styler_selected_scheme_" + cleanH, sId).commit();
+                            upsertDomainStylerEntry(cleanH, sId, sName, sBg, sCard, sText, sAcc, sBtn, freshCss, true);
+                            syncAllSitesIntoControlCenterJson();
+                            Toast.makeText(this, "✓ Primijenjena shema "" + sName + "" na " + cleanH, Toast.LENGTH_SHORT).show();
+                            renderDetailItems[0].run();
+                        });
+                        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(28), 1f);
+                        cLp.setMargins(dp(2), 0, dp(2), 0);
+                        scPills.addView(chip, cLp);
+                    }
+
+                    TextView chipOff = makeBarButton("Isključi", 10f, TextUtils.isEmpty(activeScId) ? Color.BLACK : cDanger());
+                    chipOff.setBackground(pillBg(TextUtils.isEmpty(activeScId) ? cMint() : cSurfaceAlt(), cBorder(), 1, 8));
+                    chipOff.setOnClickListener(v -> {
+                        JSONArray arr = getStylusStylesArray();
+                        JSONArray next = new JSONArray();
+                        for (int k = 0; k < arr.length(); k++) {
+                            JSONObject o = arr.optJSONObject(k);
+                            if (o == null) continue;
+                            String ih = normHostKey(o.optString("host", ""));
+                            if (!cleanH.equals(ih)) next.put(o);
+                        }
+                        saveStylusStylesArray(next);
+                        prefs.edit().remove("styler_selected_scheme_" + cleanH).commit();
+                        if (targetTab != null && targetTab.webView != null) {
+                            targetTab.webView.evaluateJavascript("if(window.__hudApplyStylusCss){window.__hudApplyStylusCss('');}", null);
+                        }
+                        syncAllSitesIntoControlCenterJson();
+                        renderDetailItems[0].run();
+                    });
+                    LinearLayout.LayoutParams offLp = new LinearLayout.LayoutParams(dp(54), dp(28));
+                    offLp.setMargins(dp(2), 0, 0, 0);
+                    scPills.addView(chipOff, offLp);
+
+                    scBox.addView(scPills);
+                    itemHost.addView(scBox, marginBottom(dp(6)));
+                } else if ("ua_mode".equals(optId)) {
+                    LinearLayout uaBox = new LinearLayout(this);
+                    uaBox.setOrientation(LinearLayout.HORIZONTAL);
+                    uaBox.setGravity(Gravity.CENTER_VERTICAL);
+                    uaBox.setPadding(dp(10), dp(7), dp(8), dp(7));
+                    uaBox.setBackground(pillBg(cBg(), cBorder(), 1, 11));
+
+                    TextView tvUaLbl = new TextView(this);
+                    tvUaLbl.setText("User-Agent:");
+                    tvUaLbl.setTextColor(cText());
+                    tvUaLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                    uaBox.addView(tvUaLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    String curUa = getEffectiveUaMode(cleanH);
+                    String[][] uaOpts = new String[][] {
+                            {UA_MODE_CHROME, "Android"},
+                            {UA_MODE_GOOGLEBOT, "Bot"},
+                            {UA_MODE_DESKTOP, "Desktop"}
+                    };
+                    for (final String[] uo : uaOpts) {
+                        boolean sel = uo[0].equals(curUa);
+                        TextView uBtn = makeBarButton(uo[1], 10.5f, sel ? Color.BLACK : cText());
+                        uBtn.setBackground(pillBg(sel ? cMint() : cSurfaceAlt(), sel ? cMint() : cBorder(), 1, 8));
+                        uBtn.setOnClickListener(v -> {
+                            setUaModeForCurrentContext(cleanH, uo[0]);
+                            syncAllSitesIntoControlCenterJson();
+                            updateBottomBarUi();
+                            maybeAutoReloadTab.run();
+                            renderDetailItems[0].run();
+                        });
+                        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(dp(56), dp(28));
+                        uLp.setMargins(dp(3), 0, 0, 0);
+                        uaBox.addView(uBtn, uLp);
+                    }
+                    itemHost.addView(uaBox, marginBottom(dp(6)));
+                } else if ("embeds".equals(optId)) {
+                    addSwitchRow(itemHost, "Block applets/embeds on this domain", isSiteBlockEmbeds(cleanH), checked -> {
+                        setSiteBlockEmbeds(cleanH, checked);
+                        syncAllSitesIntoControlCenterJson();
+                        updateBottomBarUi();
+                        maybeAutoReloadTab.run();
+                    });
+                } else if ("js".equals(optId)) {
+                    addSwitchRow(itemHost, "Block Javascript on this domain", !isSiteJsEnabled(cleanH), checked -> {
+                        setSiteJsEnabled(cleanH, !checked);
+                        if (targetTab != null) applyPerSiteSettingsBeforeLoad(targetTab, cleanH);
+                        syncAllSitesIntoControlCenterJson();
+                        updateBottomBarUi();
+                        maybeAutoReloadTab.run();
+                    });
+                } else if ("autoplay".equals(optId)) {
+                    addSwitchRow(itemHost, "Allow video autoplay on this domain", isSiteVideoAutoplay(cleanH), checked -> {
+                        setSiteVideoAutoplay(cleanH, checked);
+                        if (targetTab != null) applyPerSiteSettingsBeforeLoad(targetTab, cleanH);
+                        syncAllSitesIntoControlCenterJson();
+                        maybeAutoReloadTab.run();
+                    });
+                } else if ("social".equals(optId)) {
+                    addSwitchRow(itemHost, "Allow social embeds (X, IG, FB, TikTok)", isSiteSocialEmbedsAllowed(cleanH), checked -> {
+                        setSiteSocialEmbedsAllowed(cleanH, checked);
+                        if (targetTab != null && targetTab.webView != null) targetTab.webView.reload();
+                        syncAllSitesIntoControlCenterJson();
+                    });
+                } else if ("autotrans".equals(optId)) {
+                    addSwitchRow(itemHost, "Auto-translate domain", isSiteAutoTranslate(cleanH), checked -> {
+                        setSiteAutoTranslate(cleanH, checked);
+                        syncAllSitesIntoControlCenterJson();
+                    });
+                } else if ("nevertrans".equals(optId)) {
+                    addSwitchRow(itemHost, "Never translate domain", neverTranslateSites.contains(cleanH), checked -> {
+                        if (checked) neverTranslateSites.add(cleanH);
+                        else neverTranslateSites.remove(cleanH);
+                        saveTranslateListsToPrefs();
+                        syncAllSitesIntoControlCenterJson();
+                    });
+                } else if ("legacy".equals(optId)) {
+                    addSwitchRow(itemHost, "Legacy Chromium mode (tab)", targetTab != null && targetTab.legacyChromiumMode, checked -> {
+                        if (targetTab != null) {
+                            setLegacyChromiumForTab(targetTab, checked);
+                        } else {
+                            Toast.makeText(this, "Open " + cleanH + " in a tab to toggle Legacy mode", Toast.LENGTH_SHORT).show();
+                        }
+                        syncAllSitesIntoControlCenterJson();
+                    });
+                } else if ("blocked_els".equals(optId)) {
+                    int blkCnt = getSiteBlockedSelectors(cleanH).length();
+                    addMenuActionRow(itemHost, "⊘ Blocked elements (" + blkCnt + ")", cText(), v -> {
+                        dialog.dismiss();
+                        showBlockedElementsDialog(targetTab, cleanH);
+                    });
+                } else if ("dark_els".equals(optId)) {
+                    int drkCnt = getSiteDarkRules(cleanH).length();
+                    addMenuActionRow(itemHost, "◑ Darken / Black picker rules (" + drkCnt + ")", cMint(), v -> {
+                        dialog.dismiss();
+                        showDarkenedElementsDialog(targetTab, cleanH);
+                    });
+                } else if ("user_rules".equals(optId)) {
+                    int usrCnt = findUserFilterRulesForHost(cleanH).length();
+                    addMenuActionRow(itemHost, "≡ User filter rules for domain (" + usrCnt + ")", cSecondary(), v -> {
+                        dialog.dismiss();
+                        showUserFilterRulesListDialog();
+                    });
+                } else if ("styler_css".equals(optId)) {
+                    String stCss = getActiveStylusCssForHost(cleanH);
+                    addMenuActionRow(itemHost, "✦ Styler scheme & CSS (" + (TextUtils.isEmpty(stCss) ? "none" : (stCss.length() + " chars")) + ")", cSecondary(), v -> {
+                        dialog.dismiss();
+                        showStylerDialog();
+                    });
+                } else if ("notes".equals(optId)) {
+                    addMenuActionRow(itemHost, "✎ Domain notes", cText(), v -> {
+                        dialog.dismiss();
+                        showWebsiteNotesDialog("https://" + cleanH);
+                    });
+                } else if ("open_tab".equals(optId)) {
+                    addMenuActionRow(itemHost, "↗ Open in tab", cMint(), v -> {
+                        dialog.dismiss();
+                        navigateCurrentTab("https://" + cleanH);
+                    });
+                } else if ("reset_site".equals(optId)) {
+                    addMenuActionRow(itemHost, "↺ Reset site (vrati sve na zadano)", cDanger(), v -> {
+                        resetAllSettingsForDomain(cleanH);
+                        dialog.dismiss();
+                        showDomainControlDetailDialog(cleanH);
+                    });
                 }
-                saveAdblockWhitelistArray(nextWl);
+
+                // Inline reorder (↑/↓) & remove/hide (×) bar when "✎ Uredi opcije" is toggled ON
+                if (editOptionsMode[0]) {
+                    LinearLayout editStrip = new LinearLayout(this);
+                    editStrip.setOrientation(LinearLayout.HORIZONTAL);
+                    editStrip.setGravity(Gravity.CENTER_VERTICAL);
+                    editStrip.setPadding(dp(8), dp(2), dp(6), dp(6));
+
+                    TextView tvPos = new TextView(this);
+                    tvPos.setText("Pozicija #" + (vPos + 1) + "  •  " + optId);
+                    tvPos.setTextColor(cMuted());
+                    tvPos.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                    editStrip.addView(tvPos, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    if (vPos > 0) {
+                        TextView bUp = makeBarButton("↑ Gore", 10.5f, cText());
+                        bUp.setPadding(dp(8), dp(2), dp(8), dp(2));
+                        bUp.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
+                        bUp.setOnClickListener(v -> {
+                            String prevId = visibleOpts.get(vPos - 1);
+                            int a = detailOrder.indexOf(prevId);
+                            int b = detailOrder.indexOf(optId);
+                            if (a >= 0 && b >= 0) {
+                                Collections.swap(detailOrder, a, b);
+                                saveSccDetailOrderList(detailOrder);
+                            }
+                            renderDetailItems[0].run();
+                        });
+                        editStrip.addView(bUp);
+                    }
+                    if (vPos < visibleOpts.size() - 1) {
+                        TextView bDn = makeBarButton("↓ Dolje", 10.5f, cText());
+                        bDn.setPadding(dp(8), dp(2), dp(8), dp(2));
+                        bDn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
+                        bDn.setOnClickListener(v -> {
+                            String nextId = visibleOpts.get(vPos + 1);
+                            int a = detailOrder.indexOf(optId);
+                            int b = detailOrder.indexOf(nextId);
+                            if (a >= 0 && b >= 0) {
+                                Collections.swap(detailOrder, a, b);
+                                saveSccDetailOrderList(detailOrder);
+                            }
+                            renderDetailItems[0].run();
+                        });
+                        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        dLp.setMargins(dp(4), 0, 0, 0);
+                        editStrip.addView(bDn, dLp);
+                    }
+                    TextView bRm = makeBarButton("× Ukloni", 10.5f, cDanger());
+                    bRm.setPadding(dp(8), dp(2), dp(8), dp(2));
+                    bRm.setBackground(pillBg(cSurfaceAlt(), cDanger(), 1, 7));
+                    bRm.setOnClickListener(v -> {
+                        detailHidden.add(optId);
+                        saveSccDetailHiddenSet(detailHidden);
+                        renderDetailItems[0].run();
+                    });
+                    LinearLayout.LayoutParams rmLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    rmLp.setMargins(dp(4), 0, 0, 0);
+                    editStrip.addView(bRm, rmLp);
+
+                    itemHost.addView(editStrip);
+                }
+
+                list.addView(itemHost);
             }
-            syncAllSitesIntoControlCenterJson();
-            updateBottomBarUi();
-        });
 
-        addSwitchRow(list, "Block applets/embeds on this domain", isSiteBlockEmbeds(cleanH), checked -> {
-            setSiteBlockEmbeds(cleanH, checked);
-            syncAllSitesIntoControlCenterJson();
-            updateBottomBarUi();
-        });
-
-        addSwitchRow(list, "Block Javascript on this domain", !isSiteJsEnabled(cleanH), checked -> {
-            setSiteJsEnabled(cleanH, !checked);
-            if (targetTab != null) applyPerSiteSettingsBeforeLoad(targetTab, cleanH);
-            syncAllSitesIntoControlCenterJson();
-            updateBottomBarUi();
-        });
-
-        addSwitchRow(list, "Allow video autoplay on this domain", isSiteVideoAutoplay(cleanH), checked -> {
-            setSiteVideoAutoplay(cleanH, checked);
-            if (targetTab != null) applyPerSiteSettingsBeforeLoad(targetTab, cleanH);
-            syncAllSitesIntoControlCenterJson();
-        });
-
-        addSwitchRow(list, "Allow social embeds (X, IG, FB, TikTok)", isSiteSocialEmbedsAllowed(cleanH), checked -> {
-            setSiteSocialEmbedsAllowed(cleanH, checked);
-            if (targetTab != null && targetTab.webView != null) targetTab.webView.reload();
-            syncAllSitesIntoControlCenterJson();
-        });
-
-        addSwitchRow(list, "Auto-translate domain", isSiteAutoTranslate(cleanH), checked -> {
-            setSiteAutoTranslate(cleanH, checked);
-            syncAllSitesIntoControlCenterJson();
-        });
-
-        addSwitchRow(list, "Never translate domain", neverTranslateSites.contains(cleanH), checked -> {
-            if (checked) neverTranslateSites.add(cleanH);
-            else neverTranslateSites.remove(cleanH);
-            saveTranslateListsToPrefs();
-            syncAllSitesIntoControlCenterJson();
-        });
-
-        addSwitchRow(list, "Legacy Chromium mode (tab)", targetTab != null && targetTab.legacyChromiumMode, checked -> {
-            if (targetTab != null) {
-                setLegacyChromiumForTab(targetTab, checked);
-            } else {
-                Toast.makeText(this, "Open " + cleanH + " in a tab to toggle Legacy mode", Toast.LENGTH_SHORT).show();
+            if (!detailHidden.isEmpty()) {
+                Button btnRestoreHidden = makePillActionButton(
+                        "↺ Vrati uklonjene opcije (" + detailHidden.size() + ")",
+                        cSurfaceAlt(),
+                        cMint()
+                );
+                btnRestoreHidden.setOnClickListener(v -> {
+                    detailHidden.clear();
+                    saveSccDetailHiddenSet(detailHidden);
+                    Toast.makeText(this, "✓ Sve uklonjene opcije su vraćene", Toast.LENGTH_SHORT).show();
+                    renderDetailItems[0].run();
+                });
+                list.addView(btnRestoreHidden, marginBottom(dp(6)));
             }
-            syncAllSitesIntoControlCenterJson();
+        };
+
+        btnEditOpts.setOnClickListener(v -> {
+            editOptionsMode[0] = !editOptionsMode[0];
+            renderDetailItems[0].run();
         });
 
-        String curUa = getEffectiveUaMode(cleanH);
-
-        int blkCnt = getSiteBlockedSelectors(cleanH).length();
-        addMenuActionRow(list, "⊘ Blocked elements (" + blkCnt + ")", cText(), v -> {
-            dialog.dismiss();
-            showBlockedElementsDialog(targetTab, cleanH);
-        });
-
-        int drkCnt = getSiteDarkRules(cleanH).length();
-        addMenuActionRow(list, "◑ Darken / Black picker rules (" + drkCnt + ")", cMint(), v -> {
-            dialog.dismiss();
-            showDarkenedElementsDialog(targetTab, cleanH);
-        });
-
-        int usrCnt = findUserFilterRulesForHost(cleanH).length();
-        addMenuActionRow(list, "≡ User filter rules for domain (" + usrCnt + ")", cSecondary(), v -> {
-            dialog.dismiss();
-            showUserFilterRulesListDialog();
-        });
-
-        String stCss = getActiveStylusCssForHost(cleanH);
-        addMenuActionRow(list, "✦ Styler scheme & CSS (" + (TextUtils.isEmpty(stCss) ? "none" : (stCss.length() + " chars")) + ")", cSecondary(), v -> {
-            dialog.dismiss();
-            showStylerDialog();
-        });
-
-        addMenuActionRow(list, "✎ Domain notes", cText(), v -> {
-            dialog.dismiss();
-            showWebsiteNotesDialog("https://" + cleanH);
-        });
-
-        addMenuActionRow(list, "↗ Open in tab", cMint(), v -> {
-            dialog.dismiss();
-            navigateCurrentTab("https://" + cleanH);
-        });
-
-        addMenuActionRow(list, "↺ Reset site (vrati sve na zadano)", cDanger(), v -> {
-            resetAllSettingsForDomain(cleanH);
-            dialog.dismiss();
-            showDomainControlDetailDialog(cleanH);
-        });
-
+        renderDetailItems[0].run();
         scroll.addView(list);
         int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.64f);
         box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
@@ -9083,7 +9808,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         dialog.show();
         styleBottomSheetDialog(dialog);
     }
-
 
     private JSONArray getSiteDarkRules(String host) {
         if (TextUtils.isEmpty(host)) return new JSONArray();
@@ -9402,6 +10126,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             if (tab.lastDesktopScaleApplied == null || tab.lastDesktopScaleApplied != isDesktop) {
                 tab.lastDesktopScaleApplied = isDesktop;
                 tab.webView.setInitialScale(isDesktop ? 1 : 0);
+            }
+
+            int siteZoom = isInternalHome ? 0 : getSiteTextZoom(host);
+            int targetZoom = siteZoom > 0 ? siteZoom : textZoomPercent;
+            if (s.getTextZoom() != targetZoom) {
+                s.setTextZoom(targetZoom);
             }
 
             if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
@@ -10831,13 +11561,43 @@ JSONArray tbArr = new JSONArray();
 
             if (data.has("passwords")) {
                 JSONArray impP = data.getJSONArray("passwords");
-                for (int i = 0; i < impP.length(); i++) {
-                    JSONObject o = impP.optJSONObject(i);
-                    if (o != null && !TextUtils.isEmpty(o.optString("host")) && !TextUtils.isEmpty(o.optString("password"))) {
-                        upsertPassword(o.optString("host"), o.optString("username", ""), o.optString("password"));
-                        pCount++;
+                JSONArray curP = getPasswordsArray();
+                Map<String, Integer> keyToIdx = new HashMap<>();
+                for (int k = 0; k < curP.length(); k++) {
+                    JSONObject existing = curP.optJSONObject(k);
+                    if (existing != null) {
+                        String eh = normHostKey(existing.optString("host", ""));
+                        String eu = existing.optString("username", "");
+                        keyToIdx.put(eh + "\u0000" + eu, k);
                     }
                 }
+                for (int i = 0; i < impP.length(); i++) {
+                    JSONObject o = impP.optJSONObject(i);
+                    if (o == null) continue;
+                    String rawHost = o.optString("host", "").trim();
+                    String rawPass = o.optString("password", "");
+                    if (TextUtils.isEmpty(rawHost) || TextUtils.isEmpty(rawPass)) continue;
+                    String cleanHost = normHostKey(rawHost);
+                    if (TextUtils.isEmpty(cleanHost)) cleanHost = rawHost.toLowerCase(Locale.ROOT);
+                    String rawUser = o.optString("username", "");
+                    String mapKey = cleanHost + "\u0000" + rawUser;
+                    try {
+                        JSONObject entry = new JSONObject();
+                        entry.put("id", o.optString("id", UUID.randomUUID().toString()));
+                        entry.put("host", cleanHost);
+                        entry.put("username", rawUser);
+                        entry.put("password", rawPass);
+                        entry.put("updatedAt", o.optLong("updatedAt", System.currentTimeMillis()));
+                        if (keyToIdx.containsKey(mapKey)) {
+                            curP.put(keyToIdx.get(mapKey), entry);
+                        } else {
+                            keyToIdx.put(mapKey, curP.length());
+                            curP.put(entry);
+                        }
+                        pCount++;
+                    } catch (Exception ignored) {}
+                }
+                prefs.edit().putString("passwords_v1", curP.toString()).commit();
             }
 
             if (data.has("bookmarks")) {
@@ -15781,6 +16541,7 @@ JSONArray tbArr = new JSONArray();
                 o.put("desktopMode", UA_MODE_DESKTOP.equals(getEffectiveUaMode(eff)));
                 o.put("backgroundPlay", globalBackgroundPlay);
                 o.put("videoAutoplay", isSiteVideoAutoplay(eff));
+                o.put("fullArticleImages", isSiteFullArticleImages(eff));
                 o.put("blockEmbeds", isSiteBlockEmbeds(eff));
                 boolean socAllowed = isSiteSocialEmbedsAllowed(eff);
                 o.put("socialEmbedsAllowed", socAllowed);
@@ -17880,7 +18641,7 @@ JSONArray tbArr = new JSONArray();
 
     private void saveStylerSchemesForMode(int mode, JSONArray arr) {
         String key = (mode == 1) ? "styler_browser_schemes_v1" : ((mode == 2) ? "styler_rss_schemes_v1" : "styler_site_schemes_v1");
-        prefs.edit().putString(key, arr.toString()).apply();
+        prefs.edit().putString(key, arr.toString()).commit();
     }
 
     private JSONArray getStylerSchemes(boolean isBrowserMode) {
@@ -17938,9 +18699,11 @@ JSONArray tbArr = new JSONArray();
         String accent = TextUtils.isEmpty(accentHex) ? "#34d399" : accentHex.trim();
         String btn = TextUtils.isEmpty(btnHex) ? card : btnHex.trim();
         return "html, body { background-color: " + bg + " !important; color: " + text + " !important; }\n" +
-               "main, article, section, header, footer, nav, aside, div, li, td, th, blockquote { background-color: " + card + " !important; color: " + text + " !important; border-color: " + btn + " !important; }\n" +
+               "main, article, section, header, footer, nav, aside, div:not([class*='image' i]):not([class*='photo' i]):not([class*='media' i]):not([class*='gallery' i]), li, td, th, blockquote { background-color: " + card + " !important; color: " + text + " !important; border-color: " + btn + " !important; }\n" +
                "p, span, h1, h2, h3, h4, h5, h6, label, strong, em, small { color: " + text + " !important; }\n" +
                "a, a * { color: " + accent + " !important; }\n" +
+               ":is(article, main, [role='main'], .article-container, .article-content, .post-content, .entry-content) :is(figure, picture, [class*='article-image' i], [class*='article-photo' i], [class*='img-holder' i], [class*='image-holder' i], [class*='photo-holder' i], [class*='featured-image' i]) { width: 100% !important; max-width: 100% !important; margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; box-sizing: border-box !important; }\n" +
+               ":is(article, main, [role='main'], .article-container, .article-content, .post-content, .entry-content) :is(figure, picture, .text, .text-holder, .content-holder, [class*='article-image' i], [class*='article-photo' i], [class*='img-holder' i], [class*='image-holder' i], [class*='photo-holder' i], [class*='featured-image' i]) img:not([class*='avatar' i]):not([class*='author' i]):not([class*='icon' i]):not([class*='logo' i]):not([class*='emoji' i]) { display: block !important; width: 100% !important; max-width: 100% !important; height: auto !important; margin-left: 0 !important; margin-right: 0 !important; }\n" +
                "button, input, select, textarea, [role='button'] { background-color: " + btn + " !important; color: " + text + " !important; border-color: " + accent + " !important; }";
     }
 
@@ -18546,11 +19309,12 @@ JSONArray tbArr = new JSONArray();
                     curRawCss[0] = existingSite.optString("css", "");
                 } else {
                     JSONArray siteSchemes = getStylerSchemesForMode(0);
+                    String remSchemeId = prefs.getString("styler_selected_scheme_" + normHostKey(targetDomain[0]), "dark_grey");
                     if (siteSchemes.length() > 0 && siteSchemes.optJSONObject(0) != null) {
                         JSONObject so = siteSchemes.optJSONObject(0);
                         for (int si = 0; si < siteSchemes.length(); si++) {
                             JSONObject cand = siteSchemes.optJSONObject(si);
-                            if (cand != null && "dark_grey".equals(cand.optString("id"))) { so = cand; break; }
+                            if (cand != null && remSchemeId.equals(cand.optString("id"))) { so = cand; break; }
                         }
                         editingSchemeId[0] = so.optString("id", "dark_grey");
                         editingSchemeName[0] = so.optString("name", "Dark Grey");
@@ -18879,7 +19643,10 @@ JSONArray tbArr = new JSONArray();
                             saveHomeNewsCustomCss(curRawCss[0]);
                             Toast.makeText(this, "✓ RSS shema primijenjena: " + scName, Toast.LENGTH_SHORT).show();
                         } else if (!TextUtils.isEmpty(targetDomain[0])) {
-                            upsertDomainStylerEntry(targetDomain[0], scId, scName, sBg, sCard, sText, sAcc, sBtn, null, true);
+                            String freshCss = buildSiteCssFromColors(sBg, sCard, sText, sAcc, sBtn);
+                            curRawCss[0] = freshCss;
+                            prefs.edit().putString("styler_selected_scheme_" + normHostKey(targetDomain[0]), scId).commit();
+                            upsertDomainStylerEntry(targetDomain[0], scId, scName, sBg, sCard, sText, sAcc, sBtn, freshCss, true);
                             Toast.makeText(this, "✓ Applied \"" + scName + "\" to " + targetDomain[0], Toast.LENGTH_SHORT).show();
                         } else {
                             Toast.makeText(this, "Unesi ciljanu domenu iznad", Toast.LENGTH_SHORT).show();
@@ -19146,7 +19913,11 @@ JSONArray tbArr = new JSONArray();
                         Toast.makeText(this, "Unesi ciljanu domenu iznad", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    upsertDomainStylerEntry(targetDomain[0], editingSchemeId[0], nm, curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0], curRawCss[0], true);
+                    String cssToApply = !TextUtils.isEmpty(curRawCss[0]) ? curRawCss[0]
+                            : buildSiteCssFromColors(curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
+                    curRawCss[0] = cssToApply;
+                    prefs.edit().putString("styler_selected_scheme_" + normHostKey(targetDomain[0]), editingSchemeId[0]).commit();
+                    upsertDomainStylerEntry(targetDomain[0], editingSchemeId[0], nm, curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0], cssToApply, true);
                     Toast.makeText(this, "✓ Primijenjeno na " + targetDomain[0], Toast.LENGTH_SHORT).show();
                 }
                 rebuildContent[0].run();
