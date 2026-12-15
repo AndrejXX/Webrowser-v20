@@ -8428,8 +8428,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private boolean isSiteFullArticleImages(String host) {
         String h = normHostKey(host);
-        if (TextUtils.isEmpty(h)) return true;
-        return prefs.getBoolean("site_full_img_" + h, true);
+        if (TextUtils.isEmpty(h)) return false;
+        return prefs.getBoolean("site_full_img_" + h, false);
     }
 
     private void setSiteFullArticleImages(String host, boolean enabled) {
@@ -8476,8 +8476,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if ("dark".equals(optId)) return "Force Dark na domeni";
         if ("adblock".equals(optId)) return "AdBlock na domeni";
         if ("whitelist".equals(optId)) return "Whitelist domena (zaobiđi AdBlock)";
-        if ("full_img".equals(optId)) return "Puna širina slika u člancima (100%)";
-        if ("text_zoom".equals(optId)) return "Veličina teksta na domeni (%)";
+        if ("full_img".equals(optId)) return "Full width (article images)";
+        if ("text_zoom".equals(optId)) return "Text size (%)";
         if ("styler_scheme".equals(optId)) return "Brza Styler shema za domenu";
         if ("ua_mode".equals(optId)) return "User-Agent (Android / Googlebot / Desktop)";
         if ("embeds".equals(optId)) return "Blokiraj applete / embede na domeni";
@@ -8952,7 +8952,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 || isHostWhitelisted(cleanH)
                 || isSiteBlockEmbeds(cleanH)
                 || !isSiteJsEnabled(cleanH)
-                || !isSiteFullArticleImages(cleanH)
+                || isSiteFullArticleImages(cleanH)
                 || getSiteTextZoom(cleanH) > 0
                 || isSiteVideoAutoplay(cleanH)
                 || isSiteSocialEmbedsAllowed(cleanH)
@@ -9161,7 +9161,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
                 String meta = "UA:" + uaMode
                         + (zPct > 0 ? (" • Txt:" + zPct + "%") : "")
-                        + (!isSiteFullArticleImages(h) ? " • Img:orig" : "")
+                        + (isSiteFullArticleImages(h) ? " • FullImg" : "")
                         + (blkCnt > 0 ? (" • Blk:" + blkCnt) : "")
                         + (drkCnt > 0 ? (" • Dark:" + drkCnt) : "")
                         + (usrCnt > 0 ? (" • User:" + usrCnt) : "");
@@ -9439,7 +9439,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         maybeAutoReloadTab.run();
                     });
                 } else if ("full_img".equals(optId)) {
-                    addSwitchRow(itemHost, "Puna širina slika u člancima (100%)", isSiteFullArticleImages(cleanH), checked -> {
+                    addSwitchRow(itemHost, "Full width", isSiteFullArticleImages(cleanH), checked -> {
                         setSiteFullArticleImages(cleanH, checked);
                         if (targetTab != null && targetTab.webView != null) {
                             targetTab.webView.evaluateJavascript("if(window.__hudSetFullArticleImages){window.__hudSetFullArticleImages(" + checked + ");}", null);
@@ -9456,7 +9456,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
                     final TextView tvZoomLbl = new TextView(this);
                     int curZ = getSiteTextZoom(cleanH);
-                    tvZoomLbl.setText("Veličina teksta: " + (curZ > 0 ? (curZ + "%") : ("Global (" + textZoomPercent + "%)")));
+                    tvZoomLbl.setText("Text size: " + (curZ > 0 ? (curZ + "%") : ("Global (" + textZoomPercent + "%)")));
                     tvZoomLbl.setTextColor(cText());
                     tvZoomLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                     zRow.addView(tvZoomLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -9467,7 +9467,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         int base = getSiteTextZoom(cleanH) > 0 ? getSiteTextZoom(cleanH) : textZoomPercent;
                         int next = Math.max(70, base - 5);
                         setSiteTextZoom(cleanH, next);
-                        tvZoomLbl.setText("Veličina teksta: " + next + "%");
+                        tvZoomLbl.setText("Text size: " + next + "%");
                         if (targetTab != null && targetTab.webView != null) {
                             targetTab.webView.getSettings().setTextZoom(next);
                         }
@@ -9479,7 +9479,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     btnZReset.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
                     btnZReset.setOnClickListener(v -> {
                         setSiteTextZoom(cleanH, 0);
-                        tvZoomLbl.setText("Veličina teksta: Global (" + textZoomPercent + "%)");
+                        tvZoomLbl.setText("Text size: Global (" + textZoomPercent + "%)");
                         if (targetTab != null && targetTab.webView != null) {
                             targetTab.webView.getSettings().setTextZoom(textZoomPercent);
                         }
@@ -9495,7 +9495,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         int base = getSiteTextZoom(cleanH) > 0 ? getSiteTextZoom(cleanH) : textZoomPercent;
                         int next = Math.min(160, base + 5);
                         setSiteTextZoom(cleanH, next);
-                        tvZoomLbl.setText("Veličina teksta: " + next + "%");
+                        tvZoomLbl.setText("Text size: " + next + "%");
                         if (targetTab != null && targetTab.webView != null) {
                             targetTab.webView.getSettings().setTextZoom(next);
                         }

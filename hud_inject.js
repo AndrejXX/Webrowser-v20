@@ -157,6 +157,7 @@
       hideGoogleAi: true,
       pinchZoomEnabled: true,
       videoAutoplay: false,
+      fullArticleImages: false,
       embedTwitter: false,
       embedInstagram: false,
       embedFacebook: false,
@@ -403,7 +404,7 @@
       (document.head || document.documentElement).appendChild(artImgCss);
     }
   };
-  if (!isInternal && !isSubFrame && cfg.fullArticleImages !== false) {
+  if (!isInternal && !isSubFrame && cfg.fullArticleImages === true) {
     window.__hudSetFullArticleImages(true);
   }
   if (!isInternal && !isSubFrame && cfg.adblockEnabled) {
