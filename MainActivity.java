@@ -5390,8 +5390,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                                     "text/plain", "utf-8", new ByteArrayInputStream(new byte[0])
                             );
                         }
-                        if (globalAdblockEnabled && isSiteAdblockEnabled(pageHost) && !isHostWhitelisted(pageHost)
-                                && (isAdHostBlockedFast(reqHost, pageHost) || isAdUrlPathBlocked(reqHost, fullReqUrl))) {
+                        boolean isIndexPage = "index.hr".equals(pageHost) || (pageHost != null && pageHost.endsWith(".index.hr"));
+                        boolean isAntiAdblockProbe = reqHost.contains("html-load") || reqHost.contains("error-report")
+                                || reqHost.contains("ad-shield") || reqHost.contains("adshield")
+                                || reqHost.contains("bubblyrabbit") || lowReqUrl.contains("ad-shield")
+                                || lowReqUrl.contains("html-load");
+                        if (!isAntiAdblockProbe && globalAdblockEnabled && isSiteAdblockEnabled(pageHost) && !isHostWhitelisted(pageHost)
+                                && (isAdHostBlockedFast(reqHost, pageHost) || (!isIndexPage && isAdUrlPathBlocked(reqHost, fullReqUrl)))) {
                             tab.blockedAds++;
                             return new WebResourceResponse(
                                     "text/plain", "utf-8", new ByteArrayInputStream(new byte[0])
@@ -5424,7 +5429,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         String target = uri.toString();
                         String targetHostLow = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
                         if (!tab.legacyChromiumMode && request.isForMainFrame()
-                                && (targetHostLow.equals("error-report.com") || targetHostLow.endsWith(".error-report.com"))) {
+                                && (targetHostLow.equals("error-report.com") || targetHostLow.endsWith(".error-report.com")
+                                || targetHostLow.contains("html-load"))) {
                             tab.blockedAds++;
                             return true;
                         }
