@@ -2267,15 +2267,13 @@
   function notifyNativeDarkReady() {
     if (isSubFrame || darkReadyNotified) return;
     darkReadyNotified = true;
-    // Wait 2 frames so Chromium composites the darkened pixels before native cover hides!
+    // Wait 1 frame so Chromium composites the darkened pixels before native cover hides
     requestAnimationFrame(function() {
-      requestAnimationFrame(function() {
-        try {
-          if (window.HudBridge && typeof window.HudBridge.onDarkReady === 'function') {
-            window.HudBridge.onDarkReady();
-          }
-        } catch (e) {}
-      });
+      try {
+        if (window.HudBridge && typeof window.HudBridge.onDarkReady === 'function') {
+          window.HudBridge.onDarkReady();
+        }
+      } catch (e) {}
     });
   }
 
@@ -3480,18 +3478,24 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 8. INTERACTIVE SELECTIVE ELEMENT BLOCKER (RED FRAME + EXPLICIT BLOCK BUTTON)
+  // 8. INTERACTIVE SELECTIVE ELEMENT BLOCKER (REDESIGNED SHADOW-DOM HUD)
   // ---------------------------------------------------------------------------
   let pickerActive = false;
   let pickedEl = null;
   let highlightedEl = null;
   let pickerHistoryStack = [];
   let pickerBar = null;
+  let pickerShadow = null;
   let pickerCss = null;
   let pickerTouchX = 0;
   let pickerTouchY = 0;
   let pickerTouchMoved = false;
   let pickerLastTouchTs = 0;
+
+  function pickerEl(id) {
+    if (pickerShadow) return pickerShadow.getElementById(id);
+    return document.getElementById(id);
+  }
 
   function extractElementLinkUrl(el) {
     if (!el || el === document.body || el === document.documentElement) return '';
@@ -3545,33 +3549,37 @@
 
   function updatePickerHighlight() {
     clearPickedOutline();
-    const blockBtn = document.getElementById('__hp_block');
-    const userBtn = document.getElementById('__hp_user');
+    const blockBtn = pickerEl('__hp_block');
+    const userBtn = pickerEl('__hp_user');
+    const infoEl = pickerEl('__hud_picker_info');
+    const dimsEl = pickerEl('__hud_picker_dims');
+
     if (blockBtn) {
-      blockBtn.style.background = pickedEl ? '#ef4444' : '#2a0b0e';
-      blockBtn.style.color = '#ffffff';
-      blockBtn.style.border = '2px solid #ef4444';
-      blockBtn.style.borderColor = '#ef4444';
-      blockBtn.style.opacity = pickedEl ? '1' : '0.88';
+      blockBtn.classList.toggle('has-target', Boolean(pickedEl && pickedEl.isConnected));
     }
     if (userBtn) {
       userBtn.style.opacity = '1';
     }
     if (!pickedEl || !pickedEl.isConnected) {
-      const infoEmpty = document.getElementById('__hud_picker_info');
-      if (infoEmpty) infoEmpty.textContent = 'Tap element to highlight red';
+      if (infoEl) infoEl.textContent = 'Tap any element on page to select';
+      if (dimsEl) {
+        dimsEl.textContent = '';
+        dimsEl.style.display = 'none';
+      }
       return;
     }
     pickedEl.setAttribute('data-hud-picked', '1');
     highlightedEl = pickedEl;
     const r = pickedEl.getBoundingClientRect();
 
-    const info = document.getElementById('__hud_picker_info');
-    if (info) {
+    if (infoEl) {
       const tagPrefix = pickedEl.tagName === 'IFRAME' ? '[APPLET] ' : '';
-      const dims = ' (' + Math.round(r.width) + '×' + Math.round(r.height) + ')';
       const sel = tagPrefix + buildCssSelector(pickedEl);
-      info.textContent = (sel.length > 34 ? sel.slice(0, 34) + '…' : sel) + dims;
+      infoEl.textContent = sel.length > 44 ? (sel.slice(0, 44) + '…') : sel;
+    }
+    if (dimsEl) {
+      dimsEl.textContent = Math.round(r.width) + '×' + Math.round(r.height);
+      dimsEl.style.display = 'inline-flex';
     }
   }
 
@@ -3613,13 +3621,13 @@
     if (hit && !isHudOwnEl(hit) && hit !== document.body && hit !== document.documentElement) {
       pickedEl = hit;
       updatePickerHighlight();
-      // In Picker mode, selecting an element should only highlight it for blocking (never auto-navigate on tap/miss)
     }
   }
 
   function isPickerBarTarget(target) {
     if (!target) return false;
     if (pickerBar && (target === pickerBar || pickerBar.contains(target))) return true;
+    if (pickerShadow && target.getRootNode && target.getRootNode() === pickerShadow) return true;
     const modal = document.getElementById('__hp_user_editor_modal');
     if (modal && (target === modal || modal.contains(target))) return true;
     return false;
@@ -3692,6 +3700,7 @@
     }
     if (pickerCss) { pickerCss.remove(); pickerCss = null; }
     if (pickerBar) { pickerBar.remove(); pickerBar = null; }
+    pickerShadow = null;
     try {
       if (window.HudBridge && typeof window.HudBridge.onPickerClosed === 'function') {
         window.HudBridge.onPickerClosed(host);
@@ -3727,83 +3736,217 @@
       ' outline: 1px dashed rgba(239, 68, 68, 0.55) !important;' +
       '}\n' +
       '[data-hud-picked="1"] {' +
-      ' outline: 3px solid #ef4444 !important;' +
-      ' outline-offset: -3px !important;' +
-      ' box-shadow: inset 0 0 0 3px #ef4444 !important;' +
+      ' outline: 2.5px solid #ef4444 !important;' +
+      ' outline-offset: -2.5px !important;' +
+      ' box-shadow: inset 0 0 0 2.5px #ef4444, inset 0 0 0 9999px rgba(239, 68, 68, 0.10) !important;' +
       '}\n' +
-      '#__hud_picker_bar, #__hud_picker_bar * { box-sizing: border-box !important; }\n' +
-      '#__hud_picker_bar #__hp_drag_handle { display: flex !important; flex-direction: row !important; justify-content: space-between !important; align-items: center !important; gap: 6px !important; margin-bottom: 8px !important; width: 100% !important; }\n' +
-      '#__hud_picker_bar #__hp_btn_grid { display: grid !important; grid-template-columns: repeat(6, minmax(0, 1fr)) !important; gap: 4px !important; width: 100% !important; }\n' +
-      '#__hud_picker_bar #__hp_btn_grid button { display: flex !important; align-items: center !important; justify-content: center !important; width: 100% !important; min-width: 0 !important; max-width: none !important; height: 34px !important; min-height: 34px !important; max-height: 34px !important; margin: 0 !important; padding: 0 2px !important; line-height: 1.05 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }\n' +
-      '#__hud_picker_bar #__hp_dock_toggle { display: inline-flex !important; align-items: center !important; justify-content: center !important; width: 26px !important; min-width: 26px !important; height: 22px !important; margin: 0 !important; padding: 0 !important; }';
+      '#__hud_picker_bar {' +
+      ' all: initial !important;' +
+      ' position: fixed !important;' +
+      ' top: 10px !important;' +
+      ' left: 10px !important;' +
+      ' width: calc(100vw - 20px) !important;' +
+      ' max-width: 520px !important;' +
+      ' z-index: 2147483647 !important;' +
+      ' display: block !important;' +
+      ' background: transparent !important;' +
+      ' border: none !important;' +
+      ' margin: 0 !important;' +
+      ' padding: 0 !important;' +
+      ' pointer-events: auto !important;' +
+      '}';
     (document.head || document.documentElement).appendChild(pickerCss);
 
     pickerBar = document.createElement('div');
     pickerBar.id = '__hud_picker_bar';
-    pickerBar.style.cssText =
-      'position:fixed;top:8px;left:8px;width:calc(100vw - 16px);max-width:540px;z-index:2147483647;' +
-      'background:#0a0a0a;border:1px solid #ef4444;border-radius:14px;padding:10px;box-sizing:border-box;' +
-      'cursor:grab;font-family:-apple-system,Roboto,sans-serif;color:#c8ccd0;box-shadow:0 10px 30px rgba(0,0,0,0.92);';
 
-    pickerBar.innerHTML =
-      '<div id="__hp_drag_handle" style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;cursor:grab;">' +
-        '<span style="font-size:11.5px;font-weight:900;color:#ef4444;letter-spacing:0.06em;white-space:nowrap;">⋮⋮ ELEMENT BLOCKER</span>' +
-        '<span id="__hud_picker_info" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:10px;color:#a3a8b0;font-family:monospace;">Drag bar or tap element</span>' +
-        '<button id="__hp_dock_toggle" type="button" title="Move Top / Bottom" style="flex:0 0 auto;height:22px;padding:0 7px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">↕</button>' +
-      '</div>' +
-      '<div id="__hp_btn_grid" style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;">' +
-        '<button id="__hp_parent" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Broader ↑</button>' +
-        '<button id="__hp_child" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Narrower ↓</button>' +
-        '<button id="__hp_block" type="button" style="height:33px;border-radius:999px;border:2px solid #ef4444;background:#2a0b0e;color:#ffffff;font-size:10.5px;font-weight:900;opacity:0.95;">Block</button>' +
-        '<button id="__hp_user" type="button" style="height:33px;border-radius:999px;border:1px solid #34d399;background:#132a22;color:#34d399;font-size:10px;font-weight:900;">+ User</button>' +
-        '<button id="__hp_undo" type="button" style="height:33px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:10px;font-weight:800;">Undo</button>' +
-        '<button id="__hp_done" type="button" style="height:33px;border-radius:999px;border:none;background:#c8ccd0;color:#000000;font-size:10px;font-weight:900;">Done</button>' +
-      '</div>' +
-      '<div id="__hp_inline_editor" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #2c313a;touch-action:auto;user-select:text;-webkit-user-select:text;">' +
-        '<div style="font-size:10px;color:#34d399;font-weight:800;margin-bottom:3px;">UREDI URL / PRAVILO ZA USER FILTER:</div>' +
-        '<div id="__hp_inline_syntax" style="font-size:9.5px;color:#9aa0a6;font-family:monospace;margin-bottom:5px;line-height:1.38;">' +
-          'Sintaksa: <span style="color:#d4d8dc;">||domena.hr^</span> (cijela domena) &nbsp;|&nbsp; <span style="color:#d4d8dc;">||domena.hr/putanja/*</span> (dio URL-a)<br/>' +
-          '<span style="color:#d4d8dc;">domena.hr##.klasa</span> (CSS element) &nbsp;|&nbsp; <span style="color:#d4d8dc;">domena.hr###id</span> (ID) &nbsp;|&nbsp; <span style="color:#d4d8dc;">@@||domena.hr^</span> (iznimka)' +
+    let mountRoot = null;
+    try {
+      pickerShadow = pickerBar.attachShadow({ mode: 'open' });
+      mountRoot = pickerShadow;
+    } catch (e) {
+      pickerShadow = null;
+      mountRoot = pickerBar;
+    }
+
+    const shadowStyle = document.createElement('style');
+    shadowStyle.textContent =
+      '*, *::before, *::after { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }' +
+      '.hp-panel {' +
+      '  background: rgba(20, 23, 29, 0.97);' +
+      '  border: 1px solid #2c3240;' +
+      '  border-radius: 20px;' +
+      '  padding: 6px 12px 12px 12px;' +
+      '  color: #e5e7eb;' +
+      '  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;' +
+      '  cursor: grab;' +
+      '  user-select: none;' +
+      '  -webkit-user-select: none;' +
+      '}' +
+      '.hp-handle-wrap { display: flex; justify-content: center; padding: 2px 0 8px 0; cursor: grab; }' +
+      '.hp-handle-pill { width: 38px; height: 4px; border-radius: 99px; background: #363e4d; }' +
+      '.hp-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }' +
+      '.hp-title-wrap { display: flex; align-items: center; gap: 7px; min-width: 0; }' +
+      '.hp-dot { width: 8px; height: 8px; border-radius: 99px; background: #ef4444; box-shadow: 0 0 8px rgba(239, 68, 68, 0.75); flex-shrink: 0; }' +
+      '.hp-title { font-size: 13px; font-weight: 800; color: #f3f4f6; letter-spacing: 0.03em; white-space: nowrap; }' +
+      '.hp-hdr-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }' +
+      '.hp-icon-btn {' +
+      '  width: 30px; height: 28px; border-radius: 10px; border: 1px solid #2e3442;' +
+      '  background: #1b1f27; color: #cbd5e1; font-size: 12px; font-weight: 700;' +
+      '  display: inline-flex; align-items: center; justify-content: center; padding: 0; cursor: pointer;' +
+      '}' +
+      '.hp-icon-btn:active { transform: scale(0.95); background: #262c38; }' +
+      '.hp-selector-pill {' +
+      '  display: flex; align-items: center; justify-content: space-between; gap: 8px;' +
+      '  background: #0e1015; border: 1px solid #242936; border-radius: 11px;' +
+      '  padding: 6px 10px; margin-bottom: 10px; min-height: 30px;' +
+      '}' +
+      '#__hud_picker_info {' +
+      '  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;' +
+      '  font-size: 11px; color: #9ca3af; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;' +
+      '}' +
+      '#__hud_picker_dims {' +
+      '  display: none; align-items: center; flex-shrink: 0;' +
+      '  font-size: 10px; font-weight: 700; color: #2dd4bf;' +
+      '  background: rgba(20, 184, 166, 0.12); border: 1px solid rgba(45, 212, 191, 0.35);' +
+      '  border-radius: 7px; padding: 1px 6px; font-family: ui-monospace, monospace;' +
+      '}' +
+      '.hp-btn-grid {' +
+      '  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; width: 100%;' +
+      '}' +
+      '.hp-btn {' +
+      '  height: 36px; border-radius: 12px; border: 1px solid #2e3442;' +
+      '  background: #1b1f27; color: #d4d8dc; font-size: 11px; font-weight: 700;' +
+      '  display: flex; align-items: center; justify-content: center; padding: 0 4px;' +
+      '  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;' +
+      '  transition: transform 0.08s ease, filter 0.12s ease;' +
+      '}' +
+      '.hp-btn:active { transform: scale(0.96); }' +
+      '#__hp_block {' +
+      '  background: #dc2626; border: 1px solid #f87171; color: #ffffff; font-weight: 800;' +
+      '  box-shadow: 0 2px 10px rgba(220, 38, 38, 0.35);' +
+      '}' +
+      '#__hp_block.has-target {' +
+      '  background: #ef4444; border-color: #fca5a5;' +
+      '  box-shadow: 0 3px 14px rgba(239, 68, 68, 0.55);' +
+      '}' +
+      '#__hp_user {' +
+      '  background: #14b8a6; border: 1px solid #5eead4; color: #04201f; font-weight: 800;' +
+      '  box-shadow: 0 2px 10px rgba(20, 184, 166, 0.30);' +
+      '}' +
+      '#__hp_user.editor-open {' +
+      '  background: #2dd4bf; border-color: #99f6e4;' +
+      '}' +
+      '#__hp_inline_editor {' +
+      '  display: none; margin-top: 10px; padding: 10px; border-radius: 14px;' +
+      '  background: #0e1015; border: 1px solid #252b38;' +
+      '  touch-action: auto; user-select: text; -webkit-user-select: text;' +
+      '}' +
+      '.hp-ed-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; }' +
+      '.hp-ed-title { font-size: 10px; font-weight: 800; color: #2dd4bf; letter-spacing: 0.07em; }' +
+      '.hp-chip-row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }' +
+      '.hp-chip {' +
+      '  height: 24px; padding: 0 8px; border-radius: 8px; border: 1px solid #2a3140;' +
+      '  background: #181c24; color: #9ca3af; font-size: 10px; font-weight: 700;' +
+      '  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;' +
+      '  display: inline-flex; align-items: center; cursor: pointer;' +
+      '}' +
+      '.hp-chip:active { border-color: #2dd4bf; color: #2dd4bf; }' +
+      '.hp-ed-row { display: flex; gap: 6px; align-items: center; }' +
+      '#__hp_inline_url_input {' +
+      '  flex: 1; min-width: 0; height: 36px; padding: 0 10px; border-radius: 10px;' +
+      '  border: 1px solid #14b8a6; background: #161920; color: #f3f4f6;' +
+      '  font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;' +
+      '  outline: none; user-select: text; -webkit-user-select: text; touch-action: auto;' +
+      '}' +
+      '#__hp_inline_url_input:focus { border-color: #5eead4; box-shadow: 0 0 0 2px rgba(20, 184, 166, 0.22); }' +
+      '#__hp_inline_confirm {' +
+      '  height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid #5eead4;' +
+      '  background: #14b8a6; color: #04201f; font-size: 11.5px; font-weight: 800;' +
+      '  white-space: nowrap; cursor: pointer;' +
+      '}' +
+      '#__hp_inline_cancel {' +
+      '  width: 34px; height: 36px; border-radius: 10px; border: 1px solid #2e3442;' +
+      '  background: #1b1f27; color: #9ca3af; font-size: 13px; font-weight: 700;' +
+      '  display: inline-flex; align-items: center; justify-content: center; padding: 0; cursor: pointer;' +
+      '}';
+
+    const panel = document.createElement('div');
+    panel.className = 'hp-panel';
+    panel.innerHTML =
+      '<div id="__hp_drag_handle" class="hp-handle-wrap"><div class="hp-handle-pill"></div></div>' +
+      '<div class="hp-header">' +
+        '<div class="hp-title-wrap">' +
+          '<span class="hp-dot"></span>' +
+          '<span class="hp-title">Element Blocker</span>' +
         '</div>' +
-        '<div style="display:flex;gap:5px;align-items:center;">' +
-          '<input id="__hp_inline_url_input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="URL ili pravilo..." style="flex:1;min-width:0;height:34px;padding:0 9px;border-radius:9px;border:1px solid #34d399;background:#121418;color:#ffffff;font-size:12px;font-family:monospace;box-sizing:border-box;user-select:text;-webkit-user-select:text;touch-action:auto;" />' +
-          '<button id="__hp_inline_confirm" type="button" style="height:34px;padding:0 11px;border-radius:999px;border:none;background:#34d399;color:#000000;font-size:10.5px;font-weight:900;white-space:nowrap;">Dodaj</button>' +
-          '<button id="__hp_inline_cancel" type="button" style="height:34px;padding:0 8px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:11px;font-weight:800;">×</button>' +
+        '<div class="hp-hdr-actions">' +
+          '<button id="__hp_dock_toggle" class="hp-icon-btn" type="button" title="Move Top / Bottom">↕</button>' +
+          '<button id="__hp_done" class="hp-icon-btn" type="button" title="Close">✕</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="hp-selector-pill">' +
+        '<span id="__hud_picker_info">Tap any element on page to select</span>' +
+        '<span id="__hud_picker_dims"></span>' +
+      '</div>' +
+      '<div id="__hp_btn_grid" class="hp-btn-grid">' +
+        '<button id="__hp_parent" class="hp-btn" type="button">↑ Broader</button>' +
+        '<button id="__hp_child" class="hp-btn" type="button">↓ Narrow</button>' +
+        '<button id="__hp_block" class="hp-btn" type="button">Block</button>' +
+        '<button id="__hp_user" class="hp-btn" type="button">+ User</button>' +
+        '<button id="__hp_undo" class="hp-btn" type="button">↩ Undo</button>' +
+      '</div>' +
+      '<div id="__hp_inline_editor">' +
+        '<div class="hp-ed-hdr">' +
+          '<span class="hp-ed-title">USER FILTER RULE</span>' +
+        '</div>' +
+        '<div class="hp-chip-row">' +
+          '<button id="__hp_chip_domain" class="hp-chip" type="button">||domain^</button>' +
+          '<button id="__hp_chip_path" class="hp-chip" type="button">||path/*</button>' +
+          '<button id="__hp_chip_css" class="hp-chip" type="button">##selector</button>' +
+          '<button id="__hp_chip_allow" class="hp-chip" type="button">@@allow</button>' +
+        '</div>' +
+        '<div class="hp-ed-row">' +
+          '<input id="__hp_inline_url_input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Enter URL or filter rule..." />' +
+          '<button id="__hp_inline_confirm" type="button">Add</button>' +
+          '<button id="__hp_inline_cancel" type="button">✕</button>' +
         '</div>' +
       '</div>';
 
+    mountRoot.appendChild(shadowStyle);
+    mountRoot.appendChild(panel);
     document.documentElement.appendChild(pickerBar);
 
-    (function setupPickerBarDrag(bar) {
+    (function setupPickerBarDrag(hostEl, dragSurface) {
       let dragging = false;
       let startClientX = 0;
       let startClientY = 0;
-      let startLeft = 8;
-      let startTop = 8;
+      let startLeft = 10;
+      let startTop = 10;
 
       function clampBarPosition(nextLeft, nextTop) {
-        const rect = bar.getBoundingClientRect();
+        const rect = hostEl.getBoundingClientRect();
         const vw = Math.max(240, window.innerWidth || document.documentElement.clientWidth || 360);
         const vh = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 640);
         const maxLeft = Math.max(4, vw - rect.width - 4);
         const maxTop = Math.max(4, vh - rect.height - 4);
         const clampedLeft = Math.min(maxLeft, Math.max(4, nextLeft));
         const clampedTop = Math.min(maxTop, Math.max(4, nextTop));
-        bar.style.left = clampedLeft + 'px';
-        bar.style.top = clampedTop + 'px';
-        bar.style.right = 'auto';
-        bar.style.bottom = 'auto';
+        hostEl.style.setProperty('left', clampedLeft + 'px', 'important');
+        hostEl.style.setProperty('top', clampedTop + 'px', 'important');
+        hostEl.style.setProperty('right', 'auto', 'important');
+        hostEl.style.setProperty('bottom', 'auto', 'important');
       }
 
       function beginDrag(clientX, clientY, target) {
         if (target && target.closest && target.closest('button, input, textarea, #__hp_inline_editor')) return false;
-        const rect = bar.getBoundingClientRect();
+        const rect = hostEl.getBoundingClientRect();
         dragging = true;
         startClientX = clientX;
         startClientY = clientY;
         startLeft = rect.left;
         startTop = rect.top;
-        bar.style.cursor = 'grabbing';
+        dragSurface.style.cursor = 'grabbing';
         return true;
       }
 
@@ -3815,10 +3958,10 @@
       function endDrag() {
         if (!dragging) return;
         dragging = false;
-        bar.style.cursor = 'grab';
+        dragSurface.style.cursor = 'grab';
       }
 
-      bar.addEventListener('touchstart', function(ev) {
+      dragSurface.addEventListener('touchstart', function(ev) {
         if (!ev.touches || ev.touches.length !== 1) return;
         const t = ev.touches[0];
         if (beginDrag(t.clientX, t.clientY, ev.target)) {
@@ -3826,7 +3969,7 @@
         }
       }, { capture: true, passive: true });
 
-      bar.addEventListener('touchmove', function(ev) {
+      dragSurface.addEventListener('touchmove', function(ev) {
         if (!dragging || !ev.touches || ev.touches.length !== 1) return;
         ev.preventDefault();
         ev.stopPropagation();
@@ -3834,15 +3977,15 @@
         moveDrag(t.clientX, t.clientY);
       }, { capture: true, passive: false });
 
-      bar.addEventListener('touchend', function(ev) {
+      dragSurface.addEventListener('touchend', function(ev) {
         if (!dragging) return;
         ev.stopPropagation();
         endDrag();
       }, { capture: true, passive: true });
 
-      bar.addEventListener('touchcancel', endDrag, { capture: true, passive: true });
+      dragSurface.addEventListener('touchcancel', endDrag, { capture: true, passive: true });
 
-      bar.addEventListener('mousedown', function(ev) {
+      dragSurface.addEventListener('mousedown', function(ev) {
         if (ev.button !== 0) return;
         if (beginDrag(ev.clientX, ev.clientY, ev.target)) {
           ev.preventDefault();
@@ -3856,26 +3999,26 @@
       };
       window.addEventListener('mousemove', onWinMouseMove, true);
       window.addEventListener('mouseup', endDrag, true);
-      bar.__hudCleanupDrag = function() {
+      hostEl.__hudCleanupDrag = function() {
         window.removeEventListener('mousemove', onWinMouseMove, true);
         window.removeEventListener('mouseup', endDrag, true);
       };
 
-      const dockBtn = document.getElementById('__hp_dock_toggle');
+      const dockBtn = pickerEl('__hp_dock_toggle');
       if (dockBtn) {
         dockBtn.addEventListener('click', function(ev) {
           ev.preventDefault();
           ev.stopPropagation();
-          const rect = bar.getBoundingClientRect();
+          const rect = hostEl.getBoundingClientRect();
           const vh = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 640);
           const isUpperHalf = (rect.top + rect.height / 2) < (vh / 2);
-          const targetTop = isUpperHalf ? (vh - rect.height - 12) : 8;
+          const targetTop = isUpperHalf ? (vh - rect.height - 14) : 10;
           clampBarPosition(rect.left, targetTop);
         }, true);
       }
-    })(pickerBar);
+    })(pickerBar, panel);
 
-    document.getElementById('__hp_parent').addEventListener('click', function(ev) {
+    pickerEl('__hp_parent').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
       if (pickedEl && pickedEl.parentElement && pickedEl.parentElement !== document.body && pickedEl.parentElement !== document.documentElement) {
@@ -3885,7 +4028,7 @@
       }
     }, true);
 
-    document.getElementById('__hp_child').addEventListener('click', function(ev) {
+    pickerEl('__hp_child').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
       if (pickerHistoryStack.length > 0) {
@@ -3894,7 +4037,7 @@
       }
     }, true);
 
-    document.getElementById('__hp_block').addEventListener('click', function(ev) {
+    pickerEl('__hp_block').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
       if (!pickedEl) return;
@@ -3918,65 +4061,33 @@
       updatePickerHighlight();
     }, true);
 
-    function extractElementLinkUrl(el) {
-      if (!el || el === document.body || el === document.documentElement) return '';
-      try {
-        if (el.tagName === 'A') {
-          const rawHref = (el.getAttribute('href') || el.href || '').trim();
-          if (rawHref && !rawHref.startsWith('#') && !/^javascript:/i.test(rawHref)) {
-            return el.href || rawHref;
-          }
-        }
-        const anc = el.closest ? el.closest('a[href]') : null;
-        if (anc) {
-          const rawAnc = (anc.getAttribute('href') || anc.href || '').trim();
-          if (rawAnc && !rawAnc.startsWith('#') && !/^javascript:/i.test(rawAnc)) {
-            return anc.href || rawAnc;
-          }
-        }
-        const dataLink = el.getAttribute && (el.getAttribute('data-href') || el.getAttribute('data-url') || el.getAttribute('data-link'));
-        if (dataLink && dataLink.trim()) {
-          try {
-            return new URL(dataLink.trim(), location.href).href;
-          } catch (uErr) {
-            return dataLink.trim();
-          }
-        }
-        if ((el.tagName === 'IMG' || el.tagName === 'IFRAME' || el.tagName === 'VIDEO' || el.tagName === 'SOURCE') && el.src && /^https?:\/\//i.test(el.src)) {
-          return el.src;
-        }
-        const innerA = el.querySelector ? el.querySelector('a[href]') : null;
-        if (innerA) {
-          const rawInner = (innerA.getAttribute('href') || innerA.href || '').trim();
-          if (rawInner && !rawInner.startsWith('#') && !/^javascript:/i.test(rawInner)) {
-            return innerA.href || rawInner;
-          }
-        }
-      } catch (e) {}
-      return '';
-    }
-
     let pendingUserTargetEl = null;
     let pendingUserSelector = '';
+    let pendingUserLinkUrl = '';
 
     function closeInlineUserField() {
       pendingUserTargetEl = null;
       pendingUserSelector = '';
-      const box = document.getElementById('__hp_inline_editor');
+      pendingUserLinkUrl = '';
+      const box = pickerEl('__hp_inline_editor');
       if (box) box.style.display = 'none';
+      const uBtn = pickerEl('__hp_user');
+      if (uBtn) uBtn.classList.remove('editor-open');
     }
 
     function openInlineUserFieldInPicker(targetEl, sel) {
       pendingUserTargetEl = targetEl || null;
       pendingUserSelector = sel || '';
-      const extractedUrl = targetEl ? extractElementLinkUrl(targetEl) : '';
-      const defaultValue = extractedUrl
-        ? ('||' + extractedUrl.replace(/^https?:\/\//i, '') + '^')
+      pendingUserLinkUrl = targetEl ? extractElementLinkUrl(targetEl) : '';
+      const defaultValue = pendingUserLinkUrl
+        ? ('||' + pendingUserLinkUrl.replace(/^https?:\/\//i, '') + '^')
         : (sel ? (host ? (host + '##' + sel) : sel) : (host ? ('||' + host + '^') : ''));
-      const box = document.getElementById('__hp_inline_editor');
-      const inp = document.getElementById('__hp_inline_url_input');
+      const box = pickerEl('__hp_inline_editor');
+      const inp = pickerEl('__hp_inline_url_input');
+      const uBtn = pickerEl('__hp_user');
       if (box && inp) {
         box.style.display = 'block';
+        if (uBtn) uBtn.classList.add('editor-open');
         inp.value = defaultValue || '';
         setTimeout(function() {
           try {
@@ -3987,18 +4098,77 @@
       }
     }
 
-    document.getElementById('__hp_user').addEventListener('click', function(ev) {
+    function setInlineRuleValue(val) {
+      const inp = pickerEl('__hp_inline_url_input');
+      if (!inp) return;
+      inp.value = val;
+      try {
+        inp.focus();
+        inp.setSelectionRange(val.length, val.length);
+      } catch (e) {}
+    }
+
+    pickerEl('__hp_chip_domain').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
+      let h = host || '';
+      if (pendingUserLinkUrl) {
+        try { h = new URL(pendingUserLinkUrl).hostname.replace(/^www\./i, ''); } catch (e) {}
+      }
+      setInlineRuleValue(h ? ('||' + h + '^') : '||example.com^');
+    }, true);
+
+    pickerEl('__hp_chip_path').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (pendingUserLinkUrl) {
+        try {
+          const u = new URL(pendingUserLinkUrl);
+          setInlineRuleValue('||' + u.hostname + u.pathname + '*');
+          return;
+        } catch (e) {}
+      }
+      setInlineRuleValue(host ? ('||' + host + '/path/*') : '||example.com/path/*');
+    }, true);
+
+    pickerEl('__hp_chip_css').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const s = pendingUserSelector || (pickedEl ? buildCssSelector(pickedEl) : '.ad-class');
+      setInlineRuleValue(host ? (host + '##' + s) : ('##' + s));
+    }, true);
+
+    pickerEl('__hp_chip_allow').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const inp = pickerEl('__hp_inline_url_input');
+      const cur = (inp && inp.value ? inp.value : '').trim();
+      if (cur.startsWith('@@')) {
+        setInlineRuleValue(cur.slice(2));
+      } else if (cur) {
+        setInlineRuleValue('@@' + cur);
+      } else {
+        setInlineRuleValue(host ? ('@@||' + host + '^') : '@@||example.com^');
+      }
+    }, true);
+
+    pickerEl('__hp_user').addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const box = pickerEl('__hp_inline_editor');
+      if (box && box.style.display === 'block' && !pickedEl) {
+        closeInlineUserField();
+        return;
+      }
       const targetEl = pickedEl;
       const sel = targetEl ? buildCssSelector(targetEl) : '';
       openInlineUserFieldInPicker(targetEl, sel);
     }, true);
 
-    document.getElementById('__hp_inline_confirm').addEventListener('click', function(ev) {
+    pickerEl('__hp_inline_confirm').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
-      const inp = document.getElementById('__hp_inline_url_input');
+      const inp = pickerEl('__hp_inline_url_input');
       const finalRule = (inp && inp.value ? inp.value : '').trim();
       const sel = pendingUserSelector;
       if (!finalRule) return;
@@ -4007,9 +4177,9 @@
           window.HudBridge.addUserFilterRuleFromPicker(finalRule, host, sel);
         } catch (err) {}
       }
-      const info = document.getElementById('__hud_picker_info');
+      const info = pickerEl('__hud_picker_info');
       if (info) {
-        const shortRule = finalRule.length > 36 ? (finalRule.slice(0, 36) + '…') : finalRule;
+        const shortRule = finalRule.length > 38 ? (finalRule.slice(0, 38) + '…') : finalRule;
         info.textContent = '+User: ' + shortRule;
       }
       closeInlineUserField();
@@ -4018,13 +4188,13 @@
       updatePickerHighlight();
     }, true);
 
-    document.getElementById('__hp_inline_cancel').addEventListener('click', function(ev) {
+    pickerEl('__hp_inline_cancel').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
       closeInlineUserField();
     }, true);
 
-    document.getElementById('__hp_undo').addEventListener('click', function(ev) {
+    pickerEl('__hp_undo').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
       if (window.HudBridge && typeof window.HudBridge.undoBlockedSelector === 'function') {
@@ -4035,7 +4205,7 @@
       }
     }, true);
 
-    document.getElementById('__hp_done').addEventListener('click', function(ev) {
+    pickerEl('__hp_done').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
       window.__hudStopPicker();

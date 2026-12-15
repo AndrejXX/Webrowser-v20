@@ -163,7 +163,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "s.id='__hud_pre_dark';" +
             "s.textContent='html{background-color:'+bg+'!important;color-scheme:dark!important;}body{background-color:'+bg+'!important;opacity:0!important;visibility:hidden!important;}';" +
             "(document.head||document.documentElement).appendChild(s);" +
-            "setTimeout(function(){try{if(window.__hudRevealDark){window.__hudRevealDark();}else{var e=document.getElementById('__hud_pre_dark');if(e)e.remove();}}catch(ex){}},850);" +
+            "setTimeout(function(){try{if(window.__hudRevealDark){window.__hudRevealDark();}else{var e=document.getElementById('__hud_pre_dark');if(e)e.remove();}}catch(ex){}},300);" +
             "}" +
             "}catch(e){}" +
             "})();";
@@ -1240,6 +1240,53 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         return d;
     }
 
+    private GradientDrawable cardBg(int fillColor, int strokeColor, int strokeDp, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fillColor);
+        d.setCornerRadius(dp(radiusDp));
+        if (strokeDp > 0) d.setStroke(dp(strokeDp), strokeColor);
+        return d;
+    }
+
+    private GradientDrawable sheetRootBg(int fillColor, int strokeColor) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fillColor);
+        float r = dp(22);
+        d.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        d.setStroke(dp(1), strokeColor);
+        return d;
+    }
+
+    private View makeDragHandleBar() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.HORIZONTAL);
+        wrap.setGravity(Gravity.CENTER);
+        wrap.setPadding(0, dp(8), 0, dp(4));
+        View pill = new View(this);
+        pill.setBackground(pillBg(cBorder(), Color.TRANSPARENT, 0, 3));
+        wrap.addView(pill, new LinearLayout.LayoutParams(dp(38), dp(4)));
+        return wrap;
+    }
+
+    private LinearLayout makeMenuCardContainer() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(12), dp(2), dp(12), dp(2));
+        card.setBackground(cardBg(cSurface(), cBorder(), 1, 16));
+        return card;
+    }
+
+    private void trimTrailingDivider(LinearLayout container) {
+        if (container == null) return;
+        int n = container.getChildCount();
+        if (n > 0) {
+            View last = container.getChildAt(n - 1);
+            if ("__hud_divider".equals(last.getTag())) {
+                container.removeViewAt(n - 1);
+            }
+        }
+    }
+
     private GradientDrawable urlPillBg(int fillColor, int strokeColor, int strokeDp, int radiusDp) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fillColor);
@@ -2043,7 +2090,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             return true;
         });
 
-        btnAdblock = makeBarButton("🛡", 14.5f, cMint());
+        btnAdblock = makeBarButton("⬡", 15.5f, cMint());
         btnAdblock.setOnClickListener(v -> {
             toggleGlobalAdblock();
             BrowserTab t = getCurrentTab();
@@ -4836,7 +4883,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         pageCoverView.bringToFront();
         pageCoverView.setVisibility(View.VISIBLE);
 
-        long maxWaitMs = (TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 1800L : 450L;
+        long maxWaitMs = (TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 480L : 260L;
         hideCoverRunnable = () -> {
             if (pageCoverView != null) pageCoverView.setVisibility(View.GONE);
             hideCoverRunnable = null;
@@ -5675,7 +5722,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         if (tab == getCurrentTab()) hidePageDarkCover(60L);
                     } else {
                         if (tab == getCurrentTab()) {
-                            showPageDarkCover(safeUrl);
+                            extendPageDarkCover(220L);
                         }
                         tab.hudInjectedForLoad = true;
                         if (tab.hasDocStartScript) {
@@ -5733,8 +5780,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     }
                     tab.isReloading = false;
                     if (tab == getCurrentTab()) {
-                        long finishHideDelay = isSiteForceDark(finHost) ? 220L : 60L;
-                        hidePageDarkCover(finishHideDelay);
+                        hidePageDarkCover(0L);
                     }
                     if (extIpWhoisEnabled && !TextUtils.isEmpty(finHost) && toolbarOrder.contains("ip_whois")) {
                         lookupServerGeoAsync(finHost);
@@ -6192,7 +6238,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
         if (btnAdblock != null && btnAdblock.getParent() != null) {
             boolean adOn = globalAdblockEnabled && isSiteAdblockEnabled(host) && !isHostWhitelisted(host);
-            btnAdblock.setText("🛡");
+            btnAdblock.setText("⬡");
             btnAdblock.setTextColor(adOn ? cMint() : cMuted());
             btnAdblock.setAlpha(adOn ? 1.0f : 0.42f);
             btnAdblock.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
@@ -10446,7 +10492,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             case "js": return "JS JavaScript toggle";
             case "translate": return "Aあ Google Translate";
             case "tts_reader": return "🔊 Listen to page (TTS)";
-            case "adblock": return "🛡 AdBlocker toggle";
+            case "adblock": return "⬡ AdBlocker toggle";
             case "darken": return "◐ Force Dark (web)";
             case "googlebot": return "🤖 Googlebot (User-Agent)";
             case "fullscreen": return "⛶ Full Screen";
@@ -13660,7 +13706,7 @@ JSONArray tbArr = new JSONArray();
             case "home": return "⌂";
             case "bookmark": return bookmarked ? "★\uFE0E" : "☆\uFE0E";
             case "find": return "⌕";
-            case "adblock": return "🛡";
+            case "adblock": return "⬡";
             case "translate": return "Aあ";
             case "desktop": return "▭";
             case "history": return "↺\uFE0E";
@@ -13811,7 +13857,7 @@ JSONArray tbArr = new JSONArray();
             case "site_control": return "⚙︎";
             case "add_speed_dial": return "⊕";
             case "site_dark": return "◐";
-            case "site_adblock": return "🛡\uFE0E";
+            case "site_adblock": return "⬡";
             case "site_embeds": return "⊞";
             case "site_js": return "JS";
             case "site_autoplay": return "▶";
@@ -13835,7 +13881,7 @@ JSONArray tbArr = new JSONArray();
             case "ext_consent_matic": return "⛨";
             case "ext_single_file": return "▤";
             case "ext_stylus": return "✦";
-            case "ext_manager": return "🧩\uFE0E";
+            case "ext_manager": return "⊞";
             case "backup_buttons": return "⇅";
             case "incognito_tab": return "◎";
             case "clear_cache": return "⌫";
@@ -13983,48 +14029,75 @@ JSONArray tbArr = new JSONArray();
         final String host = getEffectiveHostForTab(tab);
         final boolean hasHost = !TextUtils.isEmpty(host);
 
-        LinearLayout wrapper = new LinearLayout(this);
-        wrapper.setOrientation(LinearLayout.VERTICAL);
-        wrapper.setBackgroundColor(cSurface());
-        wrapper.setLayoutParams(new ViewGroup.LayoutParams(
+        LinearLayout outerBackdrop = new LinearLayout(this);
+        outerBackdrop.setOrientation(LinearLayout.VERTICAL);
+        outerBackdrop.setBackgroundColor(Color.argb(170, 0, 0, 0));
+        outerBackdrop.setPadding(0, dp(8), 0, 0);
+        outerBackdrop.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        final AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_NoTitleBar).setView(wrapper).create();
+        final LinearLayout wrapper = new LinearLayout(this);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
+        wrapper.setBackground(sheetRootBg(cBg(), cBorder()));
+        outerBackdrop.addView(wrapper, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        final AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_NoTitleBar).setView(outerBackdrop).create();
+
+        wrapper.addView(makeDragHandleBar());
 
         final LinearLayout headerStrip = new LinearLayout(this);
         headerStrip.setOrientation(LinearLayout.HORIZONTAL);
         headerStrip.setGravity(Gravity.CENTER_VERTICAL);
-        headerStrip.setPadding(dp(14), dp(12), dp(12), dp(8));
+        headerStrip.setPadding(dp(16), dp(4), dp(14), dp(10));
+
+        final LinearLayout hdrTitleWrap = new LinearLayout(this);
+        hdrTitleWrap.setOrientation(LinearLayout.HORIZONTAL);
+        hdrTitleWrap.setGravity(Gravity.CENTER_VERTICAL);
 
         final TextView hdrTitle = new TextView(this);
-        hdrTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        hdrTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         hdrTitle.setTypeface(Typeface.DEFAULT_BOLD);
         hdrTitle.setSingleLine(true);
         hdrTitle.setEllipsize(TextUtils.TruncateAt.END);
-        headerStrip.addView(hdrTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hdrTitleWrap.addView(hdrTitle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final TextView hdrAdsBadge = new TextView(this);
+        hdrAdsBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        hdrAdsBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        hdrAdsBadge.setPadding(dp(8), dp(2), dp(8), dp(2));
+        hdrAdsBadge.setVisibility(View.GONE);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        badgeLp.setMargins(dp(8), 0, 0, 0);
+        hdrTitleWrap.addView(hdrAdsBadge, badgeLp);
+
+        headerStrip.addView(hdrTitleWrap, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final TextView btnResetOrder = makeBarButton("↺ Reset", 11f, cSecondary());
-        btnResetOrder.setPadding(dp(9), dp(5), dp(9), dp(5));
-        btnResetOrder.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
+        btnResetOrder.setPadding(dp(10), dp(5), dp(10), dp(5));
+        btnResetOrder.setBackground(cardBg(cSurface(), cBorder(), 1, 10));
         btnResetOrder.setVisibility(View.GONE);
         LinearLayout.LayoutParams rstLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)
         );
         rstLp.setMargins(dp(6), 0, dp(6), 0);
         headerStrip.addView(btnResetOrder, rstLp);
 
-        final TextView btnToggleReorder = makeBarButton("⇅ Edit / Rename", 11f, cSecondary());
-        btnToggleReorder.setPadding(dp(10), dp(5), dp(10), dp(5));
-        btnToggleReorder.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
+        final TextView btnToggleReorder = makeBarButton("✎", 13.5f, cSecondary());
+        btnToggleReorder.setPadding(dp(10), dp(4), dp(10), dp(4));
+        btnToggleReorder.setBackground(cardBg(cSurface(), cBorder(), 1, 10));
         headerStrip.addView(btnToggleReorder, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)
         ));
 
         final TextView btnCloseFullMenu = makeBarButton("✕", 14f, cText());
-        btnCloseFullMenu.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
+        btnCloseFullMenu.setBackground(cardBg(cSurface(), cBorder(), 1, 10));
         btnCloseFullMenu.setOnClickListener(v -> dialog.dismiss());
-        LinearLayout.LayoutParams clsLp = new LinearLayout.LayoutParams(dp(32), dp(30));
+        LinearLayout.LayoutParams clsLp = new LinearLayout.LayoutParams(dp(34), dp(32));
         clsLp.setMargins(dp(6), 0, 0, 0);
         headerStrip.addView(btnCloseFullMenu, clsLp);
 
@@ -14121,11 +14194,12 @@ JSONArray tbArr = new JSONArray();
             final int savedScrollY = scroll.getScrollY();
             final boolean isEditing = reorderMode[0];
 
-            wrapper.setBackgroundColor(cSurface());
-            headerStrip.setBackgroundColor(cSurface());
+            wrapper.setBackground(sheetRootBg(cBg(), cBorder()));
+            headerStrip.setBackgroundColor(Color.TRANSPARENT);
             btnCloseFullMenu.setTextColor(cText());
-            btnCloseFullMenu.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
-            topListDivider.setBackgroundColor(cHairline());
+            btnCloseFullMenu.setBackground(cardBg(cSurface(), cBorder(), 1, 10));
+            btnResetOrder.setBackground(cardBg(cSurface(), cBorder(), 1, 10));
+            topListDivider.setVisibility(View.GONE);
 
             final String activeUa = getEffectiveUaMode(host);
             final String origUrl = getOriginalUrlForTab(tab);
@@ -14137,12 +14211,14 @@ JSONArray tbArr = new JSONArray();
 
             editColorsHost.removeAllViews();
             if (isEditing) {
-                hdrTitle.setText("POSTAVKE LAYOUT & CSS BOJE");
+                hdrTitle.setText("Layout & Theme Editor");
                 hdrTitle.setTextColor(cMint());
+                hdrAdsBadge.setVisibility(View.GONE);
                 btnResetOrder.setVisibility(View.VISIBLE);
                 btnToggleReorder.setText("Done");
-                btnToggleReorder.setTextColor(cOnPrimary());
-                btnToggleReorder.setBackground(pillBg(cMint(), cMint(), 0, 10));
+                btnToggleReorder.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                btnToggleReorder.setTextColor(Color.BLACK);
+                btnToggleReorder.setBackground(cardBg(cMint(), cMint(), 0, 10));
                 reorderHint.setVisibility(View.VISIBLE);
                 gridSizeBar.setVisibility(View.VISIBLE);
                 gsVal.setText(gridIconScalePercent + "%");
@@ -14162,16 +14238,23 @@ JSONArray tbArr = new JSONArray();
                 );
             } else {
                 if (hasHost) {
-                    String uaTag = googlebotActive ? "  •  Googlebot" : (desktopActive ? "  •  Desktop" : "");
-                    hdrTitle.setText(host + "  •  Ads: " + tab.blockedAds + uaTag);
+                    hdrTitle.setText(host);
+                    hdrTitle.setTextColor(cText());
+                    String uaTag = googlebotActive ? " • Bot" : (desktopActive ? " • Desk" : "");
+                    hdrAdsBadge.setText("⬡ " + tab.blockedAds + uaTag);
+                    hdrAdsBadge.setTextColor(cMint());
+                    hdrAdsBadge.setBackground(cardBg(cMintBg(), cMint(), 1, 10));
+                    hdrAdsBadge.setVisibility(View.VISIBLE);
                 } else {
-                    hdrTitle.setText("SETTINGS");
+                    hdrTitle.setText("Menu");
+                    hdrTitle.setTextColor(cText());
+                    hdrAdsBadge.setVisibility(View.GONE);
                 }
-                hdrTitle.setTextColor(cMuted());
                 btnResetOrder.setVisibility(View.GONE);
-                btnToggleReorder.setText("⇅ Edit / Rename");
+                btnToggleReorder.setText("✎");
+                btnToggleReorder.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
                 btnToggleReorder.setTextColor(cSecondary());
-                btnToggleReorder.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
+                btnToggleReorder.setBackground(cardBg(cSurface(), cBorder(), 1, 10));
                 reorderHint.setVisibility(View.GONE);
                 gridSizeBar.setVisibility(View.GONE);
                 editColorsHost.setVisibility(View.GONE);
@@ -14185,18 +14268,18 @@ JSONArray tbArr = new JSONArray();
                 }
             }
 
-            int cols = 5;
-            int totalTop = visibleTopIds.size();
-            for (int rStart = 0; rStart < totalTop; rStart += cols) {
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setPadding(dp(8), rStart == 0 ? dp(6) : dp(3), dp(8), (rStart + cols >= totalTop) ? dp(8) : dp(3));
-                int rowCnt = Math.min(cols, totalTop - rStart);
-                for (int c = 0; c < rowCnt; c++) {
-                    final int visIdx = rStart + c;
-                    final String id = visibleTopIds.get(visIdx);
-                    final int realIdx = menuTopOrder.indexOf(id);
-                    if (isEditing) {
+            if (isEditing) {
+                int cols = 5;
+                int totalTop = visibleTopIds.size();
+                for (int rStart = 0; rStart < totalTop; rStart += cols) {
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setPadding(dp(8), rStart == 0 ? dp(4) : dp(3), dp(8), (rStart + cols >= totalTop) ? dp(8) : dp(3));
+                    int rowCnt = Math.min(cols, totalTop - rStart);
+                    for (int c = 0; c < rowCnt; c++) {
+                        final int visIdx = rStart + c;
+                        final String id = visibleTopIds.get(visIdx);
+                        final int realIdx = menuTopOrder.indexOf(id);
                         final String prevId = visIdx > 0 ? visibleTopIds.get(visIdx - 1) : null;
                         final String nextId = visIdx < totalTop - 1 ? visibleTopIds.get(visIdx + 1) : null;
                         final String curLbl = menuTopLabelFor(id, bookmarked);
@@ -14240,19 +14323,64 @@ JSONArray tbArr = new JSONArray();
                                     renderMenu[0].run();
                                     Toast.makeText(this, "Hidden (restore at bottom of Edit)", Toast.LENGTH_SHORT).show();
                                 });
+                    }
+                    for (int pad = rowCnt; pad < cols; pad++) {
+                        View spacer = new View(this);
+                        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, dp(1), 1f);
+                        sLp.setMargins(dp(2), 0, dp(2), 0);
+                        row.addView(spacer, sLp);
+                    }
+                    topGridHost.addView(row);
+                }
+            } else {
+                // Separate quick navigation actions into a sleek top pill bar, and render remaining controls as modern 4-column tiles
+                List<String> quickNavIds = new ArrayList<>();
+                List<String> controlTileIds = new ArrayList<>();
+                for (String id : visibleTopIds) {
+                    if ("back".equals(id) || "forward".equals(id) || "refresh".equals(id) || "home".equals(id) || "bookmark".equals(id)) {
+                        quickNavIds.add(id);
                     } else {
-                        bindMinimalTopItem(row, id, tab, host, hasHost, dialog, bookmarked, adActive, desktopActive, googlebotActive);
+                        controlTileIds.add(id);
                     }
                 }
-                for (int pad = rowCnt; pad < cols; pad++) {
-                    View spacer = new View(this);
-                    LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, dp(1), 1f);
-                    sLp.setMargins(dp(2), 0, dp(2), 0);
-                    row.addView(spacer, sLp);
+                if (!quickNavIds.isEmpty()) {
+                    LinearLayout navBar = new LinearLayout(this);
+                    navBar.setOrientation(LinearLayout.HORIZONTAL);
+                    navBar.setGravity(Gravity.CENTER_VERTICAL);
+                    navBar.setPadding(dp(6), dp(5), dp(6), dp(5));
+                    navBar.setBackground(cardBg(cSurface(), cBorder(), 1, 16));
+                    navBar.setTag("quick_nav_bar");
+                    for (String id : quickNavIds) {
+                        bindMinimalTopItem(navBar, id, tab, host, hasHost, dialog, bookmarked, adActive, desktopActive, googlebotActive);
+                    }
+                    LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    );
+                    navLp.setMargins(dp(14), dp(2), dp(14), dp(10));
+                    topGridHost.addView(navBar, navLp);
                 }
-                topGridHost.addView(row);
+
+                int cols = 4;
+                int totalTiles = controlTileIds.size();
+                for (int rStart = 0; rStart < totalTiles; rStart += cols) {
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setPadding(dp(11), dp(3), dp(11), dp(3));
+                    row.setTag("control_tile_row");
+                    int rowCnt = Math.min(cols, totalTiles - rStart);
+                    for (int c = 0; c < rowCnt; c++) {
+                        final String id = controlTileIds.get(rStart + c);
+                        bindMinimalTopItem(row, id, tab, host, hasHost, dialog, bookmarked, adActive, desktopActive, googlebotActive);
+                    }
+                    for (int pad = rowCnt; pad < cols; pad++) {
+                        View spacer = new View(this);
+                        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, dp(1), 1f);
+                        sLp.setMargins(dp(3), 0, dp(3), 0);
+                        row.addView(spacer, sLp);
+                    }
+                    topGridHost.addView(row);
+                }
             }
-            topListDivider.setVisibility(totalTop > 0 ? View.VISIBLE : View.GONE);
 
             list.removeAllViews();
             List<String> visibleListIds = new ArrayList<>();
@@ -14263,6 +14391,7 @@ JSONArray tbArr = new JSONArray();
             }
             boolean isDefaultListOrder = menuListOrder.equals(DEFAULT_MENU_LIST_ORDER);
 
+            LinearLayout currentCard = null;
             for (int i = 0; i < visibleListIds.size(); i++) {
                 final int visIdx = i;
                 final String id = visibleListIds.get(i);
@@ -14332,32 +14461,63 @@ JSONArray tbArr = new JSONArray();
                             });
                 } else {
                     if (isDefaultListOrder) {
-                        if ("force_dark".equals(id)) {
-                            addMinimalSectionLabel(list, "QUICK OPTIONS");
-                        } else if ("save_offline".equals(id)) {
-                            addMinimalSectionLabel(list, "PAGE TOOLS");
-                        } else if ("site_dark".equals(id) && hasHost) {
-                            addMinimalSectionLabel(list, "DOMAIN: " + host.toUpperCase(Locale.ROOT));
-                        } else if ("ad_filters".equals(id)) {
-                            addMinimalSectionLabel(list, "SETTINGS & SYSTEM");
+                        String newSection = null;
+                        if ("force_dark".equals(id)) newSection = "DISPLAY & GESTURES";
+                        else if ("save_offline".equals(id)) newSection = "PAGE TOOLS";
+                        else if ("site_dark".equals(id) && hasHost) newSection = "DOMAIN: " + host.toUpperCase(Locale.ROOT);
+                        else if ("ad_filters".equals(id)) newSection = "SETTINGS & SYSTEM";
+
+                        if (newSection != null) {
+                            if (currentCard != null) {
+                                trimTrailingDivider(currentCard);
+                                if (currentCard.getChildCount() == 0) list.removeView(currentCard);
+                                currentCard = null;
+                            }
+                            addMinimalSectionLabel(list, newSection);
                         }
                     }
-                    bindMinimalListItem(list, id, tab, host, hasHost, customBlockedCount, dialog, renderMenu[0]);
+                    if ("backup_buttons".equals(id)) {
+                        if (currentCard != null) {
+                            trimTrailingDivider(currentCard);
+                            if (currentCard.getChildCount() == 0) list.removeView(currentCard);
+                            currentCard = null;
+                        }
+                        bindMinimalListItem(list, id, tab, host, hasHost, customBlockedCount, dialog, renderMenu[0]);
+                    } else {
+                        if (currentCard == null) {
+                            currentCard = makeMenuCardContainer();
+                            list.addView(currentCard, marginBottom(dp(10)));
+                        }
+                        bindMinimalListItem(currentCard, id, tab, host, hasHost, customBlockedCount, dialog, renderMenu[0]);
+                    }
                 }
             }
+            if (currentCard != null) {
+                trimTrailingDivider(currentCard);
+                if (currentCard.getChildCount() == 0) list.removeView(currentCard);
+                currentCard = null;
+            }
             JSONArray userFolders = getMenuFoldersArray();
-            for (int fi = 0; fi < userFolders.length(); fi++) {
-                final int fIdx = fi;
-                JSONObject fo = userFolders.optJSONObject(fi);
-                if (fo == null) continue;
-                final String fTitle = fo.optString("name", "Folder " + (fi + 1));
-                JSONArray fItems = fo.optJSONArray("items");
-                final int fCnt = fItems != null ? fItems.length() : 0;
-                addMinimalListRow(list, "📁", fTitle, fCnt > 0 ? (fCnt + " >") : ">", v -> {
-                    dialog.dismiss();
-                    returnToMenuOnClose = true;
-                    openSingleMenuFolderDialog(fIdx);
-                });
+            if (userFolders.length() > 0) {
+                addMinimalSectionLabel(list, "FOLDERS");
+                LinearLayout folderCard = makeMenuCardContainer();
+                for (int fi = 0; fi < userFolders.length(); fi++) {
+                    final int fIdx = fi;
+                    JSONObject fo = userFolders.optJSONObject(fi);
+                    if (fo == null) continue;
+                    final String fTitle = fo.optString("name", "Folder " + (fi + 1));
+                    JSONArray fItems = fo.optJSONArray("items");
+                    final int fCnt = fItems != null ? fItems.length() : 0;
+                    addMinimalListRow(folderCard, "◫", fTitle, fCnt > 0 ? String.valueOf(fCnt) : null, v -> {
+                        dialog.dismiss();
+                        returnToMenuOnClose = true;
+                        openSingleMenuFolderDialog(fIdx);
+                    });
+                }
+                trimTrailingDivider(folderCard);
+                if (folderCard.getChildCount() > 0) {
+                    list.addView(folderCard, marginBottom(dp(10)));
+                }
             }
 
             if (isEditing && !hiddenMenuItems.isEmpty()) {
@@ -14444,11 +14604,11 @@ JSONArray tbArr = new JSONArray();
         dialog.show();
         Window mw = dialog.getWindow();
         if (mw != null) {
-            mw.setBackgroundDrawable(new ColorDrawable(cSurface()));
+            mw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             mw.setGravity(Gravity.FILL);
             mw.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-            mw.setStatusBarColor(cSurface());
-            mw.setNavigationBarColor(cSurface());
+            mw.setStatusBarColor(cBg());
+            mw.setNavigationBarColor(cBg());
             WindowInsetsControllerCompat mwic = WindowCompat.getInsetsController(mw, mw.getDecorView());
             if (mwic != null) {
                 mwic.setAppearanceLightStatusBars(!isDarkTheme);
@@ -14510,7 +14670,7 @@ JSONArray tbArr = new JSONArray();
                 });
                 break;
             case "adblock":
-                addMinimalTopToggle(parent, "🛡", lbl, adActive, v -> {
+                addMinimalTopToggle(parent, "⬡", lbl, adActive, v -> {
                     toggleGlobalAdblock();
                     dialog.dismiss();
                     if (hasHost) tab.webView.reload();
@@ -15569,7 +15729,7 @@ JSONArray tbArr = new JSONArray();
                 break;
             case "site_adblock":
                 if (hasHost) {
-                    addMinimalSwitchRow(list, "🛡", lbl, isSiteAdblockEnabled(host), checked -> {
+                    addMinimalSwitchRow(list, "⬡", lbl, isSiteAdblockEnabled(host), checked -> {
                         setSiteAdblockEnabled(host, checked);
                         updateBottomBarUi();
                         tab.webView.reload();
@@ -15833,22 +15993,28 @@ JSONArray tbArr = new JSONArray();
     }
 
     private void addMinimalTopToggle(LinearLayout parent, String icon, String label, boolean active, View.OnClickListener click) {
+        boolean isQuickNav = "quick_nav_bar".equals(parent.getTag());
         float scale = gridIconScalePercent / 100f;
-        int padV = Math.max(dp(2), Math.round(dp(5) * scale));
-        int iconBoxH = Math.max(dp(18), Math.round(dp(24) * scale));
+        int padV = Math.max(dp(4), Math.round(dp(isQuickNav ? 5 : 9) * scale));
+        int iconBoxH = Math.max(dp(18), Math.round(dp(22) * scale));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER);
-        col.setPadding(dp(2), padV, dp(2), padV);
+        col.setPadding(dp(4), padV, dp(4), padV);
+        if (!isQuickNav) {
+            col.setBackground(cardBg(active ? cMintBg() : cSurface(), active ? cMint() : cBorder(), 1, 14));
+        } else if (active) {
+            col.setBackground(cardBg(cMintBg(), cMint(), 1, 12));
+        }
         col.setClickable(true);
         col.setFocusable(true);
         col.setOnClickListener(click);
 
         TextView tvIcon = new TextView(this);
         tvIcon.setText(icon);
-        tvIcon.setTextColor(active ? cMint() : cMuted());
-        tvIcon.setAlpha(active ? 1.0f : 0.68f);
+        tvIcon.setTextColor(active ? cMint() : cSecondary());
+        tvIcon.setAlpha(active ? 1.0f : 0.85f);
         tvIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, uniformGridIconSp(icon, scale));
         tvIcon.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         tvIcon.setIncludeFontPadding(false);
@@ -15859,35 +16025,40 @@ JSONArray tbArr = new JSONArray();
         tvLabel.setText(label);
         tvLabel.setTextColor(active ? cMint() : cMuted());
         tvLabel.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        tvLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, Math.max(8f, 10f * scale));
+        tvLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, Math.max(8.5f, 10f * scale));
         tvLabel.setIncludeFontPadding(false);
         tvLabel.setGravity(Gravity.CENTER);
         tvLabel.setSingleLine(true);
         tvLabel.setEllipsize(TextUtils.TruncateAt.END);
-        tvLabel.setPadding(0, Math.max(dp(2), Math.round(dp(3) * scale)), 0, 0);
+        tvLabel.setPadding(0, Math.max(dp(2), Math.round(dp(4) * scale)), 0, 0);
         col.addView(tvLabel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        colLp.setMargins(dp(2), 0, dp(2), 0);
+        colLp.setMargins(dp(isQuickNav ? 2 : 3), 0, dp(isQuickNav ? 2 : 3), 0);
         parent.addView(col, colLp);
     }
 
     private void addMinimalTopAction(LinearLayout parent, String icon, String label, View.OnClickListener click) {
+        boolean isQuickNav = "quick_nav_bar".equals(parent.getTag());
         float scale = gridIconScalePercent / 100f;
-        int padV = Math.max(dp(2), Math.round(dp(5) * scale));
-        int iconBoxH = Math.max(dp(18), Math.round(dp(24) * scale));
+        int padV = Math.max(dp(4), Math.round(dp(isQuickNav ? 5 : 9) * scale));
+        int iconBoxH = Math.max(dp(18), Math.round(dp(22) * scale));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER);
-        col.setPadding(dp(2), padV, dp(2), padV);
+        col.setPadding(dp(4), padV, dp(4), padV);
+        if (!isQuickNav) {
+            col.setBackground(cardBg(cSurface(), cBorder(), 1, 14));
+        }
         col.setClickable(true);
         col.setFocusable(true);
         col.setOnClickListener(click);
 
         TextView tvIcon = new TextView(this);
         tvIcon.setText(icon);
-        tvIcon.setTextColor(cSecondary());
+        tvIcon.setTextColor(cText());
+        tvIcon.setAlpha(0.88f);
         tvIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, uniformGridIconSp(icon, scale));
         tvIcon.setIncludeFontPadding(false);
         tvIcon.setGravity(Gravity.CENTER);
@@ -15896,23 +16067,26 @@ JSONArray tbArr = new JSONArray();
         TextView tvLabel = new TextView(this);
         tvLabel.setText(label);
         tvLabel.setTextColor(cMuted());
-        tvLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, Math.max(8f, 10f * scale));
+        tvLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, Math.max(8.5f, 10f * scale));
         tvLabel.setIncludeFontPadding(false);
         tvLabel.setGravity(Gravity.CENTER);
         tvLabel.setSingleLine(true);
         tvLabel.setEllipsize(TextUtils.TruncateAt.END);
-        tvLabel.setPadding(0, Math.max(dp(2), Math.round(dp(3) * scale)), 0, 0);
+        tvLabel.setPadding(0, Math.max(dp(2), Math.round(dp(4) * scale)), 0, 0);
         col.addView(tvLabel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        colLp.setMargins(dp(2), 0, dp(2), 0);
+        colLp.setMargins(dp(isQuickNav ? 2 : 3), 0, dp(isQuickNav ? 2 : 3), 0);
         parent.addView(col, colLp);
     }
 
     private void addHairlineDivider(LinearLayout parent) {
         View v = new View(this);
+        v.setTag("__hud_divider");
         v.setBackgroundColor(cHairline());
-        parent.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        lp.setMargins(dp(40), 0, 0, 0);
+        parent.addView(v, lp);
     }
 
     private void addMinimalSectionLabel(LinearLayout parent, String label) {
@@ -15920,8 +16094,9 @@ JSONArray tbArr = new JSONArray();
         tv.setText(label);
         tv.setTextColor(cMuted());
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-        tv.setPadding(dp(2), dp(14), dp(2), dp(4));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        tv.setLetterSpacing(0.06f);
+        tv.setPadding(dp(4), dp(12), dp(4), dp(6));
         parent.addView(tv);
     }
 
@@ -15929,7 +16104,7 @@ JSONArray tbArr = new JSONArray();
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(2), dp(12), dp(2), dp(12));
+        row.setPadding(0, dp(10), 0, dp(10));
         row.setClickable(true);
         row.setFocusable(true);
         row.setOnClickListener(click);
@@ -15937,10 +16112,11 @@ JSONArray tbArr = new JSONArray();
         TextView tvIcon = new TextView(this);
         tvIcon.setText(icon);
         tvIcon.setTextColor(cSecondary());
-        tvIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        tvIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         tvIcon.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(28), ViewGroup.LayoutParams.WRAP_CONTENT);
-        iLp.setMargins(0, 0, dp(8), 0);
+        tvIcon.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        iLp.setMargins(0, 0, dp(10), 0);
         row.addView(tvIcon, iLp);
 
         TextView tvLabel = new TextView(this);
@@ -15952,10 +16128,16 @@ JSONArray tbArr = new JSONArray();
         if (!TextUtils.isEmpty(badge)) {
             TextView tvBadge = new TextView(this);
             tvBadge.setText(badge);
-            tvBadge.setTextColor(cMuted());
-            tvBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            tvBadge.setPadding(dp(6), 0, dp(6), 0);
-            row.addView(tvBadge);
+            tvBadge.setTextColor(cSecondary());
+            tvBadge.setTypeface(Typeface.DEFAULT_BOLD);
+            tvBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            tvBadge.setPadding(dp(8), dp(2), dp(8), dp(2));
+            tvBadge.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            bLp.setMargins(dp(6), 0, dp(6), 0);
+            row.addView(tvBadge, bLp);
         }
 
         TextView chev = new TextView(this);
@@ -15974,15 +16156,16 @@ JSONArray tbArr = new JSONArray();
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(2), dp(9), dp(0), dp(9));
+        row.setPadding(0, dp(8), 0, dp(8));
 
         TextView tvIcon = new TextView(this);
         tvIcon.setText(icon);
-        tvIcon.setTextColor(cSecondary());
-        tvIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        tvIcon.setTextColor(initial ? cMint() : cSecondary());
+        tvIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         tvIcon.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(28), ViewGroup.LayoutParams.WRAP_CONTENT);
-        iLp.setMargins(0, 0, dp(8), 0);
+        tvIcon.setBackground(cardBg(initial ? cMintBg() : cSurfaceAlt(), initial ? cMint() : cBorder(), 1, 9));
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        iLp.setMargins(0, 0, dp(10), 0);
         row.addView(tvIcon, iLp);
 
         TextView tvLabel = new TextView(this);
@@ -15994,7 +16177,11 @@ JSONArray tbArr = new JSONArray();
         final Switch sw = new Switch(this);
         styleGreenSwitch(sw);
         sw.setChecked(initial);
-        sw.setOnCheckedChangeListener((btn, isChecked) -> cb.onChanged(isChecked));
+        sw.setOnCheckedChangeListener((btn, isChecked) -> {
+            tvIcon.setTextColor(isChecked ? cMint() : cSecondary());
+            tvIcon.setBackground(cardBg(isChecked ? cMintBg() : cSurfaceAlt(), isChecked ? cMint() : cBorder(), 1, 9));
+            cb.onChanged(isChecked);
+        });
         row.setClickable(true);
         row.setFocusable(true);
         row.setOnClickListener(v -> sw.setChecked(!sw.isChecked()));
@@ -16042,11 +16229,12 @@ JSONArray tbArr = new JSONArray();
         TextView tvIcon = new TextView(this);
         tvIcon.setText("Aa");
         tvIcon.setTextColor(cSecondary());
-        tvIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        tvIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         tvIcon.setTypeface(Typeface.DEFAULT_BOLD);
         tvIcon.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(28), ViewGroup.LayoutParams.WRAP_CONTENT);
-        iLp.setMargins(0, 0, dp(8), 0);
+        tvIcon.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        iLp.setMargins(0, 0, dp(10), 0);
         topRow.addView(tvIcon, iLp);
 
         TextView tvLabel = new TextView(this);
@@ -16094,6 +16282,7 @@ JSONArray tbArr = new JSONArray();
         });
         card.addView(seek, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         parent.addView(card);
+        addHairlineDivider(parent);
     }
 
     private void addGridIconSizeControlRow(LinearLayout parent, final Runnable onRefreshGrid) {
@@ -16105,11 +16294,12 @@ JSONArray tbArr = new JSONArray();
         TextView tvIcon = new TextView(this);
         tvIcon.setText("⊞");
         tvIcon.setTextColor(cSecondary());
-        tvIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        tvIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         tvIcon.setTypeface(Typeface.DEFAULT_BOLD);
         tvIcon.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(28), ViewGroup.LayoutParams.WRAP_CONTENT);
-        iLp.setMargins(0, 0, dp(8), 0);
+        tvIcon.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        iLp.setMargins(0, 0, dp(10), 0);
         row.addView(tvIcon, iLp);
 
         TextView tvLabel = new TextView(this);
@@ -16957,13 +17147,7 @@ JSONArray tbArr = new JSONArray();
         public void onDarkReady() {
             runOnUiThread(() -> {
                 if (tab == getCurrentTab()) {
-                    boolean stillLoading = tab.isReloading
-                            || (tab.webView != null && tab.webView.getProgress() < 100);
-                    if (!stillLoading) {
-                        hidePageDarkCover(160L);
-                    } else {
-                        extendPageDarkCover(850L);
-                    }
+                    hidePageDarkCover(20L);
                 }
             });
         }
@@ -19077,7 +19261,7 @@ JSONArray tbArr = new JSONArray();
                "main, article, section, header, footer, nav, aside, div:not([class*='image' i]):not([class*='photo' i]):not([class*='media' i]):not([class*='gallery' i]), li, td, th, blockquote { background-color: " + card + " !important; color: " + text + " !important; border-color: " + btn + " !important; }\n" +
                "p, span, h1, h2, h3, h4, h5, h6, label, strong, em, small { color: " + text + " !important; }\n" +
                "a, a * { color: " + accent + " !important; }\n" +
-               "button, input, select, textarea, [role='button'] { background-color: " + btn + " !important; color: " + text + " !important; border-color: " + accent + " !important; }";
+               "button:not([id^='__hp_']):not([id^='__hud_']), input:not([id^='__hp_']):not([id^='__hud_']), select:not([id^='__hp_']):not([id^='__hud_']), textarea:not([id^='__hp_']):not([id^='__hud_']), [role='button']:not([id^='__hp_']):not([id^='__hud_']) { background-color: " + btn + " !important; color: " + text + " !important; border-color: " + accent + " !important; }";
     }
 
     private JSONArray getStylusStylesArray() {
@@ -19400,7 +19584,7 @@ JSONArray tbArr = new JSONArray();
             final String[] curBtn,
             final Runnable onRefresh
     ) {
-        addMinimalSectionLabel(content, "POSTAVKE & BROWSER CSS PRESETI");
+        addMinimalSectionLabel(content, "BROWSER THEME PRESETS");
 
         final JSONArray uiSchemes = getStylerSchemes(true);
         int sCols = 3;
@@ -19413,7 +19597,7 @@ JSONArray tbArr = new JSONArray();
                 if (idx >= uiSchemes.length()) {
                     View sp = new View(this);
                     LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, dp(1), 1f);
-                    sLp.setMargins(dp(3), 0, dp(3), 0);
+                    sLp.setMargins(dp(4), 0, dp(4), 0);
                     row.addView(sp, sLp);
                     continue;
                 }
@@ -19431,71 +19615,28 @@ JSONArray tbArr = new JSONArray();
                 LinearLayout tile = new LinearLayout(this);
                 tile.setOrientation(LinearLayout.VERTICAL);
                 tile.setGravity(Gravity.CENTER_HORIZONTAL);
-                tile.setPadding(dp(5), dp(6), dp(5), dp(6));
-                tile.setBackground(pillBg(cBg(), isSel ? cMint() : cBorder(), 1, 12));
+                tile.setPadding(dp(8), dp(10), dp(8), dp(9));
+                tile.setBackground(cardBg(isSel ? cMintBg() : cSurface(), isSel ? cMint() : cBorder(), isSel ? 2 : 1, 14));
                 tile.setClickable(true);
                 tile.setFocusable(true);
 
-                LinearLayout cardTop = new LinearLayout(this);
-                cardTop.setOrientation(LinearLayout.HORIZONTAL);
-                cardTop.setGravity(Gravity.CENTER_VERTICAL);
-
-                TextView btnRenameSc = makeBarButton("✎", 10f, cMint());
-                btnRenameSc.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
-                btnRenameSc.setOnClickListener(v -> showRenameStylerSchemeDialog(true, scId, scName, newName -> {
-                    if (scId.equals(editingSchemeId[0])) {
-                        editingSchemeName[0] = newName;
-                    }
-                    onRefresh.run();
-                }));
-                cardTop.addView(btnRenameSc, new LinearLayout.LayoutParams(dp(20), dp(20)));
-
-                LinearLayout swatchHolder = new LinearLayout(this);
-                swatchHolder.setGravity(Gravity.CENTER);
                 View swatch = makeSplitSwatchView(
                         parseHexColorSafe(sBg, Color.BLACK),
                         parseHexColorSafe(sCard, Color.DKGRAY),
                         parseHexColorSafe(sAcc, cMint()),
                         isSel
                 );
-                swatchHolder.addView(swatch, new LinearLayout.LayoutParams(dp(36), dp(28)));
-                cardTop.addView(swatchHolder, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                TextView btnDelSc = makeBarButton("×", 12f, cDanger());
-                btnDelSc.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
-                btnDelSc.setOnClickListener(v -> {
-                    deleteCustomStylerScheme(true, scId);
-                    if (scId.equals(editingSchemeId[0])) {
-                        JSONArray rem = getStylerSchemes(true);
-                        if (rem.length() > 0 && rem.optJSONObject(0) != null) {
-                            JSONObject first = rem.optJSONObject(0);
-                            editingSchemeId[0] = first.optString("id", "custom");
-                            editingSchemeName[0] = first.optString("name", "Custom");
-                            curBg[0] = first.optString("bg", "#16181c");
-                            curCard[0] = first.optString("card", "#1f2228");
-                            curText[0] = first.optString("text", "#d4d8dc");
-                            curAccent[0] = first.optString("accent", "#34d399");
-                            curBtn[0] = first.optString("btn", "#282c34");
-                        } else {
-                            editingSchemeId[0] = "custom_" + System.currentTimeMillis();
-                            editingSchemeName[0] = "Custom";
-                        }
-                    }
-                    Toast.makeText(this, "Obrisan preset: " + scName, Toast.LENGTH_SHORT).show();
-                    onRefresh.run();
-                });
-                cardTop.addView(btnDelSc, new LinearLayout.LayoutParams(dp(20), dp(20)));
-                tile.addView(cardTop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                tile.addView(swatch, new LinearLayout.LayoutParams(dp(44), dp(30)));
 
                 TextView tvNm = new TextView(this);
                 tvNm.setText(scName);
                 tvNm.setTextColor(isSel ? cMint() : cText());
                 tvNm.setTypeface(isSel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-                tvNm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                tvNm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
                 tvNm.setGravity(Gravity.CENTER);
                 tvNm.setSingleLine(true);
                 tvNm.setEllipsize(TextUtils.TruncateAt.END);
-                tvNm.setPadding(0, dp(4), 0, 0);
+                tvNm.setPadding(0, dp(6), 0, 0);
                 tile.addView(tvNm, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
                 tile.setOnClickListener(v -> {
@@ -19507,24 +19648,28 @@ JSONArray tbArr = new JSONArray();
                     curAccent[0] = sAcc;
                     curBtn[0] = sBtn;
                     applyBrowserUiColors(scId, sBg, sCard, sText, sAcc, sBtn);
-                    Toast.makeText(this, "✓ Preset: " + scName, Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Applied preset: " + scName, Toast.LENGTH_SHORT).show();
                     onRefresh.run();
                 });
 
                 LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                tLp.setMargins(dp(3), 0, dp(3), 0);
+                tLp.setMargins(dp(4), 0, dp(4), 0);
                 row.addView(tile, tLp);
             }
             content.addView(row);
         }
 
-        // Rename / New / Defaults row
+        LinearLayout editorCard = new LinearLayout(this);
+        editorCard.setOrientation(LinearLayout.VERTICAL);
+        editorCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        editorCard.setBackground(cardBg(cSurface(), cBorder(), 1, 16));
+
         LinearLayout nameRow = new LinearLayout(this);
         nameRow.setOrientation(LinearLayout.HORIZONTAL);
         nameRow.setGravity(Gravity.CENTER_VERTICAL);
-        nameRow.setPadding(0, dp(6), 0, dp(6));
+        nameRow.setPadding(0, 0, 0, dp(8));
 
-        final EditText etPresetName = styledDialogInput("Naziv preseta", editingSchemeName[0], false);
+        final EditText etPresetName = styledDialogInput("Preset name", editingSchemeName[0], false);
         etPresetName.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -19532,29 +19677,31 @@ JSONArray tbArr = new JSONArray();
                 editingSchemeName[0] = s != null ? s.toString().trim() : "";
             }
         });
-        nameRow.addView(etPresetName, new LinearLayout.LayoutParams(0, dp(38), 1f));
+        nameRow.addView(etPresetName, new LinearLayout.LayoutParams(0, dp(36), 1f));
 
         Button btnNewPreset = makePillActionButton("+ New", cSurfaceAlt(), cMint());
+        btnNewPreset.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 10));
         btnNewPreset.setOnClickListener(v -> {
             editingSchemeId[0] = "custom_" + System.currentTimeMillis();
-            editingSchemeName[0] = "Novi Preset";
+            editingSchemeName[0] = "New Preset";
             onRefresh.run();
         });
-        LinearLayout.LayoutParams npLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
-        npLp.setMargins(dp(5), 0, 0, 0);
+        LinearLayout.LayoutParams npLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        npLp.setMargins(dp(6), 0, 0, 0);
         nameRow.addView(btnNewPreset, npLp);
 
-        Button btnRestorePresets = makePillActionButton("↺ Defaults", cSurfaceAlt(), cSecondary());
+        Button btnRestorePresets = makePillActionButton("↺ Reset", cSurfaceAlt(), cSecondary());
+        btnRestorePresets.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 10));
         btnRestorePresets.setOnClickListener(v -> {
             saveStylerSchemes(true, buildDefaultColorSchemesArray());
-            Toast.makeText(this, "↺ Vraćeni tvornički preseti", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Default presets restored", Toast.LENGTH_SHORT).show();
             onRefresh.run();
         });
-        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
-        rpLp.setMargins(dp(5), 0, 0, 0);
+        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        rpLp.setMargins(dp(6), 0, 0, 0);
         nameRow.addView(btnRestorePresets, rpLp);
 
-        content.addView(nameRow);
+        editorCard.addView(nameRow);
 
         final Runnable applyLiveMenuColors = () -> {
             int pBg = parseHexColorSafe(curBg[0], Color.TRANSPARENT);
@@ -19568,18 +19715,18 @@ JSONArray tbArr = new JSONArray();
             }
         };
 
-        addColorWithCubeRow(content, "Background (Pozadina)", curBg, applyLiveMenuColors);
-        addColorWithCubeRow(content, "Cards / Bars (Kartice)", curCard, applyLiveMenuColors);
-        addColorWithCubeRow(content, "Text (Tekst)", curText, applyLiveMenuColors);
-        addColorWithCubeRow(content, "Links / Accent (Naglasak)", curAccent, applyLiveMenuColors);
-        addColorWithCubeRow(content, "Buttons (Gumbi)", curBtn, applyLiveMenuColors);
+        addColorWithCubeRow(editorCard, "Background", curBg, applyLiveMenuColors);
+        addColorWithCubeRow(editorCard, "Cards & Surfaces", curCard, applyLiveMenuColors);
+        addColorWithCubeRow(editorCard, "Primary Text", curText, applyLiveMenuColors);
+        addColorWithCubeRow(editorCard, "Accent & Links", curAccent, applyLiveMenuColors);
+        addColorWithCubeRow(editorCard, "Buttons & Borders", curBtn, applyLiveMenuColors);
 
-        // Preset Action Row: [ Delete ] [ Save Preset ] [ ✓ Apply ]
         LinearLayout presetBtns = new LinearLayout(this);
         presetBtns.setOrientation(LinearLayout.HORIZONTAL);
-        presetBtns.setPadding(0, dp(4), 0, dp(8));
+        presetBtns.setPadding(0, dp(8), 0, 0);
 
-        Button btnDelPreset = makePillActionButton("Delete", cDanger(), Color.WHITE);
+        Button btnDelPreset = makePillActionButton("Delete", cSurfaceAlt(), cDanger());
+        btnDelPreset.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 12));
         btnDelPreset.setOnClickListener(v -> {
             String delNm = editingSchemeName[0];
             deleteCustomStylerScheme(true, editingSchemeId[0]);
@@ -19597,7 +19744,7 @@ JSONArray tbArr = new JSONArray();
                 editingSchemeId[0] = "custom_" + System.currentTimeMillis();
                 editingSchemeName[0] = "Custom";
             }
-            Toast.makeText(this, "Obrisan preset: " + delNm, Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Deleted preset: " + delNm, Toast.LENGTH_SHORT).show();
             onRefresh.run();
         });
         LinearLayout.LayoutParams dpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
@@ -19605,6 +19752,7 @@ JSONArray tbArr = new JSONArray();
         presetBtns.addView(btnDelPreset, dpLp);
 
         Button btnSavePreset = makePillActionButton("Save Preset", cSurfaceAlt(), cText());
+        btnSavePreset.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 12));
         btnSavePreset.setOnClickListener(v -> {
             String nm = TextUtils.isEmpty(editingSchemeName[0]) ? "Custom Preset" : editingSchemeName[0];
             JSONArray listArr = getStylerSchemes(true);
@@ -19637,21 +19785,28 @@ JSONArray tbArr = new JSONArray();
             }
             saveStylerSchemes(true, nextArr);
             applyBrowserUiColors(editingSchemeId[0], curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
-            Toast.makeText(this, "✓ Spremljen preset: " + nm, Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Saved preset: " + nm, Toast.LENGTH_SHORT).show();
             onRefresh.run();
         });
         LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
         spLp.setMargins(0, 0, dp(6), 0);
         presetBtns.addView(btnSavePreset, spLp);
 
-        Button btnApplyColors = makePillActionButton("✓ Primijeni boje", cMint(), Color.BLACK);
+        Button btnApplyColors = makePillActionButton("Apply Colors", cMint(), Color.BLACK);
+        btnApplyColors.setBackground(cardBg(cMint(), cMint(), 0, 12));
         btnApplyColors.setOnClickListener(v -> {
             applyLiveMenuColors.run();
-            Toast.makeText(this, "✓ Boje primijenjene", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Colors applied", Toast.LENGTH_SHORT).show();
             onRefresh.run();
         });
         presetBtns.addView(btnApplyColors, new LinearLayout.LayoutParams(0, dp(36), 1f));
-        content.addView(presetBtns);
+        editorCard.addView(presetBtns);
+
+        LinearLayout.LayoutParams ecLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        ecLp.setMargins(0, dp(8), 0, dp(4));
+        content.addView(editorCard, ecLp);
 
         addMinimalSectionLabel(content, "TOP ICON GRID");
     }
@@ -19668,39 +19823,50 @@ JSONArray tbArr = new JSONArray();
         final String initialHost = tab != null ? getEffectiveHostForTab(tab) : "";
         final boolean hasInitialHost = !TextUtils.isEmpty(initialHost);
 
-        final LinearLayout sheet = new LinearLayout(this);
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setBackgroundColor(cSurface());
-        sheet.setPadding(dp(14), dp(12), dp(14), dp(12));
-        sheet.setLayoutParams(new ViewGroup.LayoutParams(
+        LinearLayout outerBackdrop = new LinearLayout(this);
+        outerBackdrop.setOrientation(LinearLayout.VERTICAL);
+        outerBackdrop.setBackgroundColor(Color.argb(170, 0, 0, 0));
+        outerBackdrop.setPadding(0, dp(8), 0, 0);
+        outerBackdrop.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        final AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_NoTitleBar).setView(sheet).create();
+        final LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setBackground(sheetRootBg(cBg(), cBorder()));
+        sheet.setPadding(dp(14), 0, dp(14), dp(12));
+        outerBackdrop.addView(sheet, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        final AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_NoTitleBar).setView(outerBackdrop).create();
+
+        sheet.addView(makeDragHandleBar());
 
         // Top Header
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(0, 0, 0, dp(8));
+        topBar.setPadding(dp(2), dp(4), dp(0), dp(10));
 
         final TextView title = new TextView(this);
         title.setText("✦ Styler");
         title.setTextColor(cText());
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
         topBar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final TextView btnCloseX = makeBarButton("✕", 14f, cText());
-        btnCloseX.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
+        btnCloseX.setBackground(cardBg(cSurface(), cBorder(), 1, 10));
         btnCloseX.setOnClickListener(v -> closeSubDialogToMenuIfNeeded(dialog));
-        topBar.addView(btnCloseX, new LinearLayout.LayoutParams(dp(32), dp(30)));
+        topBar.addView(btnCloseX, new LinearLayout.LayoutParams(dp(34), dp(32)));
         sheet.addView(topBar);
 
-        // 3 Mode Switcher Tabs: [ Site CSS ] | [ Browser UI ] | [ RSS Feed ]
-        LinearLayout modeRow = new LinearLayout(this);
-        modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        modeRow.setPadding(0, 0, 0, dp(8));
+        // Segmented Control Tab Track: [ Site CSS | Browser UI | RSS Feed ]
+        final LinearLayout modeTrack = new LinearLayout(this);
+        modeTrack.setOrientation(LinearLayout.HORIZONTAL);
+        modeTrack.setPadding(dp(4), dp(4), dp(4), dp(4));
+        modeTrack.setBackground(cardBg(cSurface(), cBorder(), 1, 14));
 
         final TextView tabSiteBtn = makeBarButton("Site CSS" + (hasInitialHost ? (" (" + initialHost + ")") : ""), 11.5f, cText());
         tabSiteBtn.setSingleLine(true);
@@ -19717,16 +19883,16 @@ JSONArray tbArr = new JSONArray();
         tabRssBtn.setEllipsize(TextUtils.TruncateAt.END);
         tabRssBtn.setFocusable(false);
 
-        LinearLayout.LayoutParams m1Lp = new LinearLayout.LayoutParams(0, dp(36), 1.15f);
-        m1Lp.setMargins(0, 0, dp(4), 0);
-        modeRow.addView(tabSiteBtn, m1Lp);
+        LinearLayout.LayoutParams m1Lp = new LinearLayout.LayoutParams(0, dp(34), 1.15f);
+        m1Lp.setMargins(0, 0, dp(3), 0);
+        modeTrack.addView(tabSiteBtn, m1Lp);
 
-        LinearLayout.LayoutParams m2Lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
-        m2Lp.setMargins(0, 0, dp(4), 0);
-        modeRow.addView(tabBrowserBtn, m2Lp);
+        LinearLayout.LayoutParams m2Lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        m2Lp.setMargins(0, 0, dp(3), 0);
+        modeTrack.addView(tabBrowserBtn, m2Lp);
 
-        modeRow.addView(tabRssBtn, new LinearLayout.LayoutParams(0, dp(36), 0.95f));
-        sheet.addView(modeRow);
+        modeTrack.addView(tabRssBtn, new LinearLayout.LayoutParams(0, dp(34), 0.95f));
+        sheet.addView(modeTrack, marginBottom(dp(10)));
 
         // activeMode: 0 = Site CSS, 1 = Browser UI, 2 = RSS Feed
         final int[] activeMode = { initialMode };
@@ -19805,40 +19971,43 @@ JSONArray tbArr = new JSONArray();
         };
         loadModeInitialState.run();
 
-        // REAL-TIME MINI VISUAL PREVIEW CARD
+        // Compact Live Preview Card with integrated Original CSS chip
         final LinearLayout previewFrame = new LinearLayout(this);
         previewFrame.setOrientation(LinearLayout.VERTICAL);
-        previewFrame.setPadding(dp(10), dp(8), dp(10), dp(8));
+        previewFrame.setPadding(dp(10), dp(10), dp(10), dp(10));
 
         final LinearLayout previewHeader = new LinearLayout(this);
         previewHeader.setOrientation(LinearLayout.HORIZONTAL);
         previewHeader.setGravity(Gravity.CENTER_VERTICAL);
-        previewHeader.setPadding(dp(8), dp(5), dp(8), dp(5));
+        previewHeader.setPadding(dp(10), dp(6), dp(8), dp(6));
 
         final TextView previewHostTxt = new TextView(this);
-        previewHostTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        previewHostTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         previewHostTxt.setTypeface(Typeface.DEFAULT_BOLD);
+        previewHostTxt.setSingleLine(true);
+        previewHostTxt.setEllipsize(TextUtils.TruncateAt.END);
         previewHeader.addView(previewHostTxt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final TextView previewBadgeTxt = new TextView(this);
         previewBadgeTxt.setText("LIVE PREVIEW");
-        previewBadgeTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+        previewBadgeTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
         previewBadgeTxt.setTypeface(Typeface.DEFAULT_BOLD);
+        previewBadgeTxt.setPadding(dp(8), dp(3), dp(8), dp(3));
         previewHeader.addView(previewBadgeTxt);
-        previewFrame.addView(previewHeader, marginBottom(dp(6)));
+        previewFrame.addView(previewHeader, marginBottom(dp(8)));
 
         final LinearLayout previewCard = new LinearLayout(this);
         previewCard.setOrientation(LinearLayout.VERTICAL);
-        previewCard.setPadding(dp(10), dp(8), dp(10), dp(8));
+        previewCard.setPadding(dp(12), dp(10), dp(12), dp(10));
 
         final TextView previewTitle = new TextView(this);
-        previewTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        previewTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         previewTitle.setTypeface(Typeface.DEFAULT_BOLD);
         previewCard.addView(previewTitle);
 
         final TextView previewBody = new TextView(this);
-        previewBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        previewBody.setPadding(0, dp(2), 0, dp(6));
+        previewBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        previewBody.setPadding(0, dp(3), 0, dp(8));
         previewCard.addView(previewBody);
 
         LinearLayout previewActions = new LinearLayout(this);
@@ -19860,49 +20029,6 @@ JSONArray tbArr = new JSONArray();
         previewFrame.addView(previewCard);
         sheet.addView(previewFrame, marginBottom(dp(8)));
 
-        final Runnable updateMiniVisual = () -> {
-            int bgC = parseHexColorSafe(curBg[0], Color.parseColor("#16181c"));
-            int cardC = parseHexColorSafe(curCard[0], Color.parseColor("#1f2228"));
-            int textC = parseHexColorSafe(curText[0], Color.parseColor("#d4d8dc"));
-            int accC = parseHexColorSafe(curAccent[0], Color.parseColor("#34d399"));
-            int btnC = parseHexColorSafe(curBtn[0], Color.parseColor("#282c34"));
-            int bdrC = blendColors(btnC, textC, 0.22f);
-
-            previewFrame.setBackground(pillBg(bgC, bdrC, 1, 14));
-            previewHeader.setBackground(pillBg(cardC, bdrC, 1, 9));
-            previewCard.setBackground(pillBg(cardC, bdrC, 1, 10));
-            previewBtn.setBackground(pillBg(btnC, accC, 1, 9));
-
-            if (activeMode[0] == 1) {
-                previewHostTxt.setText("Browser UI  •  " + editingSchemeName[0]);
-                previewTitle.setText("Address Bar, Menus & Tabs");
-                previewBody.setText("Preview of browser background, cards, text & active accents.");
-                previewLink.setText("🛡 Active Shield");
-                previewBtn.setText("URL Bar Pill");
-            } else if (activeMode[0] == 2) {
-                previewHostTxt.setText("📰 VIJESTI (Home RSS)  •  " + editingSchemeName[0]);
-                previewTitle.setText("Naslov članka u RSS feedu na Home stranici");
-                previewBody.setText("Vizualni pregled pozadine kartica, izvora, naslova i gumbi.");
-                previewLink.setText("Index.hr  •  12 min");
-                previewBtn.setText("+ Izvori");
-            } else {
-                String dLabel = TextUtils.isEmpty(targetDomain[0]) ? "select-domain.com" : targetDomain[0];
-                previewHostTxt.setText("🔒 " + dLabel + "  •  " + editingSchemeName[0]);
-                previewTitle.setText("Article Headline & Page Layout");
-                previewBody.setText("Live preview of background, cards, typography & buttons.");
-                previewLink.setText("Read more →");
-                previewBtn.setText("Action Button");
-            }
-            previewHostTxt.setTextColor(textC);
-            previewBadgeTxt.setTextColor(accC);
-            previewTitle.setTextColor(textC);
-            previewBody.setTextColor(blendColors(textC, cardC, 0.25f));
-            int sysC = parseHexColorSafe(curSys[0], Color.parseColor("#38bdf8"));
-            previewLink.setTextColor(accC);
-            previewBtn.setTextColor(activeMode[0] == 1 ? sysC : textC);
-            previewBtn.setBackground(pillBg(btnC, activeMode[0] == 1 ? sysC : accC, 1, 9));
-        };
-
         final ScrollView scroll = new ScrollView(this);
         final LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -19912,209 +20038,49 @@ JSONArray tbArr = new JSONArray();
         final boolean[] suppressWatchers = { false };
         final Runnable[] rebuildContent = new Runnable[1];
 
-        rebuildContent[0] = () -> {
-            final int savedScrollY = scroll.getScrollY();
-            sheet.setBackgroundColor(cSurface());
-            title.setTextColor(cText());
-            btnCloseX.setTextColor(cText());
-            btnCloseX.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
+        final Runnable updateMiniVisual = () -> {
+            int bgC = parseHexColorSafe(curBg[0], Color.parseColor("#16181c"));
+            int cardC = parseHexColorSafe(curCard[0], Color.parseColor("#1f2228"));
+            int textC = parseHexColorSafe(curText[0], Color.parseColor("#d4d8dc"));
+            int accC = parseHexColorSafe(curAccent[0], Color.parseColor("#34d399"));
+            int btnC = parseHexColorSafe(curBtn[0], Color.parseColor("#282c34"));
+            int bdrC = blendColors(btnC, textC, 0.22f);
 
-            tabSiteBtn.setText("Site CSS" + (!TextUtils.isEmpty(targetDomain[0]) ? (" (" + targetDomain[0] + ")") : ""));
-            tabSiteBtn.setTextColor(activeMode[0] == 0 ? cMint() : cMuted());
-            tabSiteBtn.setBackground(pillBg(cSurfaceAlt(), activeMode[0] == 0 ? cMint() : cBorder(), 1, 10));
+            previewFrame.setBackground(cardBg(bgC, bdrC, 1, 16));
+            previewHeader.setBackground(cardBg(cardC, bdrC, 1, 10));
+            previewCard.setBackground(cardBg(cardC, bdrC, 1, 12));
 
-            tabBrowserBtn.setTextColor(activeMode[0] == 1 ? cMint() : cMuted());
-            tabBrowserBtn.setBackground(pillBg(cSurfaceAlt(), activeMode[0] == 1 ? cMint() : cBorder(), 1, 10));
-
-            tabRssBtn.setTextColor(activeMode[0] == 2 ? cMint() : cMuted());
-            tabRssBtn.setBackground(pillBg(cSurfaceAlt(), activeMode[0] == 2 ? cMint() : cBorder(), 1, 10));
-
-            previewFrame.setVisibility(View.VISIBLE);
-            updateMiniVisual.run();
-            content.removeAllViews();
-
-            if (activeMode[0] == 0) {
-                LinearLayout domRow = new LinearLayout(this);
-                domRow.setOrientation(LinearLayout.HORIZONTAL);
-                domRow.setGravity(Gravity.CENTER_VERTICAL);
-                final EditText etDom = styledDialogInput("Target domain (e.g. index.hr)", targetDomain[0], false);
-                etDom.addTextChangedListener(new TextWatcher() {
-                    @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-                    @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-                    @Override public void afterTextChanged(Editable s) {
-                        targetDomain[0] = s != null ? s.toString().trim().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "") : "";
-                        updateMiniVisual.run();
-                    }
-                });
-                domRow.addView(etDom, new LinearLayout.LayoutParams(0, dp(38), 1f));
-                content.addView(domRow, marginBottom(dp(8)));
-            }
-
-            // Section 1: Color Schemes Grid (all existing & custom schemes can be applied, edited, renamed, or deleted!)
-            String secTitle = (activeMode[0] == 1) ? "BROWSER COLOR SCHEMES"
-                    : ((activeMode[0] == 2) ? "RSS FEED COLOR SCHEMES" : "SITE COLOR SCHEMES");
-            addMinimalSectionLabel(content, secTitle);
-
-            final JSONArray schemes = getStylerSchemesForMode(activeMode[0]);
-            int cols = 3;
-            for (int rStart = 0; rStart < schemes.length(); rStart += cols) {
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setPadding(0, dp(3), 0, dp(3));
-                for (int c = 0; c < cols; c++) {
-                    int idx = rStart + c;
-                    if (idx >= schemes.length()) {
-                        View sp = new View(this);
-                        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, dp(1), 1f);
-                        sLp.setMargins(dp(3), 0, dp(3), 0);
-                        row.addView(sp, sLp);
-                        continue;
-                    }
-                    final JSONObject sc = schemes.optJSONObject(idx);
-                    if (sc == null) continue;
-                    final String scId = sc.optString("id", "");
-                    final String scName = sc.optString("name", "Scheme");
-                    final String sBg = sc.optString("bg", "#16181c");
-                    final String sCard = sc.optString("card", "#1f2228");
-                    final String sText = sc.optString("text", "#d4d8dc");
-                    final String sAcc = sc.optString("accent", "#34d399");
-                    final String sBtn = sc.optString("btn", "#282c34");
-                    boolean isSel = scId.equals(editingSchemeId[0]);
-
-                    LinearLayout tile = new LinearLayout(this);
-                    tile.setOrientation(LinearLayout.VERTICAL);
-                    tile.setGravity(Gravity.CENTER_HORIZONTAL);
-                    tile.setPadding(dp(5), dp(6), dp(5), dp(6));
-                    tile.setBackground(pillBg(cBg(), isSel ? cMint() : cBorder(), 1, 12));
-                    tile.setClickable(true);
-                    tile.setFocusable(true);
-
-                    LinearLayout cardTop = new LinearLayout(this);
-                    cardTop.setOrientation(LinearLayout.HORIZONTAL);
-                    cardTop.setGravity(Gravity.CENTER_VERTICAL);
-
-                    TextView btnEditSc = makeBarButton("✎", 10f, cMint());
-                    btnEditSc.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
-                    btnEditSc.setOnClickListener(v -> {
-                        editingSchemeId[0] = scId;
-                        editingSchemeName[0] = scName;
-                        curBg[0] = sBg;
-                        curCard[0] = sCard;
-                        curText[0] = sText;
-                        curAccent[0] = sAcc;
-                        curBtn[0] = sBtn;
-                        if (activeMode[0] == 2) {
-                            curRawCss[0] = buildRssCssFromColors(sBg, sCard, sText, sAcc, sBtn);
-                        }
-                        Toast.makeText(this, "Uređivanje sheme: " + scName, Toast.LENGTH_SHORT).show();
-                        rebuildContent[0].run();
-                    });
-                    cardTop.addView(btnEditSc, new LinearLayout.LayoutParams(dp(20), dp(20)));
-
-                    LinearLayout swatchHolder = new LinearLayout(this);
-                    swatchHolder.setGravity(Gravity.CENTER);
-                    View swatch = makeSplitSwatchView(
-                            parseHexColorSafe(sBg, Color.BLACK),
-                            parseHexColorSafe(sCard, Color.DKGRAY),
-                            parseHexColorSafe(sAcc, cMint()),
-                            isSel
-                    );
-                    swatchHolder.addView(swatch, new LinearLayout.LayoutParams(dp(38), dp(30)));
-                    cardTop.addView(swatchHolder, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                    TextView btnDelSc = makeBarButton("×", 12f, cDanger());
-                    btnDelSc.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
-                    btnDelSc.setOnClickListener(v -> {
-                        JSONArray curList = getStylerSchemesForMode(activeMode[0]);
-                        JSONArray nextList = new JSONArray();
-                        for (int k = 0; k < curList.length(); k++) {
-                            JSONObject item = curList.optJSONObject(k);
-                            if (item != null && !scId.equals(item.optString("id"))) nextList.put(item);
-                        }
-                        saveStylerSchemesForMode(activeMode[0], nextList);
-                        if (scId.equals(editingSchemeId[0])) {
-                            if (nextList.length() > 0 && nextList.optJSONObject(0) != null) {
-                                JSONObject first = nextList.optJSONObject(0);
-                                editingSchemeId[0] = first.optString("id", "custom");
-                                editingSchemeName[0] = first.optString("name", "Custom");
-                                curBg[0] = first.optString("bg", "#16181c");
-                                curCard[0] = first.optString("card", "#1f2228");
-                                curText[0] = first.optString("text", "#d4d8dc");
-                                curAccent[0] = first.optString("accent", "#34d399");
-                                curBtn[0] = first.optString("btn", "#282c34");
-                            } else {
-                                editingSchemeId[0] = "custom_" + System.currentTimeMillis();
-                                editingSchemeName[0] = "Custom";
-                            }
-                        }
-                        Toast.makeText(this, "Obrisana shema: " + scName, Toast.LENGTH_SHORT).show();
-                        rebuildContent[0].run();
-                    });
-                    cardTop.addView(btnDelSc, new LinearLayout.LayoutParams(dp(20), dp(20)));
-                    tile.addView(cardTop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-                    TextView tvNm = new TextView(this);
-                    tvNm.setText(scName);
-                    tvNm.setTextColor(isSel ? cMint() : cText());
-                    tvNm.setTypeface(isSel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-                    tvNm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-                    tvNm.setGravity(Gravity.CENTER);
-                    tvNm.setSingleLine(true);
-                    tvNm.setEllipsize(TextUtils.TruncateAt.END);
-                    tvNm.setPadding(0, dp(4), 0, 0);
-                    tile.addView(tvNm, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-                    tile.setOnClickListener(v -> {
-                        editingSchemeId[0] = scId;
-                        editingSchemeName[0] = scName;
-                        curBg[0] = sBg;
-                        curCard[0] = sCard;
-                        curText[0] = sText;
-                        curAccent[0] = sAcc;
-                        curBtn[0] = sBtn;
-
-                        if (activeMode[0] == 1) {
-                            applyBrowserUiColors(scId, sBg, sCard, sText, sAcc, sBtn);
-                            Toast.makeText(this, "✓ Browser theme: " + scName, Toast.LENGTH_SHORT).show();
-                        } else if (activeMode[0] == 2) {
-                            curRawCss[0] = buildRssCssFromColors(sBg, sCard, sText, sAcc, sBtn);
-                            prefs.edit()
-                                    .putString("rss_styler_scheme_id", scId)
-                                    .putString("rss_styler_scheme_name", scName)
-                                    .putString("rss_styler_bg", sBg)
-                                    .putString("rss_styler_card", sCard)
-                                    .putString("rss_styler_text", sText)
-                                    .putString("rss_styler_accent", sAcc)
-                                    .putString("rss_styler_btn", sBtn)
-                                    .apply();
-                            saveHomeNewsCustomCss(curRawCss[0]);
-                            Toast.makeText(this, "✓ RSS shema primijenjena: " + scName, Toast.LENGTH_SHORT).show();
-                        } else if (!TextUtils.isEmpty(targetDomain[0])) {
-                            String freshCss = buildSiteCssFromColors(sBg, sCard, sText, sAcc, sBtn);
-                            curRawCss[0] = freshCss;
-                            prefs.edit().putString("styler_selected_scheme_" + normHostKey(targetDomain[0]), scId).commit();
-                            upsertDomainStylerEntry(targetDomain[0], scId, scName, sBg, sCard, sText, sAcc, sBtn, freshCss, true);
-                            Toast.makeText(this, "✓ Applied \"" + scName + "\" to " + targetDomain[0], Toast.LENGTH_SHORT).show();
-                        } else {
-                            Toast.makeText(this, "Unesi ciljanu domenu iznad", Toast.LENGTH_SHORT).show();
-                        }
-                        rebuildContent[0].run();
-                    });
-
-                    LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                    tLp.setMargins(dp(3), 0, dp(3), 0);
-                    row.addView(tile, tLp);
-                }
-                content.addView(row);
-            }
-
-            if (activeMode[0] == 0) {
-                LinearLayout origCssRow = new LinearLayout(this);
-                origCssRow.setOrientation(LinearLayout.HORIZONTAL);
-                origCssRow.setPadding(0, dp(4), 0, dp(6));
-
-                Button btnLoadOrigCss = makePillActionButton("🌐 Original CSS (Load from site)", cSurfaceAlt(), Color.parseColor("#38bdf8"));
-                btnLoadOrigCss.setOnClickListener(v -> {
+            if (activeMode[0] == 1) {
+                previewHostTxt.setText("● Browser UI  •  " + editingSchemeName[0]);
+                previewTitle.setText("Address Bar, Menus & Tabs");
+                previewBody.setText("Live preview of browser background, cards, text & active accents.");
+                previewLink.setText("⬡ Active Shield");
+                previewBtn.setText("URL Bar Pill");
+                previewBadgeTxt.setText("LIVE PREVIEW");
+                previewBadgeTxt.setBackground(null);
+                previewBadgeTxt.setOnClickListener(null);
+                previewBadgeTxt.setClickable(false);
+            } else if (activeMode[0] == 2) {
+                previewHostTxt.setText("▤ News Feed  •  " + editingSchemeName[0]);
+                previewTitle.setText("Headline in Home RSS News Feed");
+                previewBody.setText("Live preview of feed cards, sources, headlines & buttons.");
+                previewLink.setText("Index.hr  •  12 min");
+                previewBtn.setText("+ Sources");
+                previewBadgeTxt.setText("LIVE PREVIEW");
+                previewBadgeTxt.setBackground(null);
+                previewBadgeTxt.setOnClickListener(null);
+                previewBadgeTxt.setClickable(false);
+            } else {
+                String dLabel = TextUtils.isEmpty(targetDomain[0]) ? "select-domain.com" : targetDomain[0];
+                previewHostTxt.setText("● " + dLabel + "  •  " + editingSchemeName[0]);
+                previewTitle.setText("Article Headline & Page Layout");
+                previewBody.setText("Live preview of background, cards, typography & buttons.");
+                previewLink.setText("Read more →");
+                previewBtn.setText("Action Button");
+                previewBadgeTxt.setText("↻ Original CSS");
+                previewBadgeTxt.setBackground(cardBg(btnC, accC, 1, 8));
+                previewBadgeTxt.setClickable(true);
+                previewBadgeTxt.setOnClickListener(v -> {
                     if (tab == null || tab.webView == null || BUILTIN_HOME_URL.equals(tab.url)) {
                         Toast.makeText(this, "Open a website first to load its original CSS", Toast.LENGTH_SHORT).show();
                         return;
@@ -20132,25 +20098,183 @@ JSONArray tbArr = new JSONArray();
                             curAccent[0] = o.optString("accent", "#2563eb");
                             curBtn[0] = o.optString("btn", "#e5e7eb");
                             curRawCss[0] = o.optString("rawCss", "");
-                            Toast.makeText(this, "✓ Loaded Original CSS from " + (TextUtils.isEmpty(targetDomain[0]) ? "site" : targetDomain[0]), Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "Loaded original CSS from " + (TextUtils.isEmpty(targetDomain[0]) ? "site" : targetDomain[0]), Toast.LENGTH_SHORT).show();
                             rebuildContent[0].run();
                         } catch (Exception e) {
                             Toast.makeText(this, "Could not extract original CSS", Toast.LENGTH_SHORT).show();
                         }
                     });
                 });
-                origCssRow.addView(btnLoadOrigCss, new LinearLayout.LayoutParams(0, dp(38), 1f));
-                content.addView(origCssRow);
+            }
+            previewHostTxt.setTextColor(textC);
+            previewBadgeTxt.setTextColor(accC);
+            previewTitle.setTextColor(textC);
+            previewBody.setTextColor(blendColors(textC, cardC, 0.28f));
+            int sysC = parseHexColorSafe(curSys[0], Color.parseColor("#38bdf8"));
+            previewLink.setTextColor(accC);
+            previewBtn.setTextColor(activeMode[0] == 1 ? sysC : textC);
+            previewBtn.setBackground(cardBg(btnC, activeMode[0] == 1 ? sysC : accC, 1, 9));
+        };
+
+        rebuildContent[0] = () -> {
+            final int savedScrollY = scroll.getScrollY();
+            sheet.setBackground(sheetRootBg(cBg(), cBorder()));
+            title.setTextColor(cText());
+            btnCloseX.setTextColor(cText());
+            btnCloseX.setBackground(cardBg(cSurface(), cBorder(), 1, 10));
+            modeTrack.setBackground(cardBg(cSurface(), cBorder(), 1, 14));
+
+            tabSiteBtn.setText("Site CSS" + (!TextUtils.isEmpty(targetDomain[0]) ? (" (" + targetDomain[0] + ")") : ""));
+            tabSiteBtn.setTextColor(activeMode[0] == 0 ? cMint() : cMuted());
+            tabSiteBtn.setTypeface(activeMode[0] == 0 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tabSiteBtn.setBackground(activeMode[0] == 0 ? cardBg(cSurfaceAlt(), cMint(), 1, 10) : null);
+
+            tabBrowserBtn.setTextColor(activeMode[0] == 1 ? cMint() : cMuted());
+            tabBrowserBtn.setTypeface(activeMode[0] == 1 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tabBrowserBtn.setBackground(activeMode[0] == 1 ? cardBg(cSurfaceAlt(), cMint(), 1, 10) : null);
+
+            tabRssBtn.setTextColor(activeMode[0] == 2 ? cMint() : cMuted());
+            tabRssBtn.setTypeface(activeMode[0] == 2 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tabRssBtn.setBackground(activeMode[0] == 2 ? cardBg(cSurfaceAlt(), cMint(), 1, 10) : null);
+
+            previewFrame.setVisibility(View.VISIBLE);
+            updateMiniVisual.run();
+            content.removeAllViews();
+
+            if (activeMode[0] == 0) {
+                LinearLayout domRow = new LinearLayout(this);
+                domRow.setOrientation(LinearLayout.HORIZONTAL);
+                domRow.setGravity(Gravity.CENTER_VERTICAL);
+                final EditText etDom = styledDialogInput("Target domain (e.g. index.hr)", targetDomain[0], false);
+                etDom.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
+                etDom.addTextChangedListener(new TextWatcher() {
+                    @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                    @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                    @Override public void afterTextChanged(Editable s) {
+                        targetDomain[0] = s != null ? s.toString().trim().toLowerCase(Locale.ROOT).replaceFirst("^www\.", "") : "";
+                        updateMiniVisual.run();
+                    }
+                });
+                domRow.addView(etDom, new LinearLayout.LayoutParams(0, dp(38), 1f));
+                content.addView(domRow, marginBottom(dp(4)));
             }
 
-            // Section 2: Edit Existing Scheme OR Create New Scheme
-            addMinimalSectionLabel(content, "UREDI POSTOJEĆU ILI DODAJ NOVU SHEMU");
+            // Section 1: Clean Color Schemes Grid (3 columns, zero clutter)
+            String secTitle = (activeMode[0] == 1) ? "BROWSER COLOR SCHEMES"
+                    : ((activeMode[0] == 2) ? "RSS FEED COLOR SCHEMES" : "SITE COLOR SCHEMES");
+            addMinimalSectionLabel(content, secTitle);
+
+            final JSONArray schemes = getStylerSchemesForMode(activeMode[0]);
+            int cols = 3;
+            for (int rStart = 0; rStart < schemes.length(); rStart += cols) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setPadding(0, dp(3), 0, dp(3));
+                for (int c = 0; c < cols; c++) {
+                    int idx = rStart + c;
+                    if (idx >= schemes.length()) {
+                        View sp = new View(this);
+                        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, dp(1), 1f);
+                        sLp.setMargins(dp(4), 0, dp(4), 0);
+                        row.addView(sp, sLp);
+                        continue;
+                    }
+                    final JSONObject sc = schemes.optJSONObject(idx);
+                    if (sc == null) continue;
+                    final String scId = sc.optString("id", "");
+                    final String scName = sc.optString("name", "Scheme");
+                    final String sBg = sc.optString("bg", "#16181c");
+                    final String sCard = sc.optString("card", "#1f2228");
+                    final String sText = sc.optString("text", "#d4d8dc");
+                    final String sAcc = sc.optString("accent", "#34d399");
+                    final String sBtn = sc.optString("btn", "#282c34");
+                    boolean isSel = scId.equals(editingSchemeId[0]);
+
+                    LinearLayout tile = new LinearLayout(this);
+                    tile.setOrientation(LinearLayout.VERTICAL);
+                    tile.setGravity(Gravity.CENTER_HORIZONTAL);
+                    tile.setPadding(dp(8), dp(10), dp(8), dp(9));
+                    tile.setBackground(cardBg(isSel ? cMintBg() : cSurface(), isSel ? cMint() : cBorder(), isSel ? 2 : 1, 14));
+                    tile.setClickable(true);
+                    tile.setFocusable(true);
+
+                    View swatch = makeSplitSwatchView(
+                            parseHexColorSafe(sBg, Color.BLACK),
+                            parseHexColorSafe(sCard, Color.DKGRAY),
+                            parseHexColorSafe(sAcc, cMint()),
+                            isSel
+                    );
+                    tile.addView(swatch, new LinearLayout.LayoutParams(dp(44), dp(32)));
+
+                    TextView tvNm = new TextView(this);
+                    tvNm.setText(scName);
+                    tvNm.setTextColor(isSel ? cMint() : cText());
+                    tvNm.setTypeface(isSel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                    tvNm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                    tvNm.setGravity(Gravity.CENTER);
+                    tvNm.setSingleLine(true);
+                    tvNm.setEllipsize(TextUtils.TruncateAt.END);
+                    tvNm.setPadding(0, dp(6), 0, 0);
+                    tile.addView(tvNm, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                    tile.setOnClickListener(v -> {
+                        editingSchemeId[0] = scId;
+                        editingSchemeName[0] = scName;
+                        curBg[0] = sBg;
+                        curCard[0] = sCard;
+                        curText[0] = sText;
+                        curAccent[0] = sAcc;
+                        curBtn[0] = sBtn;
+
+                        if (activeMode[0] == 1) {
+                            applyBrowserUiColors(scId, sBg, sCard, sText, sAcc, sBtn);
+                            Toast.makeText(this, "Browser theme: " + scName, Toast.LENGTH_SHORT).show();
+                        } else if (activeMode[0] == 2) {
+                            curRawCss[0] = buildRssCssFromColors(sBg, sCard, sText, sAcc, sBtn);
+                            prefs.edit()
+                                    .putString("rss_styler_scheme_id", scId)
+                                    .putString("rss_styler_scheme_name", scName)
+                                    .putString("rss_styler_bg", sBg)
+                                    .putString("rss_styler_card", sCard)
+                                    .putString("rss_styler_text", sText)
+                                    .putString("rss_styler_accent", sAcc)
+                                    .putString("rss_styler_btn", sBtn)
+                                    .apply();
+                            saveHomeNewsCustomCss(curRawCss[0]);
+                            Toast.makeText(this, "Applied RSS scheme: " + scName, Toast.LENGTH_SHORT).show();
+                        } else if (!TextUtils.isEmpty(targetDomain[0])) {
+                            String freshCss = buildSiteCssFromColors(sBg, sCard, sText, sAcc, sBtn);
+                            curRawCss[0] = freshCss;
+                            prefs.edit().putString("styler_selected_scheme_" + normHostKey(targetDomain[0]), scId).commit();
+                            upsertDomainStylerEntry(targetDomain[0], scId, scName, sBg, sCard, sText, sAcc, sBtn, freshCss, true);
+                            Toast.makeText(this, "Applied "" + scName + "" to " + targetDomain[0], Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(this, "Enter a target domain above", Toast.LENGTH_SHORT).show();
+                        }
+                        rebuildContent[0].run();
+                    });
+
+                    LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    tLp.setMargins(dp(4), 0, dp(4), 0);
+                    row.addView(tile, tLp);
+                }
+                content.addView(row);
+            }
+
+            // Section 2: Edit Selected Scheme OR Create New Scheme (inside a clean card)
+            addMinimalSectionLabel(content, "EDIT OR CREATE SCHEME");
+
+            LinearLayout editorCard = new LinearLayout(this);
+            editorCard.setOrientation(LinearLayout.VERTICAL);
+            editorCard.setPadding(dp(12), dp(12), dp(12), dp(12));
+            editorCard.setBackground(cardBg(cSurface(), cBorder(), 1, 16));
 
             LinearLayout nameRow = new LinearLayout(this);
             nameRow.setOrientation(LinearLayout.HORIZONTAL);
             nameRow.setGravity(Gravity.CENTER_VERTICAL);
 
-            final EditText etSchemeName = styledDialogInput("Naziv sheme", editingSchemeName[0], false);
+            final EditText etSchemeName = styledDialogInput("Scheme name", editingSchemeName[0], false);
+            etSchemeName.setBackground(cardBg(cBg(), cBorder(), 1, 10));
             etSchemeName.addTextChangedListener(new TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -20160,25 +20284,69 @@ JSONArray tbArr = new JSONArray();
                     updateMiniVisual.run();
                 }
             });
-            nameRow.addView(etSchemeName, new LinearLayout.LayoutParams(0, dp(38), 1f));
+            nameRow.addView(etSchemeName, new LinearLayout.LayoutParams(0, dp(36), 1f));
 
-            Button btnNewCustom = makePillActionButton("+ Nova", cSurfaceAlt(), cMint());
+            TextView btnNewCustom = makeBarButton("+ New", 11.5f, cMint());
+            btnNewCustom.setPadding(dp(10), dp(4), dp(10), dp(4));
+            btnNewCustom.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 10));
             btnNewCustom.setOnClickListener(v -> {
                 editingSchemeId[0] = "custom_" + System.currentTimeMillis();
-                editingSchemeName[0] = "Nova Shema";
+                editingSchemeName[0] = "New Scheme";
                 if (activeMode[0] == 2) {
                     curRawCss[0] = buildRssCssFromColors(curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
                 } else {
                     curRawCss[0] = "";
                 }
-                Toast.makeText(this, "Pripremljena nova shema — uredi boje i spremi", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "New scheme ready — edit colors and save", Toast.LENGTH_SHORT).show();
                 rebuildContent[0].run();
             });
-            LinearLayout.LayoutParams ncLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
-            ncLp.setMargins(dp(5), 0, 0, 0);
+            LinearLayout.LayoutParams ncLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+            ncLp.setMargins(dp(6), 0, 0, 0);
             nameRow.addView(btnNewCustom, ncLp);
 
-            Button btnRestoreDefaults = makePillActionButton("↺ Zadano", cSurfaceAlt(), cSecondary());
+            TextView btnDeleteCurrent = makeBarButton("✕", 13f, cDanger());
+            btnDeleteCurrent.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 10));
+            btnDeleteCurrent.setOnClickListener(v -> {
+                String delId = editingSchemeId[0];
+                String delName = editingSchemeName[0];
+                JSONArray curList = getStylerSchemesForMode(activeMode[0]);
+                JSONArray nextList = new JSONArray();
+                boolean removedAny = false;
+                for (int k = 0; k < curList.length(); k++) {
+                    JSONObject item = curList.optJSONObject(k);
+                    if (item != null && !delId.equals(item.optString("id"))) {
+                        nextList.put(item);
+                    } else if (item != null) {
+                        removedAny = true;
+                    }
+                }
+                if (!removedAny) {
+                    Toast.makeText(this, "Scheme is not saved yet", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                saveStylerSchemesForMode(activeMode[0], nextList);
+                if (nextList.length() > 0 && nextList.optJSONObject(0) != null) {
+                    JSONObject first = nextList.optJSONObject(0);
+                    editingSchemeId[0] = first.optString("id", "custom");
+                    editingSchemeName[0] = first.optString("name", "Custom");
+                    curBg[0] = first.optString("bg", "#16181c");
+                    curCard[0] = first.optString("card", "#1f2228");
+                    curText[0] = first.optString("text", "#d4d8dc");
+                    curAccent[0] = first.optString("accent", "#34d399");
+                    curBtn[0] = first.optString("btn", "#282c34");
+                } else {
+                    editingSchemeId[0] = "custom_" + System.currentTimeMillis();
+                    editingSchemeName[0] = "Custom";
+                }
+                Toast.makeText(this, "Deleted scheme: " + delName, Toast.LENGTH_SHORT).show();
+                rebuildContent[0].run();
+            });
+            LinearLayout.LayoutParams delCurLp = new LinearLayout.LayoutParams(dp(34), dp(36));
+            delCurLp.setMargins(dp(5), 0, 0, 0);
+            nameRow.addView(btnDeleteCurrent, delCurLp);
+
+            TextView btnRestoreDefaults = makeBarButton("↺", 14f, cSecondary());
+            btnRestoreDefaults.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 10));
             btnRestoreDefaults.setOnClickListener(v -> {
                 JSONArray defArr = buildDefaultColorSchemesArray();
                 saveStylerSchemesForMode(activeMode[0], defArr);
@@ -20186,14 +20354,14 @@ JSONArray tbArr = new JSONArray();
                     curRawCss[0] = DEFAULT_HOME_NEWS_CUSTOM_CSS;
                     saveHomeNewsCustomCss("");
                 }
-                Toast.makeText(this, "↺ Vraćene zadane sheme", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Default schemes restored", Toast.LENGTH_SHORT).show();
                 rebuildContent[0].run();
             });
-            LinearLayout.LayoutParams rdAllLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+            LinearLayout.LayoutParams rdAllLp = new LinearLayout.LayoutParams(dp(34), dp(36));
             rdAllLp.setMargins(dp(5), 0, 0, 0);
             nameRow.addView(btnRestoreDefaults, rdAllLp);
 
-            content.addView(nameRow, marginBottom(dp(8)));
+            editorCard.addView(nameRow, marginBottom(dp(10)));
 
             // 5 Color Inputs, each with its Live Color Preview Cube
             final Runnable onColorCubeChanged = () -> {
@@ -20202,46 +20370,23 @@ JSONArray tbArr = new JSONArray();
                     curRawCss[0] = buildRssCssFromColors(curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
                 }
             };
-            addColorWithCubeRow(content, "Background (Pozadina)", curBg, onColorCubeChanged);
-            addColorWithCubeRow(content, "Cards / Items (Kartice)", curCard, onColorCubeChanged);
-            addColorWithCubeRow(content, "Text (Tekst)", curText, onColorCubeChanged);
-            addColorWithCubeRow(content, "Links / Source (Naglasak)", curAccent, onColorCubeChanged);
-            addColorWithCubeRow(content, "Buttons / Borders (Gumbi)", curBtn, onColorCubeChanged);
+            addColorWithCubeRow(editorCard, "Background", curBg, onColorCubeChanged);
+            addColorWithCubeRow(editorCard, "Cards & Surfaces", curCard, onColorCubeChanged);
+            addColorWithCubeRow(editorCard, "Primary Text", curText, onColorCubeChanged);
+            addColorWithCubeRow(editorCard, "Accent & Links", curAccent, onColorCubeChanged);
+            addColorWithCubeRow(editorCard, "Buttons & Borders", curBtn, onColorCubeChanged);
             if (activeMode[0] == 1) {
-                addColorWithCubeRow(content, "System / Action Accent (Sistemska boja)", curSys, onColorCubeChanged);
-                addColorWithCubeRow(content, "Download Banner Text (Tekst 'Download...')", curDlText, onColorCubeChanged);
+                addColorWithCubeRow(editorCard, "System Accent", curSys, onColorCubeChanged);
+                addColorWithCubeRow(editorCard, "Download Text", curDlText, onColorCubeChanged);
             }
 
-            if (activeMode[0] == 0 || activeMode[0] == 2) {
-                String cssLabel = (activeMode[0] == 2)
-                        ? "RSS MANUAL CSS CODE (klase: #__hud_home_news_wrap, .hud-news-item, .hud-news-source, .hud-news-title)"
-                        : "ORIGINAL / CUSTOM CSS CODE (EDITABLE)";
-                addMinimalSectionLabel(content, cssLabel);
-                final EditText etRawCss = styledDialogInput("/* CSS pravila... */", curRawCss[0], false);
-                etRawCss.setSingleLine(false);
-                etRawCss.setMinLines(4);
-                etRawCss.setMaxLines(9);
-                etRawCss.setGravity(Gravity.TOP | Gravity.START);
-                etRawCss.setTypeface(Typeface.MONOSPACE);
-                etRawCss.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-                etRawCss.addTextChangedListener(new TextWatcher() {
-                    @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-                    @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-                    @Override public void afterTextChanged(Editable s) {
-                        if (suppressWatchers[0]) return;
-                        curRawCss[0] = s != null ? s.toString() : "";
-                    }
-                });
-                content.addView(etRawCss, marginBottom(dp(6)));
-            }
-
-            // Save Scheme (Update Existing or Save New) & Apply Buttons
+            // Save Scheme & Apply Buttons inside editorCard
             LinearLayout actionBtns = new LinearLayout(this);
             actionBtns.setOrientation(LinearLayout.HORIZONTAL);
-            actionBtns.setPadding(0, dp(6), 0, dp(8));
+            actionBtns.setPadding(0, dp(10), 0, 0);
 
-            Button btnSaveScheme = makePillActionButton("💾 Spremi shemu", cSurfaceAlt(), cText());
-            btnSaveScheme.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 14));
+            Button btnSaveScheme = makePillActionButton("Save Scheme", cSurfaceAlt(), cText());
+            btnSaveScheme.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 12));
             btnSaveScheme.setOnClickListener(v -> {
                 String nm = TextUtils.isEmpty(editingSchemeName[0]) ? "Custom Scheme" : editingSchemeName[0];
                 JSONArray listArr = getStylerSchemesForMode(activeMode[0]);
@@ -20302,16 +20447,17 @@ JSONArray tbArr = new JSONArray();
                 } else if (activeMode[0] == 2 && editingSchemeId[0].equals(prefs.getString("rss_styler_scheme_id", ""))) {
                     saveHomeNewsCustomCss(curRawCss[0]);
                 }
-                Toast.makeText(this, "✓ Spremljena shema: " + nm, Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Saved scheme: " + nm, Toast.LENGTH_SHORT).show();
                 rebuildContent[0].run();
             });
             LinearLayout.LayoutParams ssLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
             ssLp.setMargins(0, 0, dp(6), 0);
             actionBtns.addView(btnSaveScheme, ssLp);
 
-            String applyLbl = (activeMode[0] == 1) ? "✓ Apply Browser"
-                    : ((activeMode[0] == 2) ? "✓ Apply RSS CSS" : "✓ Apply Domain");
+            String applyLbl = (activeMode[0] == 1) ? "Apply Browser"
+                    : ((activeMode[0] == 2) ? "Apply RSS CSS" : "Apply Domain");
             Button btnApplyNow = makePillActionButton(applyLbl, cMint(), Color.BLACK);
+            btnApplyNow.setBackground(cardBg(cMint(), cMint(), 0, 12));
             btnApplyNow.setOnClickListener(v -> {
                 String nm = TextUtils.isEmpty(editingSchemeName[0]) ? "Custom" : editingSchemeName[0];
                 JSONArray listArr = getStylerSchemesForMode(activeMode[0]);
@@ -20342,7 +20488,7 @@ JSONArray tbArr = new JSONArray();
                             .putString("browser_ui_dl_text", toHexColor(browserDownloadTextColor))
                             .apply();
                     applyBrowserUiColors(editingSchemeId[0], curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
-                    Toast.makeText(this, "✓ Primijenjeno na Browser UI", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Applied to Browser UI", Toast.LENGTH_SHORT).show();
                 } else if (activeMode[0] == 2) {
                     prefs.edit()
                             .putString("rss_styler_scheme_id", editingSchemeId[0])
@@ -20354,10 +20500,10 @@ JSONArray tbArr = new JSONArray();
                             .putString("rss_styler_btn", curBtn[0])
                             .apply();
                     saveHomeNewsCustomCss(curRawCss[0]);
-                    Toast.makeText(this, "✓ Primijenjen RSS CSS na Home", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Applied RSS CSS to Home", Toast.LENGTH_SHORT).show();
                 } else {
                     if (TextUtils.isEmpty(targetDomain[0])) {
-                        Toast.makeText(this, "Unesi ciljanu domenu iznad", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Enter a target domain above", Toast.LENGTH_SHORT).show();
                         return;
                     }
                     String cssToApply = !TextUtils.isEmpty(curRawCss[0]) ? curRawCss[0]
@@ -20365,12 +20511,38 @@ JSONArray tbArr = new JSONArray();
                     curRawCss[0] = cssToApply;
                     prefs.edit().putString("styler_selected_scheme_" + normHostKey(targetDomain[0]), editingSchemeId[0]).commit();
                     upsertDomainStylerEntry(targetDomain[0], editingSchemeId[0], nm, curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0], cssToApply, true);
-                    Toast.makeText(this, "✓ Primijenjeno na " + targetDomain[0], Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Applied to " + targetDomain[0], Toast.LENGTH_SHORT).show();
                 }
                 rebuildContent[0].run();
             });
             actionBtns.addView(btnApplyNow, new LinearLayout.LayoutParams(0, dp(38), 1f));
-            content.addView(actionBtns);
+            editorCard.addView(actionBtns);
+
+            content.addView(editorCard, marginBottom(dp(8)));
+
+            if (activeMode[0] == 0 || activeMode[0] == 2) {
+                String cssLabel = (activeMode[0] == 2)
+                        ? "RSS CUSTOM CSS (selectors: #__hud_home_news_wrap, .hud-news-item, .hud-news-source, .hud-news-title)"
+                        : "CUSTOM CSS CODE (EDITABLE)";
+                addMinimalSectionLabel(content, cssLabel);
+                final EditText etRawCss = styledDialogInput("/* Custom CSS rules... */", curRawCss[0], false);
+                etRawCss.setBackground(cardBg(cSurface(), cBorder(), 1, 14));
+                etRawCss.setSingleLine(false);
+                etRawCss.setMinLines(4);
+                etRawCss.setMaxLines(9);
+                etRawCss.setGravity(Gravity.TOP | Gravity.START);
+                etRawCss.setTypeface(Typeface.MONOSPACE);
+                etRawCss.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                etRawCss.addTextChangedListener(new TextWatcher() {
+                    @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                    @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                    @Override public void afterTextChanged(Editable s) {
+                        if (suppressWatchers[0]) return;
+                        curRawCss[0] = s != null ? s.toString() : "";
+                    }
+                });
+                content.addView(etRawCss, marginBottom(dp(8)));
+            }
 
             if (activeMode[0] != 0) {
                 scroll.post(() -> scroll.scrollTo(0, savedScrollY));
@@ -20385,7 +20557,7 @@ JSONArray tbArr = new JSONArray();
                 emptySites.setText("No websites have custom CSS yet. Sites without a custom style follow the global Force Dark switch.");
                 emptySites.setTextColor(cMuted());
                 emptySites.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-                emptySites.setPadding(dp(2), dp(6), dp(2), dp(14));
+                emptySites.setPadding(dp(4), dp(4), dp(4), dp(14));
                 content.addView(emptySites);
             } else {
                 for (int i = modifiedSites.length() - 1; i >= 0; i--) {
@@ -20405,13 +20577,13 @@ JSONArray tbArr = new JSONArray();
                     LinearLayout sRow = new LinearLayout(this);
                     sRow.setOrientation(LinearLayout.HORIZONTAL);
                     sRow.setGravity(Gravity.CENTER_VERTICAL);
-                    sRow.setPadding(dp(10), dp(8), dp(8), dp(8));
-                    sRow.setBackground(pillBg(cBg(), cBorder(), 1, 11));
+                    sRow.setPadding(dp(12), dp(9), dp(8), dp(9));
+                    sRow.setBackground(cardBg(cSurface(), cBorder(), 1, 14));
 
                     View dot = new View(this);
-                    dot.setBackground(pillBg(parseHexColorSafe(dBg, cBg()), parseHexColorSafe(dAcc, cMint()), 1, 7));
-                    LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(18), dp(18));
-                    dotLp.setMargins(0, 0, dp(9), 0);
+                    dot.setBackground(cardBg(parseHexColorSafe(dBg, cBg()), parseHexColorSafe(dAcc, cMint()), 2, 8));
+                    LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(20), dp(20));
+                    dotLp.setMargins(0, 0, dp(10), 0);
                     sRow.addView(dot, dotLp);
 
                     LinearLayout sInfo = new LinearLayout(this);
@@ -20425,7 +20597,7 @@ JSONArray tbArr = new JSONArray();
                     tvDom.setSingleLine(true);
 
                     TextView tvSub = new TextView(this);
-                    tvSub.setText("Scheme: " + dName + (dEnabled ? " (ignores Force Dark)" : " (disabled)"));
+                    tvSub.setText("Scheme: " + dName + (dEnabled ? " • Active" : " • Disabled"));
                     tvSub.setTextColor(cMuted());
                     tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
                     tvSub.setSingleLine(true);
@@ -20440,11 +20612,12 @@ JSONArray tbArr = new JSONArray();
                     sw.setOnCheckedChangeListener((b, isChecked) -> {
                         upsertDomainStylerEntry(dHost, stObj.optString("schemeId", "custom"), dName, dBg, dCard, dText, dAcc, dBtn, dCss, isChecked);
                         tvDom.setTextColor(isChecked ? cMint() : cText());
-                        tvSub.setText("Scheme: " + dName + (isChecked ? " (ignores Force Dark)" : " (disabled)"));
+                        tvSub.setText("Scheme: " + dName + (isChecked ? " • Active" : " • Disabled"));
                     });
                     sRow.addView(sw);
 
-                    TextView delBtn = makeBarButton("×", 17f, cDanger());
+                    TextView delBtn = makeBarButton("✕", 13f, cDanger());
+                    delBtn.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
                     delBtn.setOnClickListener(v -> {
                         JSONArray nextArr = new JSONArray();
                         for (int k = 0; k < modifiedSites.length(); k++) {
@@ -20454,7 +20627,9 @@ JSONArray tbArr = new JSONArray();
                         refreshStylusOnMatchingTabs(dHost);
                         rebuildContent[0].run();
                     });
-                    sRow.addView(delBtn, new LinearLayout.LayoutParams(dp(30), dp(30)));
+                    LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+                    delLp.setMargins(dp(4), 0, 0, 0);
+                    sRow.addView(delBtn, delLp);
 
                     sRow.setOnClickListener(v -> {
                         activeMode[0] = 0;
@@ -20504,12 +20679,18 @@ JSONArray tbArr = new JSONArray();
         dialog.show();
         Window sw = dialog.getWindow();
         if (sw != null) {
-            sw.setBackgroundDrawable(new ColorDrawable(cSurface()));
+            sw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             sw.setGravity(Gravity.FILL);
             sw.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            sw.setStatusBarColor(cBg());
+            sw.setNavigationBarColor(cBg());
+            WindowInsetsControllerCompat swic = WindowCompat.getInsetsController(sw, sw.getDecorView());
+            if (swic != null) {
+                swic.setAppearanceLightStatusBars(!isDarkTheme);
+                swic.setAppearanceLightNavigationBars(!isDarkTheme);
+            }
         }
     }
-
     private interface StringCallback {
         void onString(String value);
     }
@@ -20793,7 +20974,7 @@ JSONArray tbArr = new JSONArray();
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(2), dp(3), dp(2), dp(3));
+        row.setPadding(0, dp(4), 0, dp(4));
 
         TextView tvLbl = new TextView(this);
         tvLbl.setText(label);
@@ -20802,31 +20983,32 @@ JSONArray tbArr = new JSONArray();
         row.addView(tvLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final EditText etHex = styledDialogInput("#16181c", hexHolder[0], false);
+        etHex.setBackground(cardBg(cBg(), cBorder(), 1, 10));
         etHex.setTypeface(Typeface.MONOSPACE);
-        etHex.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        etHex.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         etHex.setPadding(dp(10), dp(5), dp(10), dp(5));
-        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(dp(106), dp(34));
-        etLp.setMargins(dp(6), 0, dp(8), 0);
+        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(dp(98), dp(34));
+        etLp.setMargins(dp(6), 0, dp(6), 0);
         row.addView(etHex, etLp);
 
-        // Live color preview cube ("kockica") — tap to open interactive Color Mixer!
+        // Live color preview swatch — tap to open interactive Color Mixer
         final View colorCube = new View(this);
-        colorCube.setBackground(pillBg(parseHexColorSafe(hexHolder[0], cBg()), cBorder(), 1, 8));
+        colorCube.setBackground(cardBg(parseHexColorSafe(hexHolder[0], cBg()), cBorder(), 1, 10));
         colorCube.setClickable(true);
         colorCube.setFocusable(true);
         colorCube.setOnClickListener(v -> showColorMixerDialog(label, hexHolder[0], pickedHex -> {
             hexHolder[0] = pickedHex;
             etHex.setText(pickedHex);
-            colorCube.setBackground(pillBg(parseHexColorSafe(pickedHex, cBg()), cBorder(), 1, 8));
+            colorCube.setBackground(cardBg(parseHexColorSafe(pickedHex, cBg()), cBorder(), 1, 10));
             if (onColorChanged != null) onColorChanged.run();
         }));
         row.addView(colorCube, new LinearLayout.LayoutParams(dp(34), dp(34)));
 
-        TextView btnPickEye = makeBarButton("◩︎", 13f, cMint());
-        btnPickEye.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+        TextView btnPickEye = makeBarButton("◩︎", 13.5f, cMint());
+        btnPickEye.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 10));
         btnPickEye.setOnClickListener(v -> showColorPickerDialog(hexHolder[0]));
-        LinearLayout.LayoutParams peLp = new LinearLayout.LayoutParams(dp(30), dp(34));
-        peLp.setMargins(dp(4), 0, 0, 0);
+        LinearLayout.LayoutParams peLp = new LinearLayout.LayoutParams(dp(32), dp(34));
+        peLp.setMargins(dp(5), 0, 0, 0);
         row.addView(btnPickEye, peLp);
 
         etHex.addTextChangedListener(new TextWatcher() {
@@ -20837,13 +21019,13 @@ JSONArray tbArr = new JSONArray();
                 hexHolder[0] = val;
                 int parsed = parseHexColorSafe(val, Color.TRANSPARENT);
                 if (parsed != Color.TRANSPARENT || "#00000000".equalsIgnoreCase(val)) {
-                    colorCube.setBackground(pillBg(parsed, cBorder(), 1, 8));
+                    colorCube.setBackground(cardBg(parsed, cBorder(), 1, 10));
                 }
                 if (onColorChanged != null) onColorChanged.run();
             }
         });
 
-        parent.addView(row, marginBottom(dp(4)));
+        parent.addView(row, marginBottom(dp(2)));
     }
     // =========================================================================
     // COLOR VOICE TIMER NATIVE BRIDGE & FOREGROUND SERVICE SYNC
