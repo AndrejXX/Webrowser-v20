@@ -189,7 +189,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private static final List<String> DEFAULT_MENU_LIST_ORDER = Arrays.asList(
             "site_control", "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab",
-            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "global_default_fullscreen", "fs_gesture_cycle", "auto_refullscreen_exit", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
+            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
             "save_offline", "download_video", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "reader_mode", "tts_reader", "news_feed", "export_pdf", "blocked_elements", "darkened_elements", "add_speed_dial",
             "site_dark", "site_adblock", "site_embeds", "site_js", "site_autoplay", "site_autotrans", "offer_translate", "translate_settings", "site_clear_data",
             "ad_filters", "ad_whitelist", "bottom_bar_icons", "menu_folders", "home_page",
@@ -438,37 +438,17 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean autoClearHistoryOnExit = false;
     private String customHomeUrl = BUILTIN_HOME_URL;
     private boolean isFullScreenMode = false;
-    private boolean globalDefaultFullScreen = false;
-    // Full screen bottom-bar gesture modes: 0=Off, 1=Double Tap, 2=Long Press, 3=Swipe Up
-    private int fullScreenGestureMode = 0;
-    private boolean fullScreenPeekActive = false;
-    private boolean autoRefullscreenAfterExit = false;
-    private final Runnable autoRefullscreenRunnable = () -> {
-        if (!isFullScreenMode && autoRefullscreenAfterExit) {
-            isFullScreenMode = true;
-            applyFullScreenState();
-            updateBottomBarUi();
-            Toast.makeText(this, "Full Screen ON (auto)", Toast.LENGTH_SHORT).show();
-        }
-    };
-    private long lastBottomTapMs = 0L;
-    private float lastBottomTapX = 0f;
-    private float lastBottomTapY = 0f;
-    private float bottomGestureDownX = 0f;
-    private float bottomGestureDownY = 0f;
-    private long bottomGestureDownMs = 0L;
-    private boolean bottomLongPressTriggered = false;
-    private final Runnable fullScreenPeekHideRunnable = () -> {
-        fullScreenPeekActive = false;
-        syncBottomBarVisibility();
-    };
-    private final Runnable bottomLongPressRunnable = () -> {
-        if (!isFullScreenMode || fullScreenGestureMode != 2) return;
-        bottomLongPressTriggered = true;
-        triggerFullScreenPeek();
-    };
     private boolean isOneHandMode = false;
     private boolean autoHideBottomBar = false;
+    private final Runnable autoHideBarIdleRunnable = () -> {
+        if (autoHideBottomBar && !isFullScreenMode && !bottomBarAutoHidden) {
+            if (urlInput != null && urlInput.hasFocus()) return;
+            if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return;
+            BrowserTab cur = getCurrentTab();
+            if (cur != null && BUILTIN_HOME_URL.equals(cur.url)) return;
+            setBottomBarAutoHidden(true);
+        }
+    };
     private boolean edgeGesturesEnabled = true;
     private boolean pullDownOpensSettings = true;
     private boolean pullDownOpensRefresh = false;
@@ -858,9 +838,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         torrentWifiOnly = prefs.getBoolean("torrent_wifi_only", false);
         extSingleFileEnabled = prefs.getBoolean("ext_single_file_enabled", true);
         extStylusEnabled = prefs.getBoolean("ext_stylus_enabled", true);
-        globalDefaultFullScreen = prefs.getBoolean("global_default_fullscreen", false);
-        fullScreenGestureMode = Math.max(0, Math.min(3, prefs.getInt("fullscreen_gesture_mode", 0)));
-        autoRefullscreenAfterExit = prefs.getBoolean("auto_refullscreen_after_exit", false);
 
         registerBackupLaunchers();
         loadBuiltinAdblockList();
@@ -1390,14 +1367,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         fullScreenExitBtn = makeBarButton("⤢", 15, cText());
         fullScreenExitBtn.setAlpha(0.68f);
         fullScreenExitBtn.setVisibility(View.GONE);
-        fullScreenExitBtn.setOnClickListener(v -> {
-            boolean wasFull = isFullScreenMode;
-            toggleFullScreenMode();
-            if (wasFull && !isFullScreenMode && autoRefullscreenAfterExit) {
-                uiHandler.removeCallbacks(autoRefullscreenRunnable);
-                uiHandler.postDelayed(autoRefullscreenRunnable, 4000L);
-            }
-        });
+        fullScreenExitBtn.setOnClickListener(v -> toggleFullScreenMode());
         FrameLayout.LayoutParams fsLp = new FrameLayout.LayoutParams(dp(38), dp(38));
         fsLp.gravity = Gravity.BOTTOM | Gravity.END;
         fsLp.rightMargin = dp(12);
@@ -3075,7 +3045,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void applyFullScreenState() {
         Window window = getWindow();
         WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(window, window.getDecorView());
-        uiHandler.removeCallbacks(autoRefullscreenRunnable);
         if (isFullScreenMode) {
             if (wic != null) {
                 wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -3121,20 +3090,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     // AUTO-HIDE BOTTOM BAR ON SCROLL + SAFETY VISIBILITY SYNC
     // =========================================================================
     private void syncBottomBarVisibility() {
-        if (!isFullScreenMode) {
-            fullScreenPeekActive = false;
-            uiHandler.removeCallbacks(fullScreenPeekHideRunnable);
-        }
         boolean emptyBar = toolbarOrder.isEmpty();
         boolean noMenuAccess = !toolbarOrder.contains("menu") && !toolbarOrder.contains("tabs");
-        boolean peekShowing = isFullScreenMode && fullScreenPeekActive && !emptyBar;
-        boolean hideBar = (isFullScreenMode && !peekShowing) || emptyBar || bottomBarAutoHidden;
+        boolean hideBar = isFullScreenMode || emptyBar || bottomBarAutoHidden;
 
         if (bottomBar != null) bottomBar.setVisibility(hideBar ? View.GONE : View.VISIBLE);
         if (bottomDivider != null) bottomDivider.setVisibility(hideBar ? View.GONE : View.VISIBLE);
 
         if (fullScreenExitBtn != null) {
-            fullScreenExitBtn.setVisibility((isFullScreenMode && !peekShowing) ? View.VISIBLE : View.GONE);
+            fullScreenExitBtn.setVisibility(isFullScreenMode ? View.VISIBLE : View.GONE);
         }
         if (floatingMenuBtn != null) {
             boolean showFloat = !isFullScreenMode && (emptyBar || bottomBarAutoHidden || noMenuAccess);
@@ -3143,115 +3107,28 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
-    private String getFullScreenGestureLabel(int mode) {
-        switch (mode) {
-            case 1: return "Double Tap";
-            case 2: return "Long Press";
-            case 3: return "Swipe Up";
-            default: return "Off";
+    private void scheduleAutoHideBarIdleTimer() {
+        uiHandler.removeCallbacks(autoHideBarIdleRunnable);
+        if (autoHideBottomBar && !isFullScreenMode && !bottomBarAutoHidden) {
+            uiHandler.postDelayed(autoHideBarIdleRunnable, 3000L);
         }
     }
-
-    private void cycleFullScreenGestureMode() {
-        fullScreenGestureMode = (fullScreenGestureMode + 1) % 4;
-        prefs.edit().putInt("fullscreen_gesture_mode", fullScreenGestureMode).apply();
-        if (fullScreenGestureMode == 0) {
-            fullScreenPeekActive = false;
-            uiHandler.removeCallbacks(fullScreenPeekHideRunnable);
-            if (isFullScreenMode) syncBottomBarVisibility();
-        }
-        Toast.makeText(this, "Full Screen gesture: " + getFullScreenGestureLabel(fullScreenGestureMode), Toast.LENGTH_SHORT).show();
-    }
-
-    private void triggerFullScreenPeek() {
-        if (!isFullScreenMode || toolbarOrder.isEmpty()) return;
-        fullScreenPeekActive = true;
-        syncBottomBarVisibility();
-        resetFullScreenPeekTimer();
-    }
-
-    private void resetFullScreenPeekTimer() {
-        uiHandler.removeCallbacks(fullScreenPeekHideRunnable);
-        if (isFullScreenMode && fullScreenPeekActive) {
-            uiHandler.postDelayed(fullScreenPeekHideRunnable, 4000L);
-        }
-    }
-
-    @Override
-    public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (ev != null && isFullScreenMode && fullScreenGestureMode != 0) {
-            int action = ev.getActionMasked();
-            float x = ev.getRawX();
-            float y = ev.getRawY();
-            float screenH = getResources().getDisplayMetrics().heightPixels;
-            float zoneTop = screenH - dp(56);
-
-            if (fullScreenPeekActive) {
-                if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
-                    resetFullScreenPeekTimer();
-                }
-            } else if (y >= zoneTop) {
-                long now = System.currentTimeMillis();
-                if (fullScreenGestureMode == 1) {
-                    if (action == MotionEvent.ACTION_DOWN) {
-                        if (now - lastBottomTapMs <= 360L
-                                && Math.abs(x - lastBottomTapX) <= dp(48)
-                                && Math.abs(y - lastBottomTapY) <= dp(48)) {
-                            lastBottomTapMs = 0L;
-                            triggerFullScreenPeek();
-                        } else {
-                            lastBottomTapMs = now;
-                            lastBottomTapX = x;
-                            lastBottomTapY = y;
-                        }
-                    }
-                } else if (fullScreenGestureMode == 2) {
-                    if (action == MotionEvent.ACTION_DOWN) {
-                        bottomGestureDownX = x;
-                        bottomGestureDownY = y;
-                        bottomGestureDownMs = now;
-                        bottomLongPressTriggered = false;
-                        uiHandler.removeCallbacks(bottomLongPressRunnable);
-                        uiHandler.postDelayed(bottomLongPressRunnable, 480L);
-                    } else if (action == MotionEvent.ACTION_MOVE) {
-                        if (Math.hypot(x - bottomGestureDownX, y - bottomGestureDownY) > dp(16)) {
-                            uiHandler.removeCallbacks(bottomLongPressRunnable);
-                        }
-                    } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                        uiHandler.removeCallbacks(bottomLongPressRunnable);
-                        if (bottomLongPressTriggered) {
-                            bottomLongPressTriggered = false;
-                            return true;
-                        }
-                    }
-                } else if (fullScreenGestureMode == 3) {
-                    if (action == MotionEvent.ACTION_DOWN) {
-                        bottomGestureDownX = x;
-                        bottomGestureDownY = y;
-                        bottomGestureDownMs = now;
-                    } else if (action == MotionEvent.ACTION_UP) {
-                        float dyUp = bottomGestureDownY - y;
-                        long dt = now - bottomGestureDownMs;
-                        if (dyUp >= dp(28) && dt <= 600L) {
-                            triggerFullScreenPeek();
-                        }
-                    }
-                }
-            }
-        }
-        return super.dispatchTouchEvent(ev);
-    }
-
 
     private void setBottomBarAutoHidden(boolean hidden) {
         if (bottomBarAutoHidden == hidden) {
             syncBottomBarVisibility();
+            if (!hidden) scheduleAutoHideBarIdleTimer();
             return;
         }
         bottomBarAutoHidden = hidden;
         lastAutoHideToggleMs = System.currentTimeMillis();
         scrollAccumY = 0;
         syncBottomBarVisibility();
+        if (hidden) {
+            uiHandler.removeCallbacks(autoHideBarIdleRunnable);
+        } else {
+            scheduleAutoHideBarIdleTimer();
+        }
     }
 
     private void handleWebViewScroll(BrowserTab tab, int scrollY, int dy) {
@@ -3276,6 +3153,25 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         } else if (bottomBarAutoHidden && (scrollAccumY < -dp(18) || scrollY <= dp(8))) {
             setBottomBarAutoHidden(false);
         }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev != null && autoHideBottomBar && !isFullScreenMode && !bottomBarAutoHidden
+                && bottomBar != null && bottomBar.getVisibility() == View.VISIBLE) {
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
+                int[] loc = new int[2];
+                bottomBar.getLocationOnScreen(loc);
+                float rawX = ev.getRawX();
+                float rawY = ev.getRawY();
+                if (rawX >= loc[0] && rawX <= loc[0] + bottomBar.getWidth()
+                        && rawY >= loc[1] && rawY <= loc[1] + bottomBar.getHeight()) {
+                    scheduleAutoHideBarIdleTimer();
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     // =========================================================================
@@ -8624,7 +8520,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private boolean isSiteAutoFullScreen(String host) {
-        if (globalDefaultFullScreen) return true;
         String h = normHostKey(host);
         if (TextUtils.isEmpty(h)) return false;
         return prefs.getBoolean("site_auto_fullscreen_" + h, false);
@@ -13814,9 +13709,6 @@ JSONArray tbArr = new JSONArray();
             case "pull_down_refresh": return "Pull Refresh";
             case "hide_google_ai": return "Hide AI";
             case "pinch_zoom": return "Pinch Zoom";
-            case "global_default_fullscreen": return "Default Full Screen (All)";
-            case "fs_gesture_cycle": return "FS Bar: " + getFullScreenGestureLabel(fullScreenGestureMode);
-            case "auto_refullscreen_exit": return "Auto Full Screen after Exit (4s)";
             case "legacy_chromium": return "Legacy Cr";
             case "native_address_bar": return "Native Address Bar";
             case "download_video": return "Get Video";
@@ -13886,9 +13778,6 @@ JSONArray tbArr = new JSONArray();
             case "pull_down_refresh": return "↻\uFE0E";
             case "hide_google_ai": return "✦";
             case "pinch_zoom": return "⤢";
-            case "global_default_fullscreen": return "⛶";
-            case "fs_gesture_cycle": return "⭮";
-            case "auto_refullscreen_exit": return "⤢";
             case "legacy_chromium": return "Cr";
             case "download_video": return "⬇";
             case "font_size": return "Aa";
@@ -13952,9 +13841,6 @@ JSONArray tbArr = new JSONArray();
             case "pull_down_refresh": return "Pull-down gesture opens refresh";
             case "hide_google_ai": return "Hide Google AI in search results";
             case "pinch_zoom": return "Allow pinch-to-zoom on websites";
-            case "global_default_fullscreen": return "Open all sites in Full Screen by default";
-            case "fs_gesture_cycle": return "Cycle Full Screen bottom bar peek (Double Tap / Long Press / Swipe Up / Off)";
-            case "auto_refullscreen_exit": return "Re-enable Full Screen 4s after tapping bottom-right exit icon";
             case "legacy_chromium": return "Legacy Chromium mode (active tab)";
             case "download_video": return "Download video";
             case "qr_scanner": return "QR skener (kamera / galerija)";
@@ -14813,8 +14699,14 @@ JSONArray tbArr = new JSONArray();
                 addMinimalTopToggle(parent, icon, label, autoHideBottomBar, v -> {
                     autoHideBottomBar = !autoHideBottomBar;
                     prefs.edit().putBoolean("auto_hide_bottom_bar", autoHideBottomBar).apply();
-                    if (!autoHideBottomBar) setBottomBarAutoHidden(false);
+                    if (!autoHideBottomBar) {
+                        uiHandler.removeCallbacks(autoHideBarIdleRunnable);
+                        setBottomBarAutoHidden(false);
+                    } else {
+                        scheduleAutoHideBarIdleTimer();
+                    }
                     dialog.dismiss();
+                    Toast.makeText(this, autoHideBottomBar ? "Auto-hide bottom bar ON" : "Auto-hide bottom bar OFF", Toast.LENGTH_SHORT).show();
                 });
                 break;
             case "edge_gestures":
@@ -14865,43 +14757,6 @@ JSONArray tbArr = new JSONArray();
                     applyPinchZoomToAllTabs();
                     dialog.dismiss();
                     Toast.makeText(this, globalPinchZoom ? "Pinch-to-zoom ON" : "Pinch-to-zoom OFF", Toast.LENGTH_SHORT).show();
-                });
-                break;
-            case "global_default_fullscreen":
-                addMinimalTopToggle(parent, icon, label, globalDefaultFullScreen, v -> {
-                    globalDefaultFullScreen = !globalDefaultFullScreen;
-                    prefs.edit().putBoolean("global_default_fullscreen", globalDefaultFullScreen).apply();
-                    if (globalDefaultFullScreen && !isFullScreenMode) {
-                        isFullScreenMode = true;
-                        applyFullScreenState();
-                        updateBottomBarUi();
-                    } else if (!globalDefaultFullScreen && isFullScreenMode) {
-                        BrowserTab cur = getCurrentTab();
-                        String curH = cur != null ? getEffectiveHostForTab(cur) : "";
-                        boolean keepForHost = !TextUtils.isEmpty(curH) && prefs.getBoolean("site_auto_fullscreen_" + normHostKey(curH), false);
-                        if (!keepForHost) {
-                            isFullScreenMode = false;
-                            applyFullScreenState();
-                            updateBottomBarUi();
-                        }
-                    }
-                    dialog.dismiss();
-                    Toast.makeText(this, globalDefaultFullScreen ? "Default Full Screen ON (All sites)" : "Default Full Screen OFF (All sites)", Toast.LENGTH_SHORT).show();
-                });
-                break;
-            case "fs_gesture_cycle":
-                addMinimalTopAction(parent, icon, "FS: " + getFullScreenGestureLabel(fullScreenGestureMode), v -> {
-                    cycleFullScreenGestureMode();
-                    dialog.dismiss();
-                });
-                break;
-            case "auto_refullscreen_exit":
-                addMinimalTopToggle(parent, icon, label, autoRefullscreenAfterExit, v -> {
-                    autoRefullscreenAfterExit = !autoRefullscreenAfterExit;
-                    prefs.edit().putBoolean("auto_refullscreen_after_exit", autoRefullscreenAfterExit).apply();
-                    if (!autoRefullscreenAfterExit) uiHandler.removeCallbacks(autoRefullscreenRunnable);
-                    dialog.dismiss();
-                    Toast.makeText(this, autoRefullscreenAfterExit ? "Auto Full Screen after Exit (4s) ON" : "Auto Full Screen after Exit (4s) OFF", Toast.LENGTH_SHORT).show();
                 });
                 break;
             case "legacy_chromium":
@@ -15500,7 +15355,13 @@ JSONArray tbArr = new JSONArray();
                 addMinimalSwitchRow(list, "↕\uFE0E", lbl, autoHideBottomBar, checked -> {
                     autoHideBottomBar = checked;
                     prefs.edit().putBoolean("auto_hide_bottom_bar", checked).apply();
-                    if (!checked) setBottomBarAutoHidden(false);
+                    if (!checked) {
+                        uiHandler.removeCallbacks(autoHideBarIdleRunnable);
+                        setBottomBarAutoHidden(false);
+                    } else {
+                        scheduleAutoHideBarIdleTimer();
+                    }
+                    Toast.makeText(this, checked ? "Auto-hide bottom bar ON" : "Auto-hide bottom bar OFF", Toast.LENGTH_SHORT).show();
                 });
                 break;
             case "edge_gestures":
@@ -15543,42 +15404,6 @@ JSONArray tbArr = new JSONArray();
                     globalPinchZoom = checked;
                     prefs.edit().putBoolean("global_pinch_zoom", checked).apply();
                     applyPinchZoomToAllTabs();
-                });
-                break;
-            case "global_default_fullscreen":
-                addMinimalSwitchRow(list, "⛶", lbl, globalDefaultFullScreen, checked -> {
-                    globalDefaultFullScreen = checked;
-                    prefs.edit().putBoolean("global_default_fullscreen", checked).apply();
-                    if (checked && !isFullScreenMode) {
-                        isFullScreenMode = true;
-                        applyFullScreenState();
-                        updateBottomBarUi();
-                    } else if (!checked && isFullScreenMode) {
-                        BrowserTab cur = getCurrentTab();
-                        String curH = cur != null ? getEffectiveHostForTab(cur) : "";
-                        boolean keepForHost = !TextUtils.isEmpty(curH) && prefs.getBoolean("site_auto_fullscreen_" + normHostKey(curH), false);
-                        if (!keepForHost) {
-                            isFullScreenMode = false;
-                            applyFullScreenState();
-                            updateBottomBarUi();
-                        }
-                    }
-                    Toast.makeText(this, checked ? "Default Full Screen ON (All sites)" : "Default Full Screen OFF (All sites)", Toast.LENGTH_SHORT).show();
-                });
-                break;
-            case "fs_gesture_cycle":
-                addMinimalListRow(list, "⭮", lbl, getFullScreenGestureLabel(fullScreenGestureMode), v -> {
-                    cycleFullScreenGestureMode();
-                    if (onRefreshMenu != null) onRefreshMenu.run();
-                    else dialog.dismiss();
-                });
-                break;
-            case "auto_refullscreen_exit":
-                addMinimalSwitchRow(list, "⤢", lbl, autoRefullscreenAfterExit, checked -> {
-                    autoRefullscreenAfterExit = checked;
-                    prefs.edit().putBoolean("auto_refullscreen_after_exit", checked).apply();
-                    if (!checked) uiHandler.removeCallbacks(autoRefullscreenRunnable);
-                    Toast.makeText(this, checked ? "Auto Full Screen after Exit (4s) ON" : "Auto Full Screen after Exit (4s) OFF", Toast.LENGTH_SHORT).show();
                 });
                 break;
             case "legacy_chromium":
