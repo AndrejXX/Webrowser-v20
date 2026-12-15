@@ -2794,7 +2794,77 @@
 
   if (shouldForceDarkHere) {
     window.__hudSetForceDark(true, (isSubFrame || isSocialOrPollHost) ? false : (cfg.forceDarkSmart !== false));
-    if (document.readyState === 'loading') {
+    window.__hudStartColorPicker = function() {
+    if (isInternal || isSubFrame) return;
+    if (window.__hudColorPickerActive) return;
+    window.__hudColorPickerActive = true;
+
+    function rgbToHex(rgbStr) {
+      if (!rgbStr) return null;
+      var m = rgbStr.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+      if (!m) return null;
+      var r = Math.max(0, Math.min(255, parseInt(m[1], 10)));
+      var g = Math.max(0, Math.min(255, parseInt(m[2], 10)));
+      var b = Math.max(0, Math.min(255, parseInt(m[3], 10)));
+      return '#' + [r, g, b].map(function(x) {
+        var h = x.toString(16);
+        return h.length === 1 ? '0' + h : h;
+      }).join('').toUpperCase();
+    }
+
+    function extractColorFromEl(el) {
+      var cur = el;
+      while (cur && cur !== document.documentElement) {
+        var cs = window.getComputedStyle(cur);
+        if (cs) {
+          var fg = rgbToHex(cs.color);
+          var bg = rgbToHex(cs.backgroundColor);
+          if (fg && bg && bg !== '#000000' && bg !== '#FFFFFF') return fg;
+          if (fg) return fg;
+        }
+        cur = cur.parentElement;
+      }
+      return '#38BDF8';
+    }
+
+    var banner = document.createElement('div');
+    banner.id = '__hud_color_picker_banner';
+    banner.textContent = '🎨 Tap any element to pick color (tap again or back to cancel)';
+    banner.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#181b20;color:#e2e8f0;border:1px solid #38bdf8;border-radius:10px;padding:7px 12px;font-size:12px;font-family:sans-serif;box-shadow:0 4px 16px rgba(0,0,0,0.45);pointer-events:auto;';
+    (document.body || document.documentElement).appendChild(banner);
+
+    function cleanup(pickedHex) {
+      window.__hudColorPickerActive = false;
+      document.removeEventListener('click', onPickClick, true);
+      if (banner && banner.parentNode) banner.parentNode.removeChild(banner);
+      if (pickedHex && window.HudBridge && typeof window.HudBridge.onColorPicked === 'function') {
+        window.HudBridge.onColorPicked(pickedHex);
+      }
+    }
+
+    function onPickClick(ev) {
+      if (ev.target === banner) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        cleanup(null);
+        return;
+      }
+      ev.preventDefault();
+      ev.stopPropagation();
+      var hex = extractColorFromEl(ev.target);
+      cleanup(hex);
+    }
+
+    banner.addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      cleanup(null);
+    }, true);
+
+    document.addEventListener('click', onPickClick, true);
+  };
+
+  if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', function() {
         if (hudBlockEmbeds && document.body) {
           sweepBlockedEmbeds(document.body);

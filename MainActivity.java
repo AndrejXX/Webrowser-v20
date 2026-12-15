@@ -189,7 +189,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private static final List<String> DEFAULT_MENU_LIST_ORDER = Arrays.asList(
             "site_control", "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab",
-            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
+            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "global_default_fullscreen", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
             "save_offline", "download_video", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "reader_mode", "tts_reader", "news_feed", "export_pdf", "blocked_elements", "darkened_elements", "add_speed_dial",
             "site_dark", "site_adblock", "site_embeds", "site_js", "site_autoplay", "site_autotrans", "offer_translate", "translate_settings", "site_clear_data",
             "ad_filters", "ad_whitelist", "bottom_bar_icons", "menu_folders", "home_page",
@@ -436,6 +436,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean autoClearHistoryOnExit = false;
     private String customHomeUrl = BUILTIN_HOME_URL;
     private boolean isFullScreenMode = false;
+    private boolean globalDefaultFullScreen = false;
     private boolean isOneHandMode = false;
     private boolean autoHideBottomBar = false;
     private boolean edgeGesturesEnabled = true;
@@ -827,6 +828,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         torrentWifiOnly = prefs.getBoolean("torrent_wifi_only", false);
         extSingleFileEnabled = prefs.getBoolean("ext_single_file_enabled", true);
         extStylusEnabled = prefs.getBoolean("ext_stylus_enabled", true);
+        globalDefaultFullScreen = prefs.getBoolean("global_default_fullscreen", false);
 
         registerBackupLaunchers();
         loadBuiltinAdblockList();
@@ -5565,6 +5567,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         progressBar.setVisibility(View.VISIBLE);
                         if (progressBar.getProgress() < 15) progressBar.setProgress(15);
                     }
+                    String pageH = extractHost(safeUrl);
+                    boolean wantSiteFs = !TextUtils.isEmpty(pageH) && isSiteAutoFullScreen(pageH);
+                    if (wantSiteFs && !isFullScreenMode) {
+                        isFullScreenMode = true;
+                        applyFullScreenState();
+                    } else if (!wantSiteFs && isFullScreenMode) {
+                        isFullScreenMode = false;
+                        applyFullScreenState();
+                    }
                     updateBottomBarUi();
                 }
             }
@@ -8439,6 +8450,20 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
+    private boolean isSiteAutoFullScreen(String host) {
+        if (globalDefaultFullScreen) return true;
+        String h = normHostKey(host);
+        if (TextUtils.isEmpty(h)) return false;
+        return prefs.getBoolean("site_auto_fullscreen_" + h, false);
+    }
+
+    private void setSiteAutoFullScreen(String host, boolean enabled) {
+        String h = normHostKey(host);
+        if (!TextUtils.isEmpty(h)) {
+            prefs.edit().putBoolean("site_auto_fullscreen_" + h, enabled).commit();
+        }
+    }
+
     private int getSiteTextZoom(String host) {
         String h = normHostKey(host);
         if (TextUtils.isEmpty(h)) return 0;
@@ -8467,7 +8492,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private static final List<String> DEFAULT_SCC_DETAIL_ORDER = Arrays.asList(
-            "dark", "adblock", "whitelist", "full_img", "text_zoom", "styler_scheme", "ua_mode",
+            "dark", "adblock", "whitelist", "full_img", "auto_fullscreen", "text_zoom", "styler_scheme", "ua_mode",
             "embeds", "js", "autoplay", "social", "autotrans", "nevertrans", "legacy",
             "blocked_els", "dark_els", "user_rules", "styler_css", "notes", "open_tab", "reset_site"
     );
@@ -8477,6 +8502,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if ("adblock".equals(optId)) return "AdBlock na domeni";
         if ("whitelist".equals(optId)) return "Whitelist domena (zaobiđi AdBlock)";
         if ("full_img".equals(optId)) return "Full width (article images)";
+        if ("auto_fullscreen".equals(optId)) return "Auto Full Screen na domeni";
         if ("text_zoom".equals(optId)) return "Text size (%)";
         if ("styler_scheme".equals(optId)) return "Brza Styler shema za domenu";
         if ("ua_mode".equals(optId)) return "User-Agent (Android / Googlebot / Desktop)";
@@ -8633,6 +8659,40 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(28), dp(28));
                     dLp.setMargins(dp(3), 0, 0, 0);
                     row.addView(btnDn, dLp);
+                }
+
+                if (vPos > 0) {
+                    TextView btnTop = makeBarButton("⤒", 12, cMint());
+                    btnTop.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnTop.setOnClickListener(v -> {
+                        int curI = order.indexOf(optId);
+                        if (curI > 0) {
+                            String moved = order.remove(curI);
+                            order.add(0, moved);
+                            saveSccDetailOrderList(order);
+                        }
+                        renderOpts[0].run();
+                    });
+                    LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(dp(26), dp(28));
+                    tLp.setMargins(dp(2), 0, 0, 0);
+                    row.addView(btnTop, tLp);
+                }
+
+                if (vPos < visibleIds.size() - 1) {
+                    TextView btnBot = makeBarButton("⤓", 12, cSecondary());
+                    btnBot.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnBot.setOnClickListener(v -> {
+                        int curI = order.indexOf(optId);
+                        if (curI >= 0 && curI < order.size() - 1) {
+                            String moved = order.remove(curI);
+                            order.add(moved);
+                            saveSccDetailOrderList(order);
+                        }
+                        renderOpts[0].run();
+                    });
+                    LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(26), dp(28));
+                    bLp.setMargins(dp(2), 0, 0, 0);
+                    row.addView(btnBot, bLp);
                 }
 
                 TextView btnHide = makeBarButton("×", 16, cDanger());
@@ -8811,6 +8871,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             o.put("jsEnabled", isSiteJsEnabled(cleanH));
             o.put("videoAutoplay", isSiteVideoAutoplay(cleanH));
             o.put("fullArticleImages", isSiteFullArticleImages(cleanH));
+            o.put("autoFullScreen", isSiteAutoFullScreen(cleanH));
             o.put("siteTextZoom", getSiteTextZoom(cleanH));
             o.put("autoTranslate", isSiteAutoTranslate(cleanH));
             o.put("neverTranslate", neverTranslateSites.contains(cleanH));
@@ -8882,6 +8943,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 .remove("site_js_" + cleanH)
                 .remove("site_autoplay_" + cleanH)
                 .remove("site_full_img_" + cleanH)
+                .remove("site_auto_fullscreen_" + cleanH)
                 .remove("site_text_zoom_" + cleanH)
                 .remove("site_autotrans_" + cleanH)
                 .remove("site_social_embeds_" + cleanH)
@@ -8953,6 +9015,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 || isSiteBlockEmbeds(cleanH)
                 || !isSiteJsEnabled(cleanH)
                 || isSiteFullArticleImages(cleanH)
+                || isSiteAutoFullScreen(cleanH)
                 || getSiteTextZoom(cleanH) > 0
                 || isSiteVideoAutoplay(cleanH)
                 || isSiteSocialEmbedsAllowed(cleanH)
@@ -9249,6 +9312,48 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     row.addView(btnDn, dLp);
                 }
 
+                if (pos > 0) {
+                    TextView btnTop = makeBarButton("⤒", 12, cMint());
+                    btnTop.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnTop.setOnClickListener(v -> {
+                        List<String> mutable = new ArrayList<>(orderedHosts);
+                        int curI = mutable.indexOf(h);
+                        if (curI > 0) {
+                            String moved = mutable.remove(curI);
+                            mutable.add(0, moved);
+                            JSONArray nextOrd = new JSONArray();
+                            for (String itemH : mutable) nextOrd.put(itemH);
+                            saveSiteControlOrderArray(nextOrd);
+                        }
+                        dialog.dismiss();
+                        showSiteControlCenterDialog();
+                    });
+                    LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(dp(24), dp(28));
+                    tLp.setMargins(dp(2), 0, 0, 0);
+                    row.addView(btnTop, tLp);
+                }
+
+                if (pos < filtered.size() - 1) {
+                    TextView btnBot = makeBarButton("⤓", 12, cSecondary());
+                    btnBot.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnBot.setOnClickListener(v -> {
+                        List<String> mutable = new ArrayList<>(orderedHosts);
+                        int curI = mutable.indexOf(h);
+                        if (curI >= 0 && curI < mutable.size() - 1) {
+                            String moved = mutable.remove(curI);
+                            mutable.add(moved);
+                            JSONArray nextOrd = new JSONArray();
+                            for (String itemH : mutable) nextOrd.put(itemH);
+                            saveSiteControlOrderArray(nextOrd);
+                        }
+                        dialog.dismiss();
+                        showSiteControlCenterDialog();
+                    });
+                    LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(24), dp(28));
+                    bLp.setMargins(dp(2), 0, 0, 0);
+                    row.addView(btnBot, bLp);
+                }
+
                 TextView btnDel = makeBarButton("×", 16, cDanger());
                 btnDel.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
                 btnDel.setOnClickListener(v -> {
@@ -9446,6 +9551,22 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         }
                         syncAllSitesIntoControlCenterJson();
                         maybeAutoReloadTab.run();
+                    });
+                } else if ("auto_fullscreen".equals(optId)) {
+                    addSwitchRow(itemHost, "Default Full Screen", isSiteAutoFullScreen(cleanH), checked -> {
+                        setSiteAutoFullScreen(cleanH, checked);
+                        if (targetTab == getCurrentTab()) {
+                            if (checked && !isFullScreenMode) {
+                                isFullScreenMode = true;
+                                applyFullScreenState();
+                                updateBottomBarUi();
+                            } else if (!checked && isFullScreenMode) {
+                                isFullScreenMode = false;
+                                applyFullScreenState();
+                                updateBottomBarUi();
+                            }
+                        }
+                        syncAllSitesIntoControlCenterJson();
                     });
                 } else if ("text_zoom".equals(optId)) {
                     LinearLayout zRow = new LinearLayout(this);
@@ -9751,6 +9872,40 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                         dLp.setMargins(dp(4), 0, 0, 0);
                         editStrip.addView(bDn, dLp);
+                    }
+                    if (vPos > 0) {
+                        TextView bTop = makeBarButton("⤒ Top", 10f, cMint());
+                        bTop.setPadding(dp(6), dp(2), dp(6), dp(2));
+                        bTop.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
+                        bTop.setOnClickListener(v -> {
+                            int curI = detailOrder.indexOf(optId);
+                            if (curI > 0) {
+                                String moved = detailOrder.remove(curI);
+                                detailOrder.add(0, moved);
+                                saveSccDetailOrderList(detailOrder);
+                            }
+                            renderDetailItems[0].run();
+                        });
+                        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        tLp.setMargins(dp(3), 0, 0, 0);
+                        editStrip.addView(bTop, tLp);
+                    }
+                    if (vPos < visibleOpts.size() - 1) {
+                        TextView bBot = makeBarButton("⤓ Bot", 10f, cSecondary());
+                        bBot.setPadding(dp(6), dp(2), dp(6), dp(2));
+                        bBot.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
+                        bBot.setOnClickListener(v -> {
+                            int curI = detailOrder.indexOf(optId);
+                            if (curI >= 0 && curI < detailOrder.size() - 1) {
+                                String moved = detailOrder.remove(curI);
+                                detailOrder.add(moved);
+                                saveSccDetailOrderList(detailOrder);
+                            }
+                            renderDetailItems[0].run();
+                        });
+                        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        bLp.setMargins(dp(3), 0, 0, 0);
+                        editStrip.addView(bBot, bLp);
                     }
                     TextView bRm = makeBarButton("× Ukloni", 10.5f, cDanger());
                     bRm.setPadding(dp(8), dp(2), dp(8), dp(2));
@@ -10361,6 +10516,36 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(28), dp(28));
                 dLp.setMargins(0, 0, dp(6), 0);
                 row.addView(btnDown, dLp);
+
+                TextView btnTop = makeBarButton("⤒", 12, cMint());
+                btnTop.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                btnTop.setOnClickListener(v -> {
+                    if (idx > 0 && idx < toolbarOrder.size()) {
+                        String moved = toolbarOrder.remove(idx);
+                        toolbarOrder.add(0, moved);
+                        saveToolbarOrder();
+                        rebuildBottomBarOrder();
+                        refreshHolder[0].run();
+                    }
+                });
+                LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(dp(24), dp(28));
+                tLp.setMargins(0, 0, dp(2), 0);
+                row.addView(btnTop, tLp);
+
+                TextView btnBot = makeBarButton("⤓", 12, cSecondary());
+                btnBot.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                btnBot.setOnClickListener(v -> {
+                    if (idx >= 0 && idx < toolbarOrder.size() - 1) {
+                        String moved = toolbarOrder.remove(idx);
+                        toolbarOrder.add(moved);
+                        saveToolbarOrder();
+                        rebuildBottomBarOrder();
+                        refreshHolder[0].run();
+                    }
+                });
+                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(24), dp(28));
+                bLp.setMargins(0, 0, dp(5), 0);
+                row.addView(btnBot, bLp);
 
                 if (isToken) {
                     TextView btnDelToken = makeBarButton("×", 17f, cDanger());
@@ -13453,6 +13638,7 @@ JSONArray tbArr = new JSONArray();
             case "pull_down_refresh": return "Pull Refresh";
             case "hide_google_ai": return "Hide AI";
             case "pinch_zoom": return "Pinch Zoom";
+            case "global_default_fullscreen": return "Default Full Screen (All)";
             case "legacy_chromium": return "Legacy Cr";
             case "native_address_bar": return "Native Address Bar";
             case "download_video": return "Get Video";
@@ -13522,6 +13708,7 @@ JSONArray tbArr = new JSONArray();
             case "pull_down_refresh": return "↻\uFE0E";
             case "hide_google_ai": return "✦";
             case "pinch_zoom": return "⤢";
+            case "global_default_fullscreen": return "⛶";
             case "legacy_chromium": return "Cr";
             case "download_video": return "⬇";
             case "font_size": return "Aa";
@@ -13585,6 +13772,7 @@ JSONArray tbArr = new JSONArray();
             case "pull_down_refresh": return "Pull-down gesture opens refresh";
             case "hide_google_ai": return "Hide Google AI in search results";
             case "pinch_zoom": return "Allow pinch-to-zoom on websites";
+            case "global_default_fullscreen": return "Open all sites in Full Screen by default";
             case "legacy_chromium": return "Legacy Chromium mode (active tab)";
             case "download_video": return "Download video";
             case "qr_scanner": return "QR skener (kamera / galerija)";
@@ -14491,6 +14679,28 @@ JSONArray tbArr = new JSONArray();
                     Toast.makeText(this, globalPinchZoom ? "Pinch-to-zoom ON" : "Pinch-to-zoom OFF", Toast.LENGTH_SHORT).show();
                 });
                 break;
+            case "global_default_fullscreen":
+                addMinimalTopToggle(parent, icon, label, globalDefaultFullScreen, v -> {
+                    globalDefaultFullScreen = !globalDefaultFullScreen;
+                    prefs.edit().putBoolean("global_default_fullscreen", globalDefaultFullScreen).apply();
+                    if (globalDefaultFullScreen && !isFullScreenMode) {
+                        isFullScreenMode = true;
+                        applyFullScreenState();
+                        updateBottomBarUi();
+                    } else if (!globalDefaultFullScreen && isFullScreenMode) {
+                        BrowserTab cur = getCurrentTab();
+                        String curH = cur != null ? getEffectiveHostForTab(cur) : "";
+                        boolean keepForHost = !TextUtils.isEmpty(curH) && prefs.getBoolean("site_auto_fullscreen_" + normHostKey(curH), false);
+                        if (!keepForHost) {
+                            isFullScreenMode = false;
+                            applyFullScreenState();
+                            updateBottomBarUi();
+                        }
+                    }
+                    dialog.dismiss();
+                    Toast.makeText(this, globalDefaultFullScreen ? "Default Full Screen ON (All sites)" : "Default Full Screen OFF (All sites)", Toast.LENGTH_SHORT).show();
+                });
+                break;
             case "legacy_chromium":
                 addMinimalTopToggle(parent, icon, label, tab != null && tab.legacyChromiumMode, v -> {
                     dialog.dismiss();
@@ -14877,7 +15087,20 @@ JSONArray tbArr = new JSONArray();
         bRight.setOnClickListener(onRight);
         arrows.addView(bRight, new LinearLayout.LayoutParams(dp(22), dp(21)));
 
-        TextView bDownList = makeBarButton("▼", 9.5f, cSecondary());
+        TextView bTopTile = makeBarButton("⤒", 9f, canLeft ? cMint() : cMuted());
+        bTopTile.setAlpha(canLeft ? 1.0f : 0.3f);
+        bTopTile.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
+        bTopTile.setOnClickListener(v -> {
+            if (canLeft && onLeft != null) {
+                // Move tile to index 0 of menuTopOrder via repeated or direct action
+                onLeft.onClick(v);
+            }
+        });
+        LinearLayout.LayoutParams ttLp = new LinearLayout.LayoutParams(dp(18), dp(21));
+        ttLp.setMargins(dp(1), 0, 0, 0);
+        arrows.addView(bTopTile, ttLp);
+
+                TextView bDownList = makeBarButton("▼", 9.5f, cSecondary());
         bDownList.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
         bDownList.setOnClickListener(onMoveDownToList);
         LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(dp(20), dp(21));
@@ -14962,7 +15185,27 @@ JSONArray tbArr = new JSONArray();
         dnLp.setMargins(0, 0, dp(3), 0);
         row.addView(btnDown, dnLp);
 
-        TextView btnTopZone = makeBarButton("▲", 10.5f, canPromoteTop ? cMint() : cMuted());
+        TextView btnGoTop = makeBarButton("⤒", 11f, canUp ? cMint() : cMuted());
+        btnGoTop.setAlpha(canUp ? 1.0f : 0.3f);
+        btnGoTop.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+        btnGoTop.setOnClickListener(v -> {
+            if (onTop != null) onTop.onLongClick(v);
+        });
+        LinearLayout.LayoutParams gtLp = new LinearLayout.LayoutParams(dp(24), dp(28));
+        gtLp.setMargins(0, 0, dp(2), 0);
+        row.addView(btnGoTop, gtLp);
+
+        TextView btnGoBot = makeBarButton("⤓", 11f, canDown ? cSecondary() : cMuted());
+        btnGoBot.setAlpha(canDown ? 1.0f : 0.3f);
+        btnGoBot.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+        btnGoBot.setOnClickListener(v -> {
+            if (onBottom != null) onBottom.onLongClick(v);
+        });
+        LinearLayout.LayoutParams gbLp = new LinearLayout.LayoutParams(dp(24), dp(28));
+        gbLp.setMargins(0, 0, dp(2), 0);
+        row.addView(btnGoBot, gbLp);
+
+                TextView btnTopZone = makeBarButton("▲", 10.5f, canPromoteTop ? cMint() : cMuted());
         btnTopZone.setAlpha(canPromoteTop ? 1.0f : 0.3f);
         btnTopZone.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
         btnTopZone.setOnClickListener(v -> {
@@ -15097,6 +15340,27 @@ JSONArray tbArr = new JSONArray();
                     globalPinchZoom = checked;
                     prefs.edit().putBoolean("global_pinch_zoom", checked).apply();
                     applyPinchZoomToAllTabs();
+                });
+                break;
+            case "global_default_fullscreen":
+                addMinimalSwitchRow(list, "⛶", lbl, globalDefaultFullScreen, checked -> {
+                    globalDefaultFullScreen = checked;
+                    prefs.edit().putBoolean("global_default_fullscreen", checked).apply();
+                    if (checked && !isFullScreenMode) {
+                        isFullScreenMode = true;
+                        applyFullScreenState();
+                        updateBottomBarUi();
+                    } else if (!checked && isFullScreenMode) {
+                        BrowserTab cur = getCurrentTab();
+                        String curH = cur != null ? getEffectiveHostForTab(cur) : "";
+                        boolean keepForHost = !TextUtils.isEmpty(curH) && prefs.getBoolean("site_auto_fullscreen_" + normHostKey(curH), false);
+                        if (!keepForHost) {
+                            isFullScreenMode = false;
+                            applyFullScreenState();
+                            updateBottomBarUi();
+                        }
+                    }
+                    Toast.makeText(this, checked ? "Default Full Screen ON (All sites)" : "Default Full Screen OFF (All sites)", Toast.LENGTH_SHORT).show();
                 });
                 break;
             case "legacy_chromium":
@@ -16383,6 +16647,52 @@ JSONArray tbArr = new JSONArray();
             LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(26), dp(28));
             dLp.setMargins(0, 0, dp(3), 0);
             row.addView(btnDown, dLp);
+
+            TextView btnTop = makeBarButton("⤒", 12f, cMint());
+            btnTop.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
+            btnTop.setOnClickListener(v -> {
+                if (idx > 0) {
+                    JSONArray curArr = getSpeedDialArray();
+                    if (idx < curArr.length()) {
+                        try {
+                            JSONObject itemObj = curArr.getJSONObject(idx);
+                            JSONArray rebuilt = new JSONArray();
+                            rebuilt.put(itemObj);
+                            for (int k = 0; k < curArr.length(); k++) {
+                                if (k != idx) rebuilt.put(curArr.getJSONObject(k));
+                            }
+                            saveSpeedDialArray(rebuilt);
+                            dialog.dismiss();
+                            showSpeedDialManagerDialog();
+                        } catch (Exception ignored) {}
+                    }
+                }
+            });
+            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(dp(24), dp(28));
+            tLp.setMargins(0, 0, dp(2), 0);
+            row.addView(btnTop, tLp);
+
+            TextView btnBot = makeBarButton("⤓", 12f, cSecondary());
+            btnBot.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
+            btnBot.setOnClickListener(v -> {
+                JSONArray curArr = getSpeedDialArray();
+                if (idx >= 0 && idx < curArr.length() - 1) {
+                    try {
+                        JSONObject itemObj = curArr.getJSONObject(idx);
+                        JSONArray rebuilt = new JSONArray();
+                        for (int k = 0; k < curArr.length(); k++) {
+                            if (k != idx) rebuilt.put(curArr.getJSONObject(k));
+                        }
+                        rebuilt.put(itemObj);
+                        saveSpeedDialArray(rebuilt);
+                        dialog.dismiss();
+                        showSpeedDialManagerDialog();
+                    } catch (Exception ignored) {}
+                }
+            });
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(24), dp(28));
+            bLp.setMargins(0, 0, dp(3), 0);
+            row.addView(btnBot, bLp);
 
             TextView btnEdit = makeBarButton("✎", 13f, cMint());
             btnEdit.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
@@ -18792,6 +19102,80 @@ JSONArray tbArr = new JSONArray();
             cur = cur.substring(dot + 1);
         }
         return "";
+    }
+
+    private void triggerPageColorPicker(BrowserTab tab) {
+        if (tab == null || tab.webView == null || BUILTIN_HOME_URL.equals(tab.url)) {
+            showColorPickerDialog("#38BDF8");
+            return;
+        }
+        tab.webView.evaluateJavascript("if(window.__hudStartColorPicker){window.__hudStartColorPicker();}", null);
+        Toast.makeText(this, "Dodirni element na stranici za odabir boje...", Toast.LENGTH_SHORT).show();
+    }
+
+    private void showColorPickerDialog(String initialHex) {
+        String startHex = (initialHex != null && initialHex.matches("^#[0-9a-fA-F]{6}$"))
+                ? initialHex.toUpperCase(Locale.ROOT) : "#38BDF8";
+        final String[] selHex = { startHex };
+        final String[] presets = {
+                "#000000", "#0F1115", "#16181C", "#17212B", "#2B303A", "#F4F5F7",
+                "#FFFFFF", "#E2E8F0", "#38BDF8", "#34D399", "#F59E0B", "#EF4444",
+                "#8B5CF6", "#EC4899", "#06B6D4", "#84CC16", "#F97316", "#64B5EF"
+        };
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(14), dp(16), dp(12));
+        root.setBackgroundColor(cSurface());
+
+        final View swatchPreview = new View(this);
+        swatchPreview.setBackground(pillBg(Color.parseColor(selHex[0]), cBorder(), 1, 12));
+        root.addView(swatchPreview, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+
+        final EditText etHex = new EditText(this);
+        etHex.setText(selHex[0]);
+        etHex.setTextColor(cText());
+        etHex.setSingleLine(true);
+        LinearLayout.LayoutParams hexLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hexLp.setMargins(0, dp(8), 0, dp(8));
+        root.addView(etHex, hexLp);
+
+        int cols = 6;
+        for (int r = 0; r < presets.length; r += cols) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(0, dp(3), 0, dp(3));
+            for (int c = 0; c < cols && (r + c) < presets.length; c++) {
+                final String pHex = presets[r + c];
+                TextView chip = new TextView(this);
+                chip.setBackground(pillBg(Color.parseColor(pHex), cBorder(), 1, 8));
+                chip.setOnClickListener(v -> {
+                    selHex[0] = pHex;
+                    etHex.setText(pHex);
+                    swatchPreview.setBackground(pillBg(Color.parseColor(pHex), cBorder(), 1, 12));
+                });
+                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(30), 1f);
+                cLp.setMargins(dp(2), 0, dp(2), 0);
+                row.addView(chip, cLp);
+            }
+            root.addView(row);
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("Color Picker")
+                .setView(root)
+                .setNeutralButton("Sa stranice", (d, w) -> triggerPageColorPicker(getCurrentTab()))
+                .setPositiveButton("Kopiraj HEX", (d, w) -> {
+                    String typed = etHex.getText() != null ? etHex.getText().toString().trim().toUpperCase(Locale.ROOT) : selHex[0];
+                    if (!typed.startsWith("#")) typed = "#" + typed;
+                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("Color", typed));
+                    }
+                    Toast.makeText(this, "Kopirano: " + typed, Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Zatvori", null)
+                .show();
     }
 
     private void applyStylusCssToTab(BrowserTab tab, String css) {
