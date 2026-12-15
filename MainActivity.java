@@ -9214,48 +9214,78 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         final boolean[] showAllMore = { false };
         final boolean[] onlyCustomFilter = { false };
 
+        LinearLayout outerBackdrop = new LinearLayout(this);
+        outerBackdrop.setOrientation(LinearLayout.VERTICAL);
+        outerBackdrop.setBackgroundColor(Color.argb(170, 0, 0, 0));
+        outerBackdrop.setPadding(0, dp(8), 0, 0);
+        outerBackdrop.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(bottomSheetBg());
-        box.setPadding(dp(14), dp(14), dp(14), dp(14));
+        box.setBackground(sheetRootBg(cBg(), cBorder()));
+        box.setPadding(dp(14), 0, dp(14), dp(14));
+        outerBackdrop.addView(box, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_NoTitleBar).setView(outerBackdrop).create();
+
+        box.addView(makeDragHandleBar());
 
         LinearLayout hdrRow = new LinearLayout(this);
         hdrRow.setOrientation(LinearLayout.HORIZONTAL);
         hdrRow.setGravity(Gravity.CENTER_VERTICAL);
-        hdrRow.setPadding(0, 0, 0, dp(6));
+        hdrRow.setPadding(dp(2), dp(4), 0, dp(10));
 
         TextView hdr = new TextView(this);
-        hdr.setText("SITE CONTROL CENTER (" + orderedHosts.size() + ")");
-        hdr.setTextColor(cMint());
+        hdr.setText("Site Control");
+        hdr.setTextColor(cText());
         hdr.setTypeface(Typeface.DEFAULT_BOLD);
-        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        hdrRow.addView(hdr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        hdrRow.addView(hdr, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+        TextView cntBadge = new TextView(this);
+        cntBadge.setText(String.valueOf(orderedHosts.size()));
+        cntBadge.setTextColor(cMint());
+        cntBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        cntBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        cntBadge.setPadding(dp(8), dp(2), dp(8), dp(2));
+        cntBadge.setBackground(cardBg(cMintBg(), cMint(), 1, 10));
+        LinearLayout.LayoutParams cntLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        cntLp.setMargins(dp(8), 0, 0, 0);
+        hdrRow.addView(cntBadge, cntLp);
 
-        TextView btnCustomizeOpts = makeBarButton("⚙ Opcije", 11f, cMint());
-        btnCustomizeOpts.setPadding(dp(9), dp(4), dp(9), dp(4));
-        btnCustomizeOpts.setBackground(pillBg(cSurfaceAlt(), cMint(), 1, 9));
+        View hdrSpacer = new View(this);
+        hdrRow.addView(hdrSpacer, new LinearLayout.LayoutParams(0, dp(1), 1f));
+
+        TextView btnCustomizeOpts = makeBarButton("⚙", 13.5f, cMint());
+        btnCustomizeOpts.setBackground(cardBg(cSurface(), cBorder(), 1, 10));
         btnCustomizeOpts.setOnClickListener(v -> {
             dialog.dismiss();
             showSccOptionsCustomizerDialog(this::showSiteControlCenterDialog);
         });
-        hdrRow.addView(btnCustomizeOpts);
+        LinearLayout.LayoutParams coLp = new LinearLayout.LayoutParams(dp(34), dp(32));
+        coLp.setMargins(0, 0, dp(6), 0);
+        hdrRow.addView(btnCustomizeOpts, coLp);
+
+        TextView btnCloseTop = makeBarButton("✕", 14f, cText());
+        btnCloseTop.setBackground(cardBg(cSurface(), cBorder(), 1, 10));
+        btnCloseTop.setOnClickListener(v -> closeSubDialogToMenuIfNeeded(dialog));
+        hdrRow.addView(btnCloseTop, new LinearLayout.LayoutParams(dp(34), dp(32)));
         box.addView(hdrRow);
 
-        // Color Scheme quick selector bar
+        // Top controls card: Theme presets + auto-reload switch
+        LinearLayout topCard = makeMenuCardContainer();
+        topCard.setPadding(dp(10), dp(10), dp(10), dp(8));
+
         LinearLayout schemeRow = new LinearLayout(this);
         schemeRow.setOrientation(LinearLayout.HORIZONTAL);
         schemeRow.setGravity(Gravity.CENTER_VERTICAL);
         schemeRow.setPadding(0, 0, 0, dp(6));
-
-        TextView lblScheme = new TextView(this);
-        lblScheme.setText("Shema:");
-        lblScheme.setTextColor(cMuted());
-        lblScheme.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        lblScheme.setTypeface(Typeface.DEFAULT_BOLD);
-        lblScheme.setPadding(0, 0, dp(6), 0);
-        schemeRow.addView(lblScheme);
 
         final String[][] quickSchemes = new String[][] {
                 {"dark_grey", "Dark Grey"},
@@ -9266,39 +9296,45 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         };
         for (final String[] qs : quickSchemes) {
             boolean activeSc = qs[0].equals(browserSchemeId);
-            TextView scBtn = makeBarButton(qs[1], 10f, activeSc ? cOnPrimary() : cText());
-            scBtn.setPadding(dp(7), dp(4), dp(7), dp(4));
-            scBtn.setBackground(pillBg(activeSc ? cMint() : cSurfaceAlt(), activeSc ? cMint() : cBorder(), 1, 8));
+            TextView scBtn = makeBarButton(qs[1], 10.5f, activeSc ? Color.BLACK : cText());
+            scBtn.setSingleLine(true);
+            scBtn.setEllipsize(TextUtils.TruncateAt.END);
+            scBtn.setBackground(cardBg(activeSc ? cMint() : cSurfaceAlt(), activeSc ? cMint() : cBorder(), 1, 9));
             scBtn.setOnClickListener(v -> {
                 applyBrowserUiScheme(qs[0]);
                 applyUiTheme();
                 dialog.dismiss();
                 showSiteControlCenterDialog();
             });
-            LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(0, dp(28), 1f);
+            LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(0, dp(30), 1f);
             scLp.setMargins(dp(2), 0, dp(2), 0);
             schemeRow.addView(scBtn, scLp);
         }
-        box.addView(schemeRow);
+        topCard.addView(schemeRow);
 
-        // Auto-reload switch + Domain list filter pills (Svi / Prilagođeni)
-        addSwitchRow(box, "Automatski osvježi stranicu nakon izmjena", isSccAutoReloadEnabled(), this::setSccAutoReloadEnabled);
+        addMinimalSwitchRow(topCard, "↻", "Auto-reload page after changes", isSccAutoReloadEnabled(), this::setSccAutoReloadEnabled);
+        trimTrailingDivider(topCard);
+        box.addView(topCard, marginBottom(dp(10)));
 
-        LinearLayout filterRow = new LinearLayout(this);
-        filterRow.setOrientation(LinearLayout.HORIZONTAL);
-        filterRow.setPadding(0, dp(2), 0, dp(6));
+        // Filter track + search box
+        LinearLayout filterTrack = new LinearLayout(this);
+        filterTrack.setOrientation(LinearLayout.HORIZONTAL);
+        filterTrack.setPadding(dp(4), dp(4), dp(4), dp(4));
+        filterTrack.setBackground(cardBg(cSurface(), cBorder(), 1, 14));
 
-        final TextView pillAll = makeBarButton("Svi siteovi", 11f, cOnPrimary());
-        final TextView pillCustom = makeBarButton("Samo prilagođeni", 11f, cText());
-        LinearLayout.LayoutParams f1Lp = new LinearLayout.LayoutParams(0, dp(30), 1f);
-        f1Lp.setMargins(0, 0, dp(4), 0);
-        filterRow.addView(pillAll, f1Lp);
-        filterRow.addView(pillCustom, new LinearLayout.LayoutParams(0, dp(30), 1f));
-        box.addView(filterRow);
+        final TextView pillAll = makeBarButton("All Sites", 11.5f, Color.BLACK);
+        final TextView pillCustom = makeBarButton("Custom Only", 11.5f, cMuted());
+        LinearLayout.LayoutParams f1Lp = new LinearLayout.LayoutParams(0, dp(32), 1f);
+        f1Lp.setMargins(0, 0, dp(3), 0);
+        filterTrack.addView(pillAll, f1Lp);
+        filterTrack.addView(pillCustom, new LinearLayout.LayoutParams(0, dp(32), 1f));
+        box.addView(filterTrack, marginBottom(dp(8)));
 
-        // Searchable filter input
-        EditText etSearch = styledDialogInput("Pretraži domenu ili naziv...", "", false);
+        EditText etSearch = styledDialogInput("Search domain or custom name...", "", false);
+        etSearch.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
         box.addView(etSearch, marginBottom(dp(8)));
+
+        addMinimalSectionLabel(box, "DOMAINS");
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout list = new LinearLayout(this);
@@ -9306,10 +9342,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         final Runnable[] renderListRef = new Runnable[1];
         renderListRef[0] = () -> {
-            pillAll.setTextColor(!onlyCustomFilter[0] ? Color.BLACK : cText());
-            pillAll.setBackground(pillBg(!onlyCustomFilter[0] ? cMint() : cSurfaceAlt(), !onlyCustomFilter[0] ? cMint() : cBorder(), 1, 9));
-            pillCustom.setTextColor(onlyCustomFilter[0] ? Color.BLACK : cText());
-            pillCustom.setBackground(pillBg(onlyCustomFilter[0] ? cMint() : cSurfaceAlt(), onlyCustomFilter[0] ? cMint() : cBorder(), 1, 9));
+            pillAll.setTextColor(!onlyCustomFilter[0] ? cMint() : cMuted());
+            pillAll.setTypeface(!onlyCustomFilter[0] ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            pillAll.setBackground(!onlyCustomFilter[0] ? cardBg(cSurfaceAlt(), cMint(), 1, 10) : null);
+
+            pillCustom.setTextColor(onlyCustomFilter[0] ? cMint() : cMuted());
+            pillCustom.setTypeface(onlyCustomFilter[0] ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            pillCustom.setBackground(onlyCustomFilter[0] ? cardBg(cSurfaceAlt(), cMint(), 1, 10) : null);
 
             list.removeAllViews();
             String q = etSearch.getText() != null ? etSearch.getText().toString().trim().toLowerCase(Locale.ROOT) : "";
@@ -9338,8 +9377,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(10), dp(8), dp(6), dp(8));
-                row.setBackground(pillBg(isCur ? cMintBg() : cBg(), isCur ? cMint() : cBorder(), 1, 11));
+                row.setPadding(dp(12), dp(10), dp(8), dp(10));
+                row.setBackground(cardBg(isCur ? cMintBg() : cSurface(), isCur ? cMint() : cBorder(), isCur ? 2 : 1, 14));
 
                 LinearLayout infoCol = new LinearLayout(this);
                 infoCol.setOrientation(LinearLayout.VERTICAL);
@@ -9349,20 +9388,20 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 tvTitle.setText(titleStr);
                 tvTitle.setTextColor(isCur ? cMint() : cText());
                 tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
-                tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
                 tvTitle.setSingleLine(true);
                 tvTitle.setEllipsize(TextUtils.TruncateAt.END);
 
-                String meta = "UA:" + uaMode
-                        + (zPct > 0 ? (" • Txt:" + zPct + "%") : "")
-                        + (isSiteFullArticleImages(h) ? " • FullImg" : "")
-                        + (blkCnt > 0 ? (" • Blk:" + blkCnt) : "")
-                        + (drkCnt > 0 ? (" • Dark:" + drkCnt) : "")
-                        + (usrCnt > 0 ? (" • User:" + usrCnt) : "");
+                String meta = "UA: " + uaMode
+                        + (zPct > 0 ? (" • Zoom " + zPct + "%") : "")
+                        + (isSiteFullArticleImages(h) ? " • Full Width" : "")
+                        + (blkCnt > 0 ? (" • Blocked " + blkCnt) : "")
+                        + (drkCnt > 0 ? (" • Dark " + drkCnt) : "")
+                        + (usrCnt > 0 ? (" • User " + usrCnt) : "");
                 TextView tvMeta = new TextView(this);
                 tvMeta.setText(meta);
                 tvMeta.setTextColor(cMuted());
-                tvMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                tvMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
                 tvMeta.setSingleLine(true);
                 tvMeta.setEllipsize(TextUtils.TruncateAt.END);
 
@@ -9374,23 +9413,23 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 });
                 row.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-                TextView btnRename = makeBarButton("✎", 14, cMint());
-                btnRename.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                TextView btnRename = makeBarButton("✎", 13f, cMint());
+                btnRename.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
                 btnRename.setOnClickListener(v -> {
                     dialog.dismiss();
                     AlertDialog.Builder rb = new AlertDialog.Builder(this);
-                    rb.setTitle("Naziv za " + h);
+                    rb.setTitle("Custom Name — " + h);
                     final EditText etName = new EditText(this);
                     etName.setText(customName);
-                    etName.setHint("Prilagođeni naziv sitea...");
+                    etName.setHint("Custom domain label...");
                     etName.setTextColor(cText());
                     etName.setSelection(etName.getText().length());
                     rb.setView(etName);
-                    rb.setPositiveButton("Spremi", (d2, w2) -> {
+                    rb.setPositiveButton("Save", (d2, w2) -> {
                         setCustomDomainDisplayName(h, etName.getText() != null ? etName.getText().toString().trim() : "");
                         showSiteControlCenterDialog();
                     });
-                    rb.setNegativeButton("Odustani", (d2, w2) -> showSiteControlCenterDialog());
+                    rb.setNegativeButton("Cancel", (d2, w2) -> showSiteControlCenterDialog());
                     rb.show();
                 });
                 LinearLayout.LayoutParams rnLp = new LinearLayout.LayoutParams(dp(28), dp(28));
@@ -9398,8 +9437,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 row.addView(btnRename, rnLp);
 
                 if (pos > 0) {
-                    TextView btnUp = makeBarButton("↑", 13, cText());
-                    btnUp.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    TextView btnUp = makeBarButton("↑", 12.5f, cText());
+                    btnUp.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
                     btnUp.setOnClickListener(v -> {
                         List<String> mutable = new ArrayList<>(orderedHosts);
                         int idxA = mutable.indexOf(filtered.get(pos - 1));
@@ -9421,8 +9460,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 }
 
                 if (pos < filtered.size() - 1) {
-                    TextView btnDn = makeBarButton("↓", 13, cText());
-                    btnDn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    TextView btnDn = makeBarButton("↓", 12.5f, cText());
+                    btnDn.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
                     btnDn.setOnClickListener(v -> {
                         List<String> mutable = new ArrayList<>(orderedHosts);
                         int idxA = mutable.indexOf(h);
@@ -9444,8 +9483,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 }
 
                 if (pos > 0) {
-                    TextView btnTop = makeBarButton("⤒", 12, cMint());
-                    btnTop.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    TextView btnTop = makeBarButton("⤒", 12f, cMint());
+                    btnTop.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
                     btnTop.setOnClickListener(v -> {
                         List<String> mutable = new ArrayList<>(orderedHosts);
                         int curI = mutable.indexOf(h);
@@ -9465,8 +9504,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 }
 
                 if (pos < filtered.size() - 1) {
-                    TextView btnBot = makeBarButton("⤓", 12, cSecondary());
-                    btnBot.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    TextView btnBot = makeBarButton("⤓", 12f, cSecondary());
+                    btnBot.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
                     btnBot.setOnClickListener(v -> {
                         List<String> mutable = new ArrayList<>(orderedHosts);
                         int curI = mutable.indexOf(h);
@@ -9485,8 +9524,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     row.addView(btnBot, bLp);
                 }
 
-                TextView btnDel = makeBarButton("×", 16, cDanger());
-                btnDel.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                TextView btnDel = makeBarButton("✕", 13f, cDanger());
+                btnDel.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
                 btnDel.setOnClickListener(v -> {
                     removeDomainFromControlCenterList(h);
                     orderedHosts.remove(h);
@@ -9496,17 +9535,18 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 delLp.setMargins(dp(3), 0, 0, 0);
                 row.addView(btnDel, delLp);
 
-                list.addView(row, marginBottom(dp(5)));
+                list.addView(row, marginBottom(dp(6)));
             }
 
             if (!showAllMore[0] && TextUtils.isEmpty(q) && filtered.size() > maxRecentLimit) {
                 int extraCnt = filtered.size() - maxRecentLimit;
-                Button btnMore = makePillActionButton("More (" + extraCnt + " starijih siteova)", cSurfaceAlt(), cMint());
+                Button btnMore = makePillActionButton("Show More (" + extraCnt + " older sites)", cSurface(), cMint());
+                btnMore.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
                 btnMore.setOnClickListener(v -> {
                     showAllMore[0] = true;
                     renderListRef[0].run();
                 });
-                list.addView(btnMore, marginBottom(dp(5)));
+                list.addView(btnMore, marginBottom(dp(6)));
             }
         };
 
@@ -9527,18 +9567,30 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         renderListRef[0].run();
         scroll.addView(list);
-        int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.50f);
-        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
+        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        Button btnClose = makePillActionButton("Close", cSurfaceAlt(), cText());
+        Button btnClose = makePillActionButton("Close", cSurface(), cText());
+        btnClose.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
         btnClose.setOnClickListener(v -> closeSubDialogToMenuIfNeeded(dialog));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-        clp.setMargins(0, dp(8), 0, 0);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        clp.setMargins(0, dp(10), 0, 0);
         box.addView(btnClose, clp);
 
         attachReturnToMenuOnCancel(dialog);
         dialog.show();
-        styleBottomSheetDialog(dialog);
+        Window sw = dialog.getWindow();
+        if (sw != null) {
+            sw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            sw.setGravity(Gravity.FILL);
+            sw.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            sw.setStatusBarColor(cBg());
+            sw.setNavigationBarColor(cBg());
+            WindowInsetsControllerCompat swic = WindowCompat.getInsetsController(sw, sw.getDecorView());
+            if (swic != null) {
+                swic.setAppearanceLightStatusBars(!isDarkTheme);
+                swic.setAppearanceLightNavigationBars(!isDarkTheme);
+            }
+        }
     }
 
     private void showDomainControlDetailDialog(final String host) {
@@ -9570,43 +9622,56 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             } catch (Exception ignored) {}
         }
 
+        LinearLayout outerBackdrop = new LinearLayout(this);
+        outerBackdrop.setOrientation(LinearLayout.VERTICAL);
+        outerBackdrop.setBackgroundColor(Color.argb(170, 0, 0, 0));
+        outerBackdrop.setPadding(0, dp(8), 0, 0);
+        outerBackdrop.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(bottomSheetBg());
-        box.setPadding(dp(14), dp(14), dp(14), dp(14));
+        box.setBackground(sheetRootBg(cBg(), cBorder()));
+        box.setPadding(dp(14), 0, dp(14), dp(14));
+        outerBackdrop.addView(box, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        box.addView(makeDragHandleBar());
 
         LinearLayout hdrRow = new LinearLayout(this);
         hdrRow.setOrientation(LinearLayout.HORIZONTAL);
         hdrRow.setGravity(Gravity.CENTER_VERTICAL);
-        hdrRow.setPadding(0, 0, 0, dp(8));
+        hdrRow.setPadding(dp(2), dp(4), 0, dp(10));
 
         String customName = getCustomDomainDisplayName(cleanH);
         TextView hdr = new TextView(this);
         hdr.setText(cleanH + (!TextUtils.isEmpty(customName) ? (" • " + customName) : ""));
-        hdr.setTextColor(cMint());
+        hdr.setTextColor(cText());
         hdr.setTypeface(Typeface.DEFAULT_BOLD);
-        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
         hdr.setSingleLine(true);
         hdr.setEllipsize(TextUtils.TruncateAt.END);
         hdrRow.addView(hdr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final boolean[] editOptionsMode = { false };
-        final TextView btnEditOpts = makeBarButton("✎ Uredi opcije", 11f, cMint());
+        final TextView btnEditOpts = makeBarButton("✎ Edit", 11f, cMint());
         btnEditOpts.setPadding(dp(9), dp(4), dp(9), dp(4));
-        btnEditOpts.setBackground(pillBg(cSurfaceAlt(), cMint(), 1, 9));
+        btnEditOpts.setBackground(cardBg(cSurface(), cBorder(), 1, 10));
         hdrRow.addView(btnEditOpts);
 
         if (targetTab != null && targetTab.webView != null) {
             TextView btnReloadTop = makeBarButton("↻", 14f, cText());
-            btnReloadTop.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 9));
+            btnReloadTop.setBackground(cardBg(cSurface(), cBorder(), 1, 10));
             btnReloadTop.setOnClickListener(v -> targetTab.webView.reload());
-            LinearLayout.LayoutParams rlLp = new LinearLayout.LayoutParams(dp(30), dp(28));
+            LinearLayout.LayoutParams rlLp = new LinearLayout.LayoutParams(dp(32), dp(32));
             rlLp.setMargins(dp(5), 0, 0, 0);
             hdrRow.addView(btnReloadTop, rlLp);
         }
         box.addView(hdrRow);
 
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_NoTitleBar).setView(outerBackdrop).create();
 
         final Runnable maybeAutoReloadTab = () -> {
             if (isSccAutoReloadEnabled() && targetTab != null && targetTab.webView != null) {
@@ -9623,9 +9688,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         final Runnable[] renderDetailItems = new Runnable[1];
         renderDetailItems[0] = () -> {
-            btnEditOpts.setText(editOptionsMode[0] ? "✓ Gotovo" : "✎ Uredi opcije");
+            btnEditOpts.setText(editOptionsMode[0] ? "Done" : "✎ Edit");
             btnEditOpts.setTextColor(editOptionsMode[0] ? Color.BLACK : cMint());
-            btnEditOpts.setBackground(pillBg(editOptionsMode[0] ? cMint() : cSurfaceAlt(), cMint(), 1, 9));
+            btnEditOpts.setBackground(cardBg(editOptionsMode[0] ? cMint() : cSurface(), cMint(), 1, 10));
 
             list.removeAllViews();
             List<String> visibleOpts = new ArrayList<>();
@@ -9633,6 +9698,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 if (!detailHidden.contains(id)) visibleOpts.add(id);
             }
 
+            LinearLayout detailCard = makeMenuCardContainer();
             for (int i = 0; i < visibleOpts.size(); i++) {
                 final int vPos = i;
                 final String optId = visibleOpts.get(i);
@@ -9641,7 +9707,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 itemHost.setOrientation(LinearLayout.VERTICAL);
 
                 if ("dark".equals(optId)) {
-                    addSwitchRow(itemHost, "Force Dark on this domain", isSiteForceDark(cleanH), checked -> {
+                    addMinimalSwitchRow(itemHost, "◐", "Force Dark on this domain", isSiteForceDark(cleanH), checked -> {
                         setSiteForceDark(cleanH, checked);
                         if (targetTab != null && targetTab.webView != null) {
                             targetTab.webView.evaluateJavascript("if(window.__hudSetForceDark){window.__hudSetForceDark(" + checked + ", false);}", null);
@@ -9651,14 +9717,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         maybeAutoReloadTab.run();
                     });
                 } else if ("adblock".equals(optId)) {
-                    addSwitchRow(itemHost, "AdBlock on this domain", isSiteAdblockEnabled(cleanH), checked -> {
+                    addMinimalSwitchRow(itemHost, "⬡", "AdBlock on this domain", isSiteAdblockEnabled(cleanH), checked -> {
                         setSiteAdblockEnabled(cleanH, checked);
                         syncAllSitesIntoControlCenterJson();
                         updateBottomBarUi();
                         maybeAutoReloadTab.run();
                     });
                 } else if ("whitelist".equals(optId)) {
-                    addSwitchRow(itemHost, "Whitelist domain (bypass AdBlock)", isHostWhitelisted(cleanH), checked -> {
+                    addMinimalSwitchRow(itemHost, "✓", "Whitelist domain (bypass AdBlock)", isHostWhitelisted(cleanH), checked -> {
                         if (checked) {
                             addHostToWhitelist(cleanH);
                         } else {
@@ -9675,7 +9741,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         maybeAutoReloadTab.run();
                     });
                 } else if ("full_img".equals(optId)) {
-                    addSwitchRow(itemHost, "Full width", isSiteFullArticleImages(cleanH), checked -> {
+                    addMinimalSwitchRow(itemHost, "⤢", "Full width layout", isSiteFullArticleImages(cleanH), checked -> {
                         setSiteFullArticleImages(cleanH, checked);
                         if (targetTab != null && targetTab.webView != null) {
                             targetTab.webView.evaluateJavascript("if(window.__hudSetFullArticleImages){window.__hudSetFullArticleImages(" + checked + ");}", null);
@@ -9684,7 +9750,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         maybeAutoReloadTab.run();
                     });
                 } else if ("auto_fullscreen".equals(optId)) {
-                    addSwitchRow(itemHost, "Default Full Screen", isSiteAutoFullScreen(cleanH), checked -> {
+                    addMinimalSwitchRow(itemHost, "⛶", "Default Full Screen", isSiteAutoFullScreen(cleanH), checked -> {
                         setSiteAutoFullScreen(cleanH, checked);
                         if (targetTab == getCurrentTab()) {
                             if (checked && !isFullScreenMode) {
@@ -9703,18 +9769,17 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     LinearLayout zRow = new LinearLayout(this);
                     zRow.setOrientation(LinearLayout.HORIZONTAL);
                     zRow.setGravity(Gravity.CENTER_VERTICAL);
-                    zRow.setPadding(dp(12), dp(8), dp(10), dp(8));
-                    zRow.setBackground(pillBg(cBg(), cBorder(), 1, 11));
+                    zRow.setPadding(0, dp(8), 0, dp(8));
 
                     final TextView tvZoomLbl = new TextView(this);
                     int curZ = getSiteTextZoom(cleanH);
                     tvZoomLbl.setText("Text size: " + (curZ > 0 ? (curZ + "%") : ("Global (" + textZoomPercent + "%)")));
                     tvZoomLbl.setTextColor(cText());
-                    tvZoomLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                    tvZoomLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
                     zRow.addView(tvZoomLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
                     TextView btnZMinus = makeBarButton("A-", 12f, cText());
-                    btnZMinus.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnZMinus.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
                     btnZMinus.setOnClickListener(v -> {
                         int base = getSiteTextZoom(cleanH) > 0 ? getSiteTextZoom(cleanH) : textZoomPercent;
                         int next = Math.max(70, base - 5);
@@ -9728,7 +9793,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     zRow.addView(btnZMinus, new LinearLayout.LayoutParams(dp(34), dp(28)));
 
                     TextView btnZReset = makeBarButton("Auto", 10.5f, cMint());
-                    btnZReset.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnZReset.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
                     btnZReset.setOnClickListener(v -> {
                         setSiteTextZoom(cleanH, 0);
                         tvZoomLbl.setText("Text size: Global (" + textZoomPercent + "%)");
@@ -9742,7 +9807,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     zRow.addView(btnZReset, zrLp);
 
                     TextView btnZPlus = makeBarButton("A+", 12f, cText());
-                    btnZPlus.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnZPlus.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
                     btnZPlus.setOnClickListener(v -> {
                         int base = getSiteTextZoom(cleanH) > 0 ? getSiteTextZoom(cleanH) : textZoomPercent;
                         int next = Math.min(160, base + 5);
@@ -9754,22 +9819,22 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         syncAllSitesIntoControlCenterJson();
                     });
                     zRow.addView(btnZPlus, new LinearLayout.LayoutParams(dp(34), dp(28)));
-                    itemHost.addView(zRow, marginBottom(dp(6)));
+                    itemHost.addView(zRow);
+                    addHairlineDivider(itemHost);
                 } else if ("styler_scheme".equals(optId)) {
                     LinearLayout scBox = new LinearLayout(this);
                     scBox.setOrientation(LinearLayout.VERTICAL);
-                    scBox.setPadding(dp(10), dp(8), dp(10), dp(8));
-                    scBox.setBackground(pillBg(cBg(), cBorder(), 1, 11));
+                    scBox.setPadding(0, dp(8), 0, dp(8));
 
                     JSONObject activeEntry = findStylerEntryForHost(cleanH);
                     String activeScId = activeEntry != null ? activeEntry.optString("schemeId", "") : "";
-                    String activeScName = activeEntry != null ? activeEntry.optString("name", "Custom") : "Zadano (Force Dark)";
+                    String activeScName = activeEntry != null ? activeEntry.optString("name", "Custom") : "Default (Force Dark)";
 
                     TextView tvScHdr = new TextView(this);
-                    tvScHdr.setText("✦ Styler shema: " + activeScName);
+                    tvScHdr.setText("✦ Styler Scheme: " + activeScName);
                     tvScHdr.setTextColor(cMint());
                     tvScHdr.setTypeface(Typeface.DEFAULT_BOLD);
-                    tvScHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                    tvScHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
                     tvScHdr.setPadding(0, 0, 0, dp(6));
                     scBox.addView(tvScHdr);
 
@@ -9792,13 +9857,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         TextView chip = makeBarButton(sName, 10f, isChosen ? Color.BLACK : cText());
                         chip.setSingleLine(true);
                         chip.setEllipsize(TextUtils.TruncateAt.END);
-                        chip.setBackground(pillBg(isChosen ? cMint() : cSurfaceAlt(), isChosen ? cMint() : cBorder(), 1, 8));
+                        chip.setBackground(cardBg(isChosen ? cMint() : cSurfaceAlt(), isChosen ? cMint() : cBorder(), 1, 9));
                         chip.setOnClickListener(v -> {
                             String freshCss = buildSiteCssFromColors(sBg, sCard, sText, sAcc, sBtn);
                             prefs.edit().putString("styler_selected_scheme_" + cleanH, sId).commit();
                             upsertDomainStylerEntry(cleanH, sId, sName, sBg, sCard, sText, sAcc, sBtn, freshCss, true);
                             syncAllSitesIntoControlCenterJson();
-                            Toast.makeText(this, "✓ Primijenjena shema \"" + sName + "\" na " + cleanH, Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "Applied "" + sName + "" to " + cleanH, Toast.LENGTH_SHORT).show();
                             renderDetailItems[0].run();
                         });
                         LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(28), 1f);
@@ -9806,8 +9871,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         scPills.addView(chip, cLp);
                     }
 
-                    TextView chipOff = makeBarButton("Isključi", 10f, TextUtils.isEmpty(activeScId) ? Color.BLACK : cDanger());
-                    chipOff.setBackground(pillBg(TextUtils.isEmpty(activeScId) ? cMint() : cSurfaceAlt(), cBorder(), 1, 8));
+                    TextView chipOff = makeBarButton("Off", 10f, TextUtils.isEmpty(activeScId) ? Color.BLACK : cDanger());
+                    chipOff.setBackground(cardBg(TextUtils.isEmpty(activeScId) ? cMint() : cSurfaceAlt(), cBorder(), 1, 9));
                     chipOff.setOnClickListener(v -> {
                         JSONArray arr = getStylusStylesArray();
                         JSONArray next = new JSONArray();
@@ -9825,23 +9890,23 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         syncAllSitesIntoControlCenterJson();
                         renderDetailItems[0].run();
                     });
-                    LinearLayout.LayoutParams offLp = new LinearLayout.LayoutParams(dp(54), dp(28));
+                    LinearLayout.LayoutParams offLp = new LinearLayout.LayoutParams(dp(46), dp(28));
                     offLp.setMargins(dp(2), 0, 0, 0);
                     scPills.addView(chipOff, offLp);
 
                     scBox.addView(scPills);
-                    itemHost.addView(scBox, marginBottom(dp(6)));
+                    itemHost.addView(scBox);
+                    addHairlineDivider(itemHost);
                 } else if ("ua_mode".equals(optId)) {
                     LinearLayout uaBox = new LinearLayout(this);
                     uaBox.setOrientation(LinearLayout.HORIZONTAL);
                     uaBox.setGravity(Gravity.CENTER_VERTICAL);
-                    uaBox.setPadding(dp(10), dp(7), dp(8), dp(7));
-                    uaBox.setBackground(pillBg(cBg(), cBorder(), 1, 11));
+                    uaBox.setPadding(0, dp(8), 0, dp(8));
 
                     TextView tvUaLbl = new TextView(this);
-                    tvUaLbl.setText("User-Agent:");
+                    tvUaLbl.setText("User-Agent");
                     tvUaLbl.setTextColor(cText());
-                    tvUaLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                    tvUaLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
                     uaBox.addView(tvUaLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
                     String curUa = getEffectiveUaMode(cleanH);
@@ -9853,7 +9918,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     for (final String[] uo : uaOpts) {
                         boolean sel = uo[0].equals(curUa);
                         TextView uBtn = makeBarButton(uo[1], 10.5f, sel ? Color.BLACK : cText());
-                        uBtn.setBackground(pillBg(sel ? cMint() : cSurfaceAlt(), sel ? cMint() : cBorder(), 1, 8));
+                        uBtn.setBackground(cardBg(sel ? cMint() : cSurfaceAlt(), sel ? cMint() : cBorder(), 1, 9));
                         uBtn.setOnClickListener(v -> {
                             setUaModeForCurrentContext(cleanH, uo[0]);
                             syncAllSitesIntoControlCenterJson();
@@ -9865,16 +9930,17 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         uLp.setMargins(dp(3), 0, 0, 0);
                         uaBox.addView(uBtn, uLp);
                     }
-                    itemHost.addView(uaBox, marginBottom(dp(6)));
+                    itemHost.addView(uaBox);
+                    addHairlineDivider(itemHost);
                 } else if ("embeds".equals(optId)) {
-                    addSwitchRow(itemHost, "Block applets/embeds on this domain", isSiteBlockEmbeds(cleanH), checked -> {
+                    addMinimalSwitchRow(itemHost, "⊞", "Block embeds on this domain", isSiteBlockEmbeds(cleanH), checked -> {
                         setSiteBlockEmbeds(cleanH, checked);
                         syncAllSitesIntoControlCenterJson();
                         updateBottomBarUi();
                         maybeAutoReloadTab.run();
                     });
                 } else if ("js".equals(optId)) {
-                    addSwitchRow(itemHost, "Block Javascript on this domain", !isSiteJsEnabled(cleanH), checked -> {
+                    addMinimalSwitchRow(itemHost, "JS", "Block JavaScript on this domain", !isSiteJsEnabled(cleanH), checked -> {
                         setSiteJsEnabled(cleanH, !checked);
                         if (targetTab != null) applyPerSiteSettingsBeforeLoad(targetTab, cleanH);
                         syncAllSitesIntoControlCenterJson();
@@ -9882,32 +9948,32 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         maybeAutoReloadTab.run();
                     });
                 } else if ("autoplay".equals(optId)) {
-                    addSwitchRow(itemHost, "Allow video autoplay on this domain", isSiteVideoAutoplay(cleanH), checked -> {
+                    addMinimalSwitchRow(itemHost, "▶", "Allow video autoplay on this domain", isSiteVideoAutoplay(cleanH), checked -> {
                         setSiteVideoAutoplay(cleanH, checked);
                         if (targetTab != null) applyPerSiteSettingsBeforeLoad(targetTab, cleanH);
                         syncAllSitesIntoControlCenterJson();
                         maybeAutoReloadTab.run();
                     });
                 } else if ("social".equals(optId)) {
-                    addSwitchRow(itemHost, "Allow social embeds (X, IG, FB, TikTok)", isSiteSocialEmbedsAllowed(cleanH), checked -> {
+                    addMinimalSwitchRow(itemHost, "⇄", "Allow social embeds (X, IG, FB, TikTok)", isSiteSocialEmbedsAllowed(cleanH), checked -> {
                         setSiteSocialEmbedsAllowed(cleanH, checked);
                         if (targetTab != null && targetTab.webView != null) targetTab.webView.reload();
                         syncAllSitesIntoControlCenterJson();
                     });
                 } else if ("autotrans".equals(optId)) {
-                    addSwitchRow(itemHost, "Auto-translate domain", isSiteAutoTranslate(cleanH), checked -> {
+                    addMinimalSwitchRow(itemHost, "Aあ", "Auto-translate domain", isSiteAutoTranslate(cleanH), checked -> {
                         setSiteAutoTranslate(cleanH, checked);
                         syncAllSitesIntoControlCenterJson();
                     });
                 } else if ("nevertrans".equals(optId)) {
-                    addSwitchRow(itemHost, "Never translate domain", neverTranslateSites.contains(cleanH), checked -> {
+                    addMinimalSwitchRow(itemHost, "⊘", "Never translate domain", neverTranslateSites.contains(cleanH), checked -> {
                         if (checked) neverTranslateSites.add(cleanH);
                         else neverTranslateSites.remove(cleanH);
                         saveTranslateListsToPrefs();
                         syncAllSitesIntoControlCenterJson();
                     });
                 } else if ("legacy".equals(optId)) {
-                    addSwitchRow(itemHost, "Legacy Chromium mode (tab)", targetTab != null && targetTab.legacyChromiumMode, checked -> {
+                    addMinimalSwitchRow(itemHost, "Cr", "Legacy Chromium mode (tab)", targetTab != null && targetTab.legacyChromiumMode, checked -> {
                         if (targetTab != null) {
                             setLegacyChromiumForTab(targetTab, checked);
                         } else {
@@ -9917,63 +9983,62 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     });
                 } else if ("blocked_els".equals(optId)) {
                     int blkCnt = getSiteBlockedSelectors(cleanH).length();
-                    addMenuActionRow(itemHost, "⊘ Blocked elements (" + blkCnt + ")", cText(), v -> {
+                    addMinimalListRow(itemHost, "⊘", "Blocked elements", String.valueOf(blkCnt), v -> {
                         dialog.dismiss();
                         showBlockedElementsDialog(targetTab, cleanH);
                     });
                 } else if ("dark_els".equals(optId)) {
                     int drkCnt = getSiteDarkRules(cleanH).length();
-                    addMenuActionRow(itemHost, "◑ Darken / Black picker rules (" + drkCnt + ")", cMint(), v -> {
+                    addMinimalListRow(itemHost, "◑", "Darken / Black picker rules", String.valueOf(drkCnt), v -> {
                         dialog.dismiss();
                         showDarkenedElementsDialog(targetTab, cleanH);
                     });
                 } else if ("user_rules".equals(optId)) {
                     int usrCnt = findUserFilterRulesForHost(cleanH).length();
-                    addMenuActionRow(itemHost, "≡ User filter rules for domain (" + usrCnt + ")", cSecondary(), v -> {
+                    addMinimalListRow(itemHost, "≡", "User filter rules for domain", String.valueOf(usrCnt), v -> {
                         dialog.dismiss();
                         showUserFilterRulesListDialog();
                     });
                 } else if ("styler_css".equals(optId)) {
                     String stCss = getActiveStylusCssForHost(cleanH);
-                    addMenuActionRow(itemHost, "✦ Styler scheme & CSS (" + (TextUtils.isEmpty(stCss) ? "none" : (stCss.length() + " chars")) + ")", cSecondary(), v -> {
+                    addMinimalListRow(itemHost, "✦", "Styler scheme & CSS", TextUtils.isEmpty(stCss) ? "None" : (stCss.length() + " chars"), v -> {
                         dialog.dismiss();
                         showStylerDialog();
                     });
                 } else if ("notes".equals(optId)) {
-                    addMenuActionRow(itemHost, "✎ Domain notes", cText(), v -> {
+                    addMinimalListRow(itemHost, "✎", "Domain notes", null, v -> {
                         dialog.dismiss();
                         showWebsiteNotesDialog("https://" + cleanH);
                     });
                 } else if ("open_tab".equals(optId)) {
-                    addMenuActionRow(itemHost, "↗ Open in tab", cMint(), v -> {
+                    addMinimalListRow(itemHost, "↗", "Open in tab", null, v -> {
                         dialog.dismiss();
                         navigateCurrentTab("https://" + cleanH);
                     });
                 } else if ("reset_site".equals(optId)) {
-                    addMenuActionRow(itemHost, "↺ Reset site (vrati sve na zadano)", cDanger(), v -> {
+                    addMinimalListRow(itemHost, "↺", "Reset site to defaults", "Reset", v -> {
                         resetAllSettingsForDomain(cleanH);
                         dialog.dismiss();
                         showDomainControlDetailDialog(cleanH);
                     });
                 }
 
-                // Inline reorder (↑/↓) & remove/hide (×) bar when "✎ Uredi opcije" is toggled ON
                 if (editOptionsMode[0]) {
                     LinearLayout editStrip = new LinearLayout(this);
                     editStrip.setOrientation(LinearLayout.HORIZONTAL);
                     editStrip.setGravity(Gravity.CENTER_VERTICAL);
-                    editStrip.setPadding(dp(8), dp(2), dp(6), dp(6));
+                    editStrip.setPadding(dp(4), dp(4), dp(4), dp(6));
 
                     TextView tvPos = new TextView(this);
-                    tvPos.setText("Pozicija #" + (vPos + 1) + "  •  " + optId);
+                    tvPos.setText("#" + (vPos + 1) + " • " + optId);
                     tvPos.setTextColor(cMuted());
                     tvPos.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
                     editStrip.addView(tvPos, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
                     if (vPos > 0) {
-                        TextView bUp = makeBarButton("↑ Gore", 10.5f, cText());
+                        TextView bUp = makeBarButton("↑ Up", 10.5f, cText());
                         bUp.setPadding(dp(8), dp(2), dp(8), dp(2));
-                        bUp.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
+                        bUp.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
                         bUp.setOnClickListener(v -> {
                             String prevId = visibleOpts.get(vPos - 1);
                             int a = detailOrder.indexOf(prevId);
@@ -9987,9 +10052,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         editStrip.addView(bUp);
                     }
                     if (vPos < visibleOpts.size() - 1) {
-                        TextView bDn = makeBarButton("↓ Dolje", 10.5f, cText());
+                        TextView bDn = makeBarButton("↓ Down", 10.5f, cText());
                         bDn.setPadding(dp(8), dp(2), dp(8), dp(2));
-                        bDn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
+                        bDn.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
                         bDn.setOnClickListener(v -> {
                             String nextId = visibleOpts.get(vPos + 1);
                             int a = detailOrder.indexOf(optId);
@@ -10007,7 +10072,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     if (vPos > 0) {
                         TextView bTop = makeBarButton("⤒ Top", 10f, cMint());
                         bTop.setPadding(dp(6), dp(2), dp(6), dp(2));
-                        bTop.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
+                        bTop.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
                         bTop.setOnClickListener(v -> {
                             int curI = detailOrder.indexOf(optId);
                             if (curI > 0) {
@@ -10024,7 +10089,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     if (vPos < visibleOpts.size() - 1) {
                         TextView bBot = makeBarButton("⤓ Bot", 10f, cSecondary());
                         bBot.setPadding(dp(6), dp(2), dp(6), dp(2));
-                        bBot.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
+                        bBot.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
                         bBot.setOnClickListener(v -> {
                             int curI = detailOrder.indexOf(optId);
                             if (curI >= 0 && curI < detailOrder.size() - 1) {
@@ -10038,9 +10103,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         bLp.setMargins(dp(3), 0, 0, 0);
                         editStrip.addView(bBot, bLp);
                     }
-                    TextView bRm = makeBarButton("× Ukloni", 10.5f, cDanger());
+                    TextView bRm = makeBarButton("✕ Hide", 10.5f, cDanger());
                     bRm.setPadding(dp(8), dp(2), dp(8), dp(2));
-                    bRm.setBackground(pillBg(cSurfaceAlt(), cDanger(), 1, 7));
+                    bRm.setBackground(cardBg(cSurfaceAlt(), cDanger(), 1, 8));
                     bRm.setOnClickListener(v -> {
                         detailHidden.add(optId);
                         saveSccDetailHiddenSet(detailHidden);
@@ -10053,19 +10118,22 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     itemHost.addView(editStrip);
                 }
 
-                list.addView(itemHost);
+                detailCard.addView(itemHost);
             }
+            trimTrailingDivider(detailCard);
+            list.addView(detailCard, marginBottom(dp(10)));
 
             if (!detailHidden.isEmpty()) {
                 Button btnRestoreHidden = makePillActionButton(
-                        "↺ Vrati uklonjene opcije (" + detailHidden.size() + ")",
-                        cSurfaceAlt(),
+                        "↺ Restore Hidden Options (" + detailHidden.size() + ")",
+                        cSurface(),
                         cMint()
                 );
+                btnRestoreHidden.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
                 btnRestoreHidden.setOnClickListener(v -> {
                     detailHidden.clear();
                     saveSccDetailHiddenSet(detailHidden);
-                    Toast.makeText(this, "✓ Sve uklonjene opcije su vraćene", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "All hidden options restored", Toast.LENGTH_SHORT).show();
                     renderDetailItems[0].run();
                 });
                 list.addView(btnRestoreHidden, marginBottom(dp(6)));
@@ -10079,20 +10147,32 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         renderDetailItems[0].run();
         scroll.addView(list);
-        int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.64f);
-        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
+        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        Button btnBackList = makePillActionButton("← Natrag na popis", cSurfaceAlt(), cText());
+        Button btnBackList = makePillActionButton("← Back to Sites", cSurface(), cText());
+        btnBackList.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
         btnBackList.setOnClickListener(v -> {
             dialog.dismiss();
             showSiteControlCenterDialog();
         });
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-        bLp.setMargins(0, dp(8), 0, 0);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        bLp.setMargins(0, dp(10), 0, 0);
         box.addView(btnBackList, bLp);
 
         dialog.show();
-        styleBottomSheetDialog(dialog);
+        Window sw = dialog.getWindow();
+        if (sw != null) {
+            sw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            sw.setGravity(Gravity.FILL);
+            sw.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            sw.setStatusBarColor(cBg());
+            sw.setNavigationBarColor(cBg());
+            WindowInsetsControllerCompat swic = WindowCompat.getInsetsController(sw, sw.getDecorView());
+            if (swic != null) {
+                swic.setAppearanceLightStatusBars(!isDarkTheme);
+                swic.setAppearanceLightNavigationBars(!isDarkTheme);
+            }
+        }
     }
 
     private JSONArray getSiteDarkRules(String host) {
