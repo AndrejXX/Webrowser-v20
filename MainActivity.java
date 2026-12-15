@@ -437,7 +437,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean autoClearHistoryOnExit = false;
     private String customHomeUrl = BUILTIN_HOME_URL;
     private boolean isFullScreenMode = false;
-    private boolean globalDefaultFullScreen = false;
     private boolean isOneHandMode = false;
     private boolean autoHideBottomBar = false;
     private boolean edgeGesturesEnabled = true;
@@ -813,7 +812,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         saveBrowsingHistory = prefs.getBoolean("save_browsing_history", true);
         autoClearHistoryOnExit = prefs.getBoolean("auto_clear_history_on_exit", false);
         customHomeUrl = prefs.getString("custom_home_url", BUILTIN_HOME_URL);
-        globalDefaultFullScreen = prefs.getBoolean("global_default_fullscreen", false);
         autoHideBottomBar = prefs.getBoolean("auto_hide_bottom_bar", false);
         edgeGesturesEnabled = prefs.getBoolean("edge_gestures_enabled", true);
         pullDownOpensSettings = prefs.getBoolean("pull_down_opens_settings", true);
@@ -5894,7 +5892,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         if (progressBar.getProgress() < 15) progressBar.setProgress(15);
                     }
                     String pageH = extractHost(safeUrl);
-                    boolean wantSiteFs = !TextUtils.isEmpty(pageH) && (globalDefaultFullScreen || isSiteAutoFullScreen(pageH));
+                    boolean wantSiteFs = !TextUtils.isEmpty(pageH) && isSiteAutoFullScreen(pageH);
                     if (wantSiteFs && !isFullScreenMode) {
                         isFullScreenMode = true;
                         applyFullScreenState();
@@ -6243,16 +6241,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 showPageDarkCover(initUrl);
             }
             target.webView.loadUrl(initUrl);
-        }
-        String tabH = getEffectiveHostForTab(target);
-        boolean wantFsOnTab = !TextUtils.isEmpty(tabH) && !BUILTIN_HOME_URL.equals(target.url)
-                && (globalDefaultFullScreen || isSiteAutoFullScreen(tabH));
-        if (wantFsOnTab && !isFullScreenMode) {
-            isFullScreenMode = true;
-            applyFullScreenState();
-        } else if (!wantFsOnTab && isFullScreenMode) {
-            isFullScreenMode = false;
-            applyFullScreenState();
         }
         updateBottomBarUi();
         saveSessionState();
@@ -12082,7 +12070,6 @@ JSONArray tbArr = new JSONArray();
             backup.put("rssHomeCustomCss", getHomeNewsCustomCss());
             settings.put("restoreLastSession", restoreLastSession);
             settings.put("customHomeUrl", customHomeUrl);
-            settings.put("globalDefaultFullScreen", globalDefaultFullScreen);
             settings.put("autoHideBottomBar", autoHideBottomBar);
             settings.put("edgeGesturesEnabled", edgeGesturesEnabled);
             settings.put("pullDownOpensSettings", pullDownOpensSettings);
@@ -12362,7 +12349,6 @@ JSONArray tbArr = new JSONArray();
                 showHomeNewsFeed = st.optBoolean("showHomeNewsFeed", showHomeNewsFeed);
                 restoreLastSession = st.optBoolean("restoreLastSession", restoreLastSession);
                 customHomeUrl = st.optString("customHomeUrl", customHomeUrl);
-                globalDefaultFullScreen = st.optBoolean("globalDefaultFullScreen", globalDefaultFullScreen);
                 autoHideBottomBar = st.optBoolean("autoHideBottomBar", autoHideBottomBar);
                 edgeGesturesEnabled = st.optBoolean("edgeGesturesEnabled", edgeGesturesEnabled);
                 pullDownOpensSettings = st.optBoolean("pullDownOpensSettings", pullDownOpensSettings);
@@ -12398,7 +12384,6 @@ JSONArray tbArr = new JSONArray();
                         .putBoolean("show_home_news_feed", showHomeNewsFeed)
                         .putBoolean("startup_restore_session", restoreLastSession)
                         .putString("custom_home_url", customHomeUrl)
-                        .putBoolean("global_default_fullscreen", globalDefaultFullScreen)
                         .putBoolean("auto_hide_bottom_bar", autoHideBottomBar)
                         .putBoolean("edge_gestures_enabled", edgeGesturesEnabled)
                         .putBoolean("pull_down_opens_settings", pullDownOpensSettings)
@@ -14712,29 +14697,11 @@ JSONArray tbArr = new JSONArray();
                     returnToMenuOnClose = true;
                     showSiteControlCenterDialog();
                 });
-                addMinimalSwitchRow(quickUnderGridCard, "⛶", "Default Full Screen", globalDefaultFullScreen, checked -> {
-                    globalDefaultFullScreen = checked;
-                    prefs.edit().putBoolean("global_default_fullscreen", checked).apply();
-                    boolean onWebSite = hasHost && !BUILTIN_HOME_URL.equals(tab.url);
-                    if (checked && onWebSite && !isFullScreenMode) {
-                        isFullScreenMode = true;
-                        applyFullScreenState();
-                        updateBottomBarUi();
-                    } else if (!checked && isFullScreenMode) {
-                        boolean keepForHost = onWebSite && isSiteAutoFullScreen(host);
-                        if (!keepForHost) {
-                            isFullScreenMode = false;
-                            applyFullScreenState();
-                            updateBottomBarUi();
-                        }
-                    }
-                    Toast.makeText(this, checked ? "Default Full Screen ON" : "Default Full Screen OFF", Toast.LENGTH_SHORT).show();
-                });
                 trimTrailingDivider(quickUnderGridCard);
                 LinearLayout.LayoutParams qugLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 );
-                qugLp.setMargins(0, dp(8), 0, dp(4));
+                qugLp.setMargins(0, dp(8), 0, dp(8));
                 list.addView(quickUnderGridCard, qugLp);
             }
 
