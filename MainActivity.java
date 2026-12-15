@@ -180,23 +180,22 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     );
 
     private static final List<String> DEFAULT_MENU_TOP_ORDER = Arrays.asList(
-            "back", "forward", "refresh", "home", "bookmark", "find",
-            "adblock", "translate", "desktop", "history",
-            "fullscreen", "onehand", "picker", "dark_picker", "color_picker", "site_control", "legacy_chromium", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "googlebot",
-            "ip_whois", "clear_urls", "site_notes",
-            "consent_matic", "single_file"
+            "back", "forward", "refresh", "home", "bookmark",
+            "adblock", "site_control", "stylus", "fullscreen",
+            "picker", "dark_picker", "color_picker", "onehand",
+            "find", "translate", "desktop", "googlebot",
+            "consent_matic", "clear_urls", "cookie_inspector", "auto_reload",
+            "history", "site_notes", "single_file", "qr_scanner"
     );
 
     private static final List<String> DEFAULT_MENU_LIST_ORDER = Arrays.asList(
-            "site_control", "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab",
-            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_settings", "pull_down_refresh", "hide_google_ai", "pinch_zoom", "legacy_chromium", "native_address_bar", "font_size", "grid_icon_size",
-            "save_offline", "download_video", "qr_scanner", "qr_generator", "auto_reload", "cookie_inspector", "reader_mode", "tts_reader", "news_feed", "export_pdf", "blocked_elements", "darkened_elements", "add_speed_dial",
-            "site_dark", "site_adblock", "site_embeds", "site_js", "site_autoplay", "site_autotrans", "offer_translate", "translate_settings", "site_clear_data",
-            "ad_filters", "ad_whitelist", "bottom_bar_icons", "menu_folders", "home_page",
-            "restore_session", "dark_ui_theme", "cookie_killer", "popup_blocker",
-            "bg_play", "video_autoplay", "ext_ip_whois", "ext_clear_urls",
-            "ext_site_notes", "ext_consent_matic", "ext_single_file", "ext_stylus",
-            "backup_buttons", "incognito_tab", "clear_cache"
+            "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab", "incognito_tab",
+            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_gesture", "hide_google_ai", "pinch_zoom", "native_address_bar", "font_size", "grid_icon_size",
+            "site_dark", "site_adblock",
+            "save_offline", "download_video", "reader_mode", "tts_reader", "news_feed", "export_pdf", "qr_generator", "ip_whois", "add_speed_dial", "legacy_chromium",
+            "ad_filters", "ad_whitelist", "cookie_banners", "popup_blocker", "bg_play", "video_autoplay",
+            "offer_translate", "translate_settings", "bottom_bar_icons", "menu_folders", "home_page",
+            "restore_session", "dark_ui_theme", "backup_buttons", "clear_cache"
     );
 
     private static class AdFilterDef {
@@ -499,7 +498,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private final Set<String> dismissedAutocompleteUrls = new HashSet<>();
 
     // v16 optional bottom bar icon widgets
-    private TextView btnTimer;
+    private final Map<String, Boolean> siteJsCache = new ConcurrentHashMap<>();
+    private String lastDarkBrowserSchemeId = "dark_grey";
     private TextView btnIpWhois;
     private TextView btnClearUrls;
     private TextView btnSiteNotes;
@@ -730,6 +730,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private void loadActiveBrowserPalette() {
         browserSchemeId = prefs.getString("browser_ui_scheme_id", "dark_grey");
+        lastDarkBrowserSchemeId = prefs.getString("last_dark_browser_scheme_id", "dark_grey");
         browserBgColor = parseHexColorSafe(prefs.getString("browser_ui_bg", "#16181c"), Color.parseColor("#16181c"));
         browserCardColor = parseHexColorSafe(prefs.getString("browser_ui_card", "#1f2228"), Color.parseColor("#1f2228"));
         browserBtnColor = parseHexColorSafe(prefs.getString("browser_ui_btn", "#282c34"), Color.parseColor("#282c34"));
@@ -1077,6 +1078,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             adHostDecisionCache.clear();
             siteAdblockCache.clear();
             siteEmbedsCache.clear();
+        siteJsCache.clear();
             if (serverGeoCache.size() > 60) {
                 serverGeoCache.clear();
             }
@@ -1217,7 +1219,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
         if (autoClearHistoryOnExit) {
             cachedHistoryArray = new JSONArray();
-            prefs.edit().putString("history_v1", "[]").commit();
+            prefs.edit().putString("history_v1", "[]").apply();
         }
         saveSessionState();
         bgExecutor.shutdownNow();
@@ -1237,6 +1239,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         GradientDrawable d = new GradientDrawable();
         d.setColor(fillColor);
         d.setCornerRadius(dp(radiusDp));
+        if (strokeDp > 0) d.setStroke(dp(strokeDp), strokeColor);
         return d;
     }
 
@@ -1259,9 +1262,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private View makeDragHandleBar() {
         LinearLayout wrap = new LinearLayout(this);
+        wrap.setTag("__hud_drag_handle");
         wrap.setOrientation(LinearLayout.HORIZONTAL);
         wrap.setGravity(Gravity.CENTER);
-        wrap.setPadding(0, dp(8), 0, dp(4));
+        wrap.setPadding(0, dp(8), 0, dp(6));
         View pill = new View(this);
         pill.setBackground(pillBg(cBorder(), Color.TRANSPARENT, 0, 3));
         wrap.addView(pill, new LinearLayout.LayoutParams(dp(38), dp(4)));
@@ -1288,11 +1292,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private GradientDrawable urlPillBg(int fillColor, int strokeColor, int strokeDp, int radiusDp) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(fillColor);
-        d.setCornerRadius(dp(radiusDp));
-        if (strokeDp > 0) d.setStroke(dp(strokeDp), strokeColor);
-        return d;
+        return cardBg(fillColor, strokeColor, strokeDp, radiusDp);
     }
 
     private void styleBottomSheetDialog(AlertDialog dialog) {
@@ -1301,7 +1301,214 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setGravity(Gravity.BOTTOM);
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setNavigationBarColor(cBg());
+            WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(w, w.getDecorView());
+            if (wic != null) {
+                wic.setAppearanceLightNavigationBars(!isDarkTheme);
+            }
+            try {
+                View custom = w.findViewById(android.R.id.custom);
+                if (custom instanceof ViewGroup && ((ViewGroup) custom).getChildCount() > 0) {
+                    View rootChild = ((ViewGroup) custom).getChildAt(0);
+                    if (rootChild instanceof LinearLayout) {
+                        LinearLayout ll = (LinearLayout) rootChild;
+                        boolean hasHandle = ll.getChildCount() > 0 && "__hud_drag_handle".equals(ll.getChildAt(0).getTag());
+                        if (!hasHandle) {
+                            ll.addView(makeDragHandleBar(), 0);
+                            ll.setPadding(ll.getPaddingLeft(), dp(2), ll.getPaddingRight(), ll.getPaddingBottom());
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
         }
+    }
+
+    private interface IntCallback {
+        void onIndex(int index);
+    }
+
+    private void showStyledInputSheet(
+            String titleText,
+            String subtitleText,
+            String hintText,
+            String initialValue,
+            boolean multiline,
+            String positiveLabel,
+            final StringCallback onSave,
+            final Runnable onCancel
+    ) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(16), dp(6), dp(16), dp(16));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(titleText);
+        tvTitle.setTextColor(cText());
+        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        tvTitle.setPadding(dp(2), dp(4), dp(2), TextUtils.isEmpty(subtitleText) ? dp(10) : dp(4));
+        box.addView(tvTitle);
+
+        if (!TextUtils.isEmpty(subtitleText)) {
+            TextView tvSub = new TextView(this);
+            tvSub.setText(subtitleText);
+            tvSub.setTextColor(cMuted());
+            tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            tvSub.setPadding(dp(2), 0, dp(2), dp(10));
+            box.addView(tvSub);
+        }
+
+        final EditText et = styledDialogInput(hintText, initialValue == null ? "" : initialValue, false);
+        if (multiline) {
+            et.setSingleLine(false);
+            et.setMinLines(2);
+            et.setMaxLines(5);
+            et.setGravity(Gravity.TOP | Gravity.START);
+        }
+        et.setSelection(et.getText().length());
+        box.addView(et, marginBottom(dp(12)));
+
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(box).create();
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button btnCancel = makePillActionButton("Cancel", cSurface(), cText());
+        btnCancel.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
+        btnCancel.setOnClickListener(v -> {
+            dlg.dismiss();
+            if (onCancel != null) onCancel.run();
+        });
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        cLp.setMargins(0, 0, dp(6), 0);
+        btns.addView(btnCancel, cLp);
+
+        Button btnOk = makePillActionButton(positiveLabel, cMint(), Color.BLACK);
+        btnOk.setBackground(cardBg(cMint(), cMint(), 0, 12));
+        btnOk.setOnClickListener(v -> {
+            String val = et.getText() != null ? et.getText().toString().trim() : "";
+            dlg.dismiss();
+            if (onSave != null) onSave.onString(val);
+        });
+        btns.addView(btnOk, new LinearLayout.LayoutParams(0, dp(40), 1f));
+
+        box.addView(btns);
+        dlg.setOnCancelListener(d -> { if (onCancel != null) onCancel.run(); });
+        dlg.show();
+        styleBottomSheetDialog(dlg);
+    }
+
+    private void showStyledConfirmSheet(
+            String titleText,
+            String messageText,
+            String positiveLabel,
+            final Runnable onConfirm
+    ) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(16), dp(6), dp(16), dp(16));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(titleText);
+        tvTitle.setTextColor(cText());
+        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        tvTitle.setPadding(dp(2), dp(4), dp(2), dp(6));
+        box.addView(tvTitle);
+
+        if (!TextUtils.isEmpty(messageText)) {
+            TextView tvMsg = new TextView(this);
+            tvMsg.setText(messageText);
+            tvMsg.setTextColor(cSecondary());
+            tvMsg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            tvMsg.setPadding(dp(2), 0, dp(2), dp(14));
+            box.addView(tvMsg);
+        }
+
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(box).create();
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button btnCancel = makePillActionButton("Cancel", cSurface(), cText());
+        btnCancel.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
+        btnCancel.setOnClickListener(v -> dlg.dismiss());
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        cLp.setMargins(0, 0, dp(6), 0);
+        btns.addView(btnCancel, cLp);
+
+        Button btnOk = makePillActionButton(positiveLabel, cMint(), Color.BLACK);
+        btnOk.setBackground(cardBg(cMint(), cMint(), 0, 12));
+        btnOk.setOnClickListener(v -> {
+            dlg.dismiss();
+            if (onConfirm != null) onConfirm.run();
+        });
+        btns.addView(btnOk, new LinearLayout.LayoutParams(0, dp(40), 1f));
+
+        box.addView(btns);
+        dlg.show();
+        styleBottomSheetDialog(dlg);
+    }
+
+    private void showStyledListPickerSheet(
+            String titleText,
+            String[] items,
+            final IntCallback onPick,
+            final Runnable onCancel
+    ) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(16), dp(6), dp(16), dp(16));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(titleText);
+        tvTitle.setTextColor(cText());
+        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        tvTitle.setPadding(dp(2), dp(4), dp(2), dp(10));
+        box.addView(tvTitle);
+
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(box).create();
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        for (int i = 0; i < items.length; i++) {
+            final int idx = i;
+            TextView row = new TextView(this);
+            row.setText(items[i]);
+            row.setTextColor(cText());
+            row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            row.setPadding(dp(14), dp(11), dp(14), dp(11));
+            row.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
+            row.setOnClickListener(v -> {
+                dlg.dismiss();
+                if (onPick != null) onPick.onIndex(idx);
+            });
+            list.addView(row, marginBottom(dp(6)));
+        }
+
+        scroll.addView(list);
+        int maxH = Math.min(dp(340), (int) (getResources().getDisplayMetrics().heightPixels * 0.52f));
+        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
+
+        Button btnClose = makePillActionButton("Close", cSurface(), cText());
+        btnClose.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
+        btnClose.setOnClickListener(v -> {
+            dlg.dismiss();
+            if (onCancel != null) onCancel.run();
+        });
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        bLp.setMargins(0, dp(8), 0, 0);
+        box.addView(btnClose, bLp);
+
+        dlg.setOnCancelListener(d -> { if (onCancel != null) onCancel.run(); });
+        dlg.show();
+        styleBottomSheetDialog(dlg);
     }
 
     private void closeSubDialogToMenuIfNeeded(AlertDialog dialog) {
@@ -1323,11 +1530,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private GradientDrawable bottomSheetBg() {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(cSurface());
-        float r = dp(18);
-        d.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-        return d;
+        return sheetRootBg(cBg(), cBorder());
     }
 
     // =========================================================================
@@ -2742,7 +2945,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         sdHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         sdHdrRow.addView(sdHdr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView sdEditBtn = makeBarButton("✎ Uredi", 10.5f, cMint());
+        TextView sdEditBtn = makeBarButton("✎ Edit", 10.5f, cMint());
         sdEditBtn.setPadding(dp(8), dp(2), dp(8), dp(2));
         sdEditBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
         sdEditBtn.setOnClickListener(v -> {
@@ -2751,7 +2954,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         });
         sdHdrRow.addView(sdEditBtn);
 
-        TextView sdAddBtn = makeBarButton("+ Dodaj", 10.5f, cText());
+        TextView sdAddBtn = makeBarButton("+ Add", 10.5f, cText());
         sdAddBtn.setPadding(dp(8), dp(2), dp(8), dp(2));
         sdAddBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
         sdAddBtn.setOnClickListener(v -> {
@@ -3276,14 +3479,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
-    private void showUndoClosedTabBanner(String label) {
-        if (hideUndoRunnable != null) {
-            uiHandler.removeCallbacks(hideUndoRunnable);
-            hideUndoRunnable = null;
-        }
-        if (undoBanner != null) undoBanner.setVisibility(View.GONE);
-    }
-
     private void undoCloseLastTab() {
         if (closedTabsHistory.isEmpty()) return;
         if (hideUndoRunnable != null) uiHandler.removeCallbacks(hideUndoRunnable);
@@ -3303,17 +3498,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             ClosedTabRecord r = closedTabsHistory.get(closedTabsHistory.size() - 1 - i);
             labels[i] = r.title + "\n" + extractHost(r.url);
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Recently closed tabs")
-                .setItems(labels, (d, which) -> {
-                    int realIdx = closedTabsHistory.size() - 1 - which;
-                    if (realIdx >= 0 && realIdx < closedTabsHistory.size()) {
-                        ClosedTabRecord rec = closedTabsHistory.remove(realIdx);
-                        createNewTab(rec.url, false, true);
-                    }
-                })
-                .setNegativeButton("Close", null)
-                .show();
+        showStyledListPickerSheet("Recently Closed Tabs", labels, which -> {
+            int realIdx = closedTabsHistory.size() - 1 - which;
+            if (realIdx >= 0 && realIdx < closedTabsHistory.size()) {
+                ClosedTabRecord rec = closedTabsHistory.remove(realIdx);
+                createNewTab(rec.url, false, true);
+            }
+        }, null);
     }
 
     // =========================================================================
@@ -6926,30 +7117,29 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 editBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 9));
                 editBtn.setOnClickListener(v -> {
                     dialog.dismiss();
-                    AlertDialog.Builder eb = new AlertDialog.Builder(this);
-                    eb.setTitle("Uredi blokirani URL / selektor");
-                    final EditText etEdit = new EditText(this);
-                    etEdit.setText(selector);
-                    etEdit.setTextColor(cText());
-                    etEdit.setSingleLine(false);
-                    etEdit.setSelection(etEdit.getText().length());
-                    eb.setView(etEdit);
-                    eb.setPositiveButton("Spremi", (d2, w2) -> {
-                        String nextVal = etEdit.getText() != null ? etEdit.getText().toString().trim() : "";
-                        if (!TextUtils.isEmpty(nextVal)) {
-                            try {
-                                arr.put(idx, nextVal);
-                                saveSiteBlockedSelectors(host, arr);
-                                if (tab != null && tab.webView != null) {
-                                    tab.webView.evaluateJavascript("if(window.__hudApplySelectors){window.__hudApplySelectors(" + arr.toString() + ");}", null);
+                    showStyledInputSheet(
+                            "Edit Blocked Selector / URL",
+                            null,
+                            "CSS selector or URL...",
+                            selector,
+                            true,
+                            "Save",
+                            nextVal -> {
+                                if (!TextUtils.isEmpty(nextVal)) {
+                                    try {
+                                        arr.put(idx, nextVal);
+                                        saveSiteBlockedSelectors(host, arr);
+                                        if (tab != null && tab.webView != null) {
+                                            tab.webView.evaluateJavascript("if(window.__hudApplySelectors){window.__hudApplySelectors(" + arr.toString() + ");}", null);
+                                        }
+                                        Toast.makeText(this, "Rule updated", Toast.LENGTH_SHORT).show();
+                                        scheduleSyncSiteControlCenter();
+                                    } catch (Exception ignored) {}
                                 }
-                                Toast.makeText(this, "Ažurirano pravilo", Toast.LENGTH_SHORT).show();
-                            } catch (Exception ignored) {}
-                        }
-                        showBlockedElementsDialog(tab, host);
-                    });
-                    eb.setNegativeButton("Odustani", (d2, w2) -> showBlockedElementsDialog(tab, host));
-                    eb.show();
+                                showBlockedElementsDialog(tab, host);
+                            },
+                            () -> showBlockedElementsDialog(tab, host)
+                    );
                 });
                 LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(dp(34), dp(34));
                 eLp.setMargins(dp(6), 0, 0, 0);
@@ -7092,10 +7282,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     Toast.makeText(this, "No images found on this page", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                new AlertDialog.Builder(this)
-                        .setTitle("Download all images?")
-                        .setMessage("Images found: " + imgs.length() + ". Save all to Downloads?")
-                        .setPositiveButton("Save all", (d, w) -> {
+                showStyledConfirmSheet(
+                        "Download All Images?",
+                        "Images found: " + imgs.length() + ". Save all to Downloads?",
+                        "Save All",
+                        () -> {
                             for (int i = 0; i < imgs.length(); i++) {
                                 String u = imgs.optString(i);
                                 if (!TextUtils.isEmpty(u)) {
@@ -7103,9 +7294,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                                 }
                             }
                             Toast.makeText(this, "Started downloading " + imgs.length() + " images", Toast.LENGTH_LONG).show();
-                        })
-                        .setNegativeButton("Cancel", null)
-                        .show();
+                        }
+                );
             } catch (Exception e) {
                 Toast.makeText(this, "Failed to read images", Toast.LENGTH_SHORT).show();
             }
@@ -7708,18 +7898,22 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         return false;
     }
 
+    private String extractRegistrableTail(String h) {
+        if (TextUtils.isEmpty(h)) return "";
+        int lastDot = h.lastIndexOf('.');
+        if (lastDot <= 0) return h;
+        int prevDot = h.lastIndexOf('.', lastDot - 1);
+        return prevDot < 0 ? h : h.substring(prevDot + 1);
+    }
+
     private boolean isSameSite(String reqHost, String pageHost) {
         if (TextUtils.isEmpty(reqHost) || TextUtils.isEmpty(pageHost)) return false;
         if (reqHost.equals(pageHost) || reqHost.endsWith("." + pageHost) || pageHost.endsWith("." + reqHost)) {
             return true;
         }
-        String[] rp = reqHost.split("\\.");
-        String[] pp = pageHost.split("\\.");
-        if (rp.length >= 2 && pp.length >= 2) {
-            return rp[rp.length - 1].equals(pp[pp.length - 1])
-                    && rp[rp.length - 2].equals(pp[pp.length - 2]);
-        }
-        return false;
+        String rTail = extractRegistrableTail(reqHost);
+        String pTail = extractRegistrableTail(pageHost);
+        return !rTail.isEmpty() && rTail.equals(pTail);
     }
 
     private boolean isAdHostBlocked(String reqHost, String pageHost) {
@@ -8235,28 +8429,26 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 editBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 9));
                 editBtn.setOnClickListener(v -> {
                     dialog.dismiss();
-                    AlertDialog.Builder eb = new AlertDialog.Builder(this);
-                    eb.setTitle("Uredi User filter pravilo / URL");
-                    final EditText etEdit = new EditText(this);
-                    etEdit.setText(r);
-                    etEdit.setTextColor(cText());
-                    etEdit.setSingleLine(false);
-                    etEdit.setSelection(etEdit.getText().length());
-                    eb.setView(etEdit);
-                    eb.setPositiveButton("Spremi", (d2, w2) -> {
-                        String nextVal = etEdit.getText() != null ? etEdit.getText().toString().trim() : "";
-                        if (!TextUtils.isEmpty(nextVal)) {
-                            try {
-                                rules.put(idx, nextVal);
-                                saveUserFilterRules(rules);
-                                rebuildAdFilterIndexAsync(null);
-                                Toast.makeText(this, "Ažurirano User filter pravilo", Toast.LENGTH_SHORT).show();
-                            } catch (Exception ignored) {}
-                        }
-                        showUserFilterRulesListDialog();
-                    });
-                    eb.setNegativeButton("Odustani", (d2, w2) -> showUserFilterRulesListDialog());
-                    eb.show();
+                    showStyledInputSheet(
+                            "Edit User Filter Rule",
+                            null,
+                            "Filter rule or URL...",
+                            r,
+                            true,
+                            "Save",
+                            nextVal -> {
+                                if (!TextUtils.isEmpty(nextVal)) {
+                                    try {
+                                        rules.put(idx, nextVal);
+                                        saveUserFilterRules(rules);
+                                        rebuildAdFilterIndexAsync(null);
+                                        Toast.makeText(this, "User filter rule updated", Toast.LENGTH_SHORT).show();
+                                    } catch (Exception ignored) {}
+                                }
+                                showUserFilterRulesListDialog();
+                            },
+                            this::showUserFilterRulesListDialog
+                    );
                 });
                 LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(dp(32), dp(32));
                 eLp.setMargins(dp(6), 0, 0, 0);
@@ -8464,7 +8656,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void setUaModeForCurrentContext(String host, String uaMode) {
         String cleanH = normHostKey(host);
         if (!TextUtils.isEmpty(cleanH)) {
-            prefs.edit().putString("site_ua_" + cleanH, uaMode).commit();
+            prefs.edit().putString("site_ua_" + cleanH, uaMode).apply();
             for (BrowserTab t : tabs) {
                 if (t != null && t.webView != null) {
                     String th = normHostKey(getEffectiveHostForTab(t));
@@ -8476,7 +8668,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
         } else {
             globalUaMode = uaMode;
-            prefs.edit().putString("global_ua_mode", uaMode).commit();
+            prefs.edit().putString("global_ua_mode", uaMode).apply();
         }
     }
 
@@ -8537,7 +8729,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         String h = normHostKey(host);
         if (!TextUtils.isEmpty(h)) {
             siteForceDarkCache.put(h, enabled);
-            prefs.edit().putBoolean("site_dark_" + h, enabled).commit();
+            prefs.edit().putBoolean("site_dark_" + h, enabled).apply();
         }
     }
 
@@ -8550,7 +8742,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void setSiteSocialEmbedsAllowed(String host, boolean allowed) {
         String h = normHostKey(host);
         if (!TextUtils.isEmpty(h)) {
-            prefs.edit().putBoolean("site_social_embeds_" + h, allowed).commit();
+            prefs.edit().putBoolean("site_social_embeds_" + h, allowed).apply();
         }
     }
 
@@ -8586,7 +8778,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void setSiteFullArticleImages(String host, boolean enabled) {
         String h = normHostKey(host);
         if (!TextUtils.isEmpty(h)) {
-            prefs.edit().putBoolean("site_full_img_" + h, enabled).commit();
+            prefs.edit().putBoolean("site_full_img_" + h, enabled).apply();
         }
     }
 
@@ -8599,7 +8791,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void setSiteAutoFullScreen(String host, boolean enabled) {
         String h = normHostKey(host);
         if (!TextUtils.isEmpty(h)) {
-            prefs.edit().putBoolean("site_auto_fullscreen_" + h, enabled).commit();
+            prefs.edit().putBoolean("site_auto_fullscreen_" + h, enabled).apply();
         }
     }
 
@@ -8615,10 +8807,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         String h = normHostKey(host);
         if (TextUtils.isEmpty(h)) return;
         if (zoomPercent <= 0) {
-            prefs.edit().remove("site_text_zoom_" + h).commit();
+            prefs.edit().remove("site_text_zoom_" + h).apply();
         } else {
             int clamped = Math.max(70, Math.min(160, zoomPercent));
-            prefs.edit().putInt("site_text_zoom_" + h, clamped).commit();
+            prefs.edit().putInt("site_text_zoom_" + h, clamped).apply();
         }
     }
 
@@ -8627,7 +8819,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private void setSccAutoReloadEnabled(boolean enabled) {
-        prefs.edit().putBoolean("scc_auto_reload_on_change", enabled).commit();
+        prefs.edit().putBoolean("scc_auto_reload_on_change", enabled).apply();
     }
 
     private static final List<String> DEFAULT_SCC_DETAIL_ORDER = Arrays.asList(
@@ -8639,11 +8831,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private String getSccOptionDisplayName(String optId) {
         if ("dark".equals(optId)) return "Force Dark na domeni";
         if ("adblock".equals(optId)) return "AdBlock na domeni";
-        if ("whitelist".equals(optId)) return "Whitelist domena (zaobiđi AdBlock)";
+        if ("whitelist".equals(optId)) return "Whitelist domain (bypass AdBlock)";
         if ("full_img".equals(optId)) return "Full width (article images)";
         if ("auto_fullscreen".equals(optId)) return "Auto Full Screen na domeni";
         if ("text_zoom".equals(optId)) return "Text size (%)";
-        if ("styler_scheme".equals(optId)) return "Brza Styler shema za domenu";
+        if ("styler_scheme".equals(optId)) return "Quick Styler scheme for domain";
         if ("ua_mode".equals(optId)) return "User-Agent (Android / Googlebot / Desktop)";
         if ("embeds".equals(optId)) return "Blokiraj applete / embede na domeni";
         if ("js".equals(optId)) return "Blokiraj JavaScript na domeni";
@@ -8655,10 +8847,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if ("blocked_els".equals(optId)) return "Blokirani elementi (popis)";
         if ("dark_els".equals(optId)) return "Darken / Black picker pravila";
         if ("user_rules".equals(optId)) return "User filter pravila za domenu";
-        if ("styler_css".equals(optId)) return "Styler shema i CSS uređivač";
+        if ("styler_css".equals(optId)) return "Styler scheme & CSS editor";
         if ("notes".equals(optId)) return "Bilješke za domenu";
         if ("open_tab".equals(optId)) return "Otvori domenu u kartici";
-        if ("reset_site".equals(optId)) return "Reset site (vrati sve na zadano)";
+        if ("reset_site".equals(optId)) return "Reset site to defaults";
         return optId;
     }
 
@@ -8683,7 +8875,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void saveSccDetailOrderList(List<String> list) {
         JSONArray arr = new JSONArray();
         for (String id : list) arr.put(id);
-        prefs.edit().putString("scc_detail_order_v1", arr.toString()).commit();
+        prefs.edit().putString("scc_detail_order_v1", arr.toString()).apply();
     }
 
     private Set<String> getSccDetailHiddenSet() {
@@ -8703,7 +8895,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void saveSccDetailHiddenSet(Set<String> hidden) {
         JSONArray arr = new JSONArray();
         for (String id : hidden) arr.put(id);
-        prefs.edit().putString("scc_detail_hidden_v1", arr.toString()).commit();
+        prefs.edit().putString("scc_detail_hidden_v1", arr.toString()).apply();
     }
 
     private void showSccOptionsCustomizerDialog(final Runnable onClosedCallback) {
@@ -8713,7 +8905,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         box.setPadding(dp(14), dp(14), dp(14), dp(14));
 
         TextView hdr = new TextView(this);
-        hdr.setText("UREDI OPCIJE U SITE CONTROL CENTRU");
+        hdr.setText("CUSTOMIZE SITE CONTROL OPTIONS");
         hdr.setTextColor(cMint());
         hdr.setTypeface(Typeface.DEFAULT_BOLD);
         hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
@@ -8721,7 +8913,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         box.addView(hdr);
 
         TextView sub = new TextView(this);
-        sub.setText("Pomiči opcije gore/dolje (↑ ↓) ili ukloni/sakrij (×) one koje ne koristiš.");
+        sub.setText("Move options up/down (↑ ↓) or hide (×) items you do not use.");
         sub.setTextColor(cMuted());
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         sub.setPadding(0, 0, 0, dp(8));
@@ -8849,7 +9041,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
 
             if (!hiddenIds.isEmpty()) {
-                addMinimalSectionLabel(list, "UKLONJENE / SKRIVENE OPCIJE (" + hiddenIds.size() + ")");
+                addMinimalSectionLabel(list, "HIDDEN OPTIONS (" + hiddenIds.size() + ")");
                 for (final String hidId : hiddenIds) {
                     LinearLayout hRow = new LinearLayout(this);
                     hRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -8865,7 +9057,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     tvH.setEllipsize(TextUtils.TruncateAt.END);
                     hRow.addView(tvH, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-                    TextView btnRestore = makeBarButton("+ Vrati", 11f, cMint());
+                    TextView btnRestore = makeBarButton("+ Restore", 11f, cMint());
                     btnRestore.setPadding(dp(8), dp(3), dp(8), dp(3));
                     btnRestore.setBackground(pillBg(cBg(), cMint(), 1, 8));
                     btnRestore.setOnClickListener(v -> {
@@ -8888,7 +9080,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setPadding(0, dp(8), 0, 0);
 
-        Button btnResetDef = makePillActionButton("↺ Zadano", cSurfaceAlt(), cSecondary());
+        Button btnResetDef = makePillActionButton("↺ Defaults", cSurfaceAlt(), cSecondary());
         btnResetDef.setOnClickListener(v -> {
             order.clear();
             order.addAll(DEFAULT_SCC_DETAIL_ORDER);
@@ -9025,6 +9217,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             o.put("syncedAt", System.currentTimeMillis());
         } catch (Exception ignored) {}
         return o;
+    }
+
+    private final Runnable debouncedSccSyncRunnable = this::syncAllSitesIntoControlCenterJson;
+
+    private void scheduleSyncSiteControlCenter() {
+        uiHandler.removeCallbacks(debouncedSccSyncRunnable);
+        uiHandler.postDelayed(debouncedSccSyncRunnable, 350L);
     }
 
     private JSONObject syncAllSitesIntoControlCenterJson() {
@@ -9425,20 +9624,19 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 btnRename.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
                 btnRename.setOnClickListener(v -> {
                     dialog.dismiss();
-                    AlertDialog.Builder rb = new AlertDialog.Builder(this);
-                    rb.setTitle("Custom Name — " + h);
-                    final EditText etName = new EditText(this);
-                    etName.setText(customName);
-                    etName.setHint("Custom domain label...");
-                    etName.setTextColor(cText());
-                    etName.setSelection(etName.getText().length());
-                    rb.setView(etName);
-                    rb.setPositiveButton("Save", (d2, w2) -> {
-                        setCustomDomainDisplayName(h, etName.getText() != null ? etName.getText().toString().trim() : "");
-                        showSiteControlCenterDialog();
-                    });
-                    rb.setNegativeButton("Cancel", (d2, w2) -> showSiteControlCenterDialog());
-                    rb.show();
+                    showStyledInputSheet(
+                            "Custom Name — " + h,
+                            null,
+                            "Custom domain label...",
+                            customName,
+                            false,
+                            "Save",
+                            val -> {
+                                setCustomDomainDisplayName(h, val);
+                                showSiteControlCenterDialog();
+                            },
+                            this::showSiteControlCenterDialog
+                    );
                 });
                 LinearLayout.LayoutParams rnLp = new LinearLayout.LayoutParams(dp(28), dp(28));
                 rnLp.setMargins(dp(3), 0, 0, 0);
@@ -9720,14 +9918,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         if (targetTab != null && targetTab.webView != null) {
                             targetTab.webView.evaluateJavascript("if(window.__hudSetForceDark){window.__hudSetForceDark(" + checked + ", false);}", null);
                         }
-                        syncAllSitesIntoControlCenterJson();
+                        scheduleSyncSiteControlCenter();
                         updateBottomBarUi();
                         maybeAutoReloadTab.run();
                     });
                 } else if ("adblock".equals(optId)) {
                     addMinimalSwitchRow(itemHost, "⬡", "AdBlock on this domain", isSiteAdblockEnabled(cleanH), checked -> {
                         setSiteAdblockEnabled(cleanH, checked);
-                        syncAllSitesIntoControlCenterJson();
+                        scheduleSyncSiteControlCenter();
                         updateBottomBarUi();
                         maybeAutoReloadTab.run();
                     });
@@ -9744,7 +9942,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                             }
                             saveAdblockWhitelistArray(nextWl);
                         }
-                        syncAllSitesIntoControlCenterJson();
+                        scheduleSyncSiteControlCenter();
                         updateBottomBarUi();
                         maybeAutoReloadTab.run();
                     });
@@ -9868,7 +10066,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         chip.setBackground(cardBg(isChosen ? cMint() : cSurfaceAlt(), isChosen ? cMint() : cBorder(), 1, 9));
                         chip.setOnClickListener(v -> {
                             String freshCss = buildSiteCssFromColors(sBg, sCard, sText, sAcc, sBtn);
-                            prefs.edit().putString("styler_selected_scheme_" + cleanH, sId).commit();
+                            prefs.edit().putString("styler_selected_scheme_" + cleanH, sId).apply();
                             upsertDomainStylerEntry(cleanH, sId, sName, sBg, sCard, sText, sAcc, sBtn, freshCss, true);
                             syncAllSitesIntoControlCenterJson();
                             Toast.makeText(this, "Applied \"" + sName + "\" to " + cleanH, Toast.LENGTH_SHORT).show();
@@ -9891,7 +10089,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                             if (!cleanH.equals(ih)) next.put(o);
                         }
                         saveStylusStylesArray(next);
-                        prefs.edit().remove("styler_selected_scheme_" + cleanH).commit();
+                        prefs.edit().remove("styler_selected_scheme_" + cleanH).apply();
                         if (targetTab != null && targetTab.webView != null) {
                             targetTab.webView.evaluateJavascript("if(window.__hudApplyStylusCss){window.__hudApplyStylusCss('');}", null);
                         }
@@ -9943,7 +10141,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 } else if ("embeds".equals(optId)) {
                     addMinimalSwitchRow(itemHost, "⊞", "Block embeds on this domain", isSiteBlockEmbeds(cleanH), checked -> {
                         setSiteBlockEmbeds(cleanH, checked);
-                        syncAllSitesIntoControlCenterJson();
+                        scheduleSyncSiteControlCenter();
                         updateBottomBarUi();
                         maybeAutoReloadTab.run();
                     });
@@ -9951,7 +10149,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     addMinimalSwitchRow(itemHost, "JS", "Block JavaScript on this domain", !isSiteJsEnabled(cleanH), checked -> {
                         setSiteJsEnabled(cleanH, !checked);
                         if (targetTab != null) applyPerSiteSettingsBeforeLoad(targetTab, cleanH);
-                        syncAllSitesIntoControlCenterJson();
+                        scheduleSyncSiteControlCenter();
                         updateBottomBarUi();
                         maybeAutoReloadTab.run();
                     });
@@ -10199,13 +10397,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private String darkModeDisplayLabel(String mode) {
-        if ("bg_only".equals(mode)) return "Samo tamna pozadina";
-        if ("bg_text".equals(mode)) return "Tamna pozadina + svijetli tekst";
+        if ("bg_only".equals(mode)) return "Dark background only";
+        if ("bg_text".equals(mode)) return "Dark background + light text";
         if ("text_only".equals(mode)) return "Samo tekst u svijetlo";
         if ("dim_media".equals(mode)) return "Priguši slike / filter";
-        if ("strip_bg".equals(mode)) return "Ukloni svijetlu pozadinsku sliku/gradijent";
+        if ("strip_bg".equals(mode)) return "Remove light background image/gradient";
         if ("invert_soft".equals(mode)) return "Pametna inverzija elementa";
-        return "Tamna pozadina + tekst";
+        return "Dark background + text";
     }
 
     private String buildDarkRulesCssForHost(String host) {
@@ -10449,14 +10647,20 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private boolean isSiteJsEnabled(String host) {
         if (TextUtils.isEmpty(host)) return true;
-        if (prefs.contains("site_js_" + host)) {
-            return prefs.getBoolean("site_js_" + host, globalJsEnabled);
-        }
-        return globalJsEnabled;
+        Boolean cached = siteJsCache.get(host);
+        if (cached != null) return cached;
+        boolean v = prefs.contains("site_js_" + host)
+                ? prefs.getBoolean("site_js_" + host, globalJsEnabled)
+                : globalJsEnabled;
+        siteJsCache.put(host, v);
+        return v;
     }
 
     private void setSiteJsEnabled(String host, boolean enabled) {
-        if (!TextUtils.isEmpty(host)) prefs.edit().putBoolean("site_js_" + host, enabled).apply();
+        if (!TextUtils.isEmpty(host)) {
+            siteJsCache.put(host, enabled);
+            prefs.edit().putBoolean("site_js_" + host, enabled).apply();
+        }
     }
 
     private void applyPerSiteSettingsBeforeLoad(BrowserTab tab, String host) {
@@ -11004,9 +11208,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             labels[i] = TextUtils.isEmpty(u) ? ("Account #" + (i + 1)) : u;
         }
 
-        new AlertDialog.Builder(this)
-                .setTitle("Choose account for " + host)
-                .setItems(labels, (d, which) -> {
+        showStyledListPickerSheet(
+                "Choose Account — " + host,
+                labels,
+                which -> {
                     JSONObject chosen = creds.optJSONObject(which);
                     if (chosen != null && tab.webView != null) {
                         String u = chosen.optString("username", "");
@@ -11016,8 +11221,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                                 null
                         );
                     }
-                })
-                .show();
+                },
+                null
+        );
     }
 
 
@@ -11037,20 +11243,20 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         box.setPadding(dp(16), dp(14), dp(16), dp(14));
 
         TextView title = new TextView(this);
-        title.setText("Uredi login i lozinku");
+        title.setText("Edit Login & Password");
         title.setTextColor(cPrimary());
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         title.setPadding(0, 0, 0, dp(10));
         box.addView(title);
 
-        EditText etHost = styledDialogInput("Domena / Host (npr. forum.hr)", initHost, false);
+        EditText etHost = styledDialogInput("Domain / Host (e.g. example.com)", initHost, false);
         box.addView(etHost, marginBottom(dp(8)));
 
         EditText etUser = styledDialogInput("Login / Username / Email", initUser, false);
         box.addView(etUser, marginBottom(dp(8)));
 
-        EditText etPass = styledDialogInput("Password / Lozinka", initPass, false);
+        EditText etPass = styledDialogInput("Password", initPass, false);
         box.addView(etPass, marginBottom(dp(12)));
 
         AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
@@ -11058,7 +11264,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         LinearLayout btns = new LinearLayout(this);
         btns.setOrientation(LinearLayout.HORIZONTAL);
 
-        Button btnCancel = makePillActionButton("Odustani", cSurfaceAlt(), cText());
+        Button btnCancel = makePillActionButton("Cancel", cSurfaceAlt(), cText());
         btnCancel.setOnClickListener(v -> {
             dialog.dismiss();
             showPasswordManagerDialog();
@@ -11067,7 +11273,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         cLp.setMargins(0, 0, dp(6), 0);
         btns.addView(btnCancel, cLp);
 
-        Button btnSave = makePillActionButton("Spremi", cPrimary(), cOnPrimary());
+        Button btnSave = makePillActionButton("Save", cPrimary(), cOnPrimary());
         btnSave.setOnClickListener(v -> {
             String newHost = etHost.getText() != null ? etHost.getText().toString().trim().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "") : "";
             String newUser = etUser.getText() != null ? etUser.getText().toString().trim() : "";
@@ -11349,7 +11555,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         box.setPadding(dp(16), dp(14), dp(16), dp(14));
 
         TextView title = new TextView(this);
-        title.setText("Uredi Bookmark");
+        title.setText("Edit Bookmark");
         title.setTextColor(cPrimary());
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
@@ -11367,7 +11573,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         LinearLayout btns = new LinearLayout(this);
         btns.setOrientation(LinearLayout.HORIZONTAL);
 
-        Button btnCancel = makePillActionButton("Odustani", cSurfaceAlt(), cText());
+        Button btnCancel = makePillActionButton("Cancel", cSurfaceAlt(), cText());
         btnCancel.setOnClickListener(v -> {
             dialog.dismiss();
             showBookmarksDialog();
@@ -11376,7 +11582,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         cLp.setMargins(0, 0, dp(6), 0);
         btns.addView(btnCancel, cLp);
 
-        Button btnSave = makePillActionButton("Spremi", cPrimary(), cOnPrimary());
+        Button btnSave = makePillActionButton("Save", cPrimary(), cOnPrimary());
         btnSave.setOnClickListener(v -> {
             String newTitle = etTitle.getText() != null ? etTitle.getText().toString().trim() : "";
             String newUrlRaw = etUrl.getText() != null ? etUrl.getText().toString().trim() : "";
@@ -11571,7 +11777,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         searchRow.setGravity(Gravity.CENTER_VERTICAL);
         searchRow.setPadding(0, 0, 0, dp(8));
 
-        final EditText etSearch = styledDialogInput("🔍 Search history (title or URL)...", "", false);
+        final EditText etSearch = styledDialogInput("Search history (title or URL)...", "", false);
         searchRow.addView(etSearch, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
         final TextView btnClearSearch = makeBarButton("×", 16f, cMuted());
@@ -12002,7 +12208,7 @@ JSONArray tbArr = new JSONArray();
                         pCount++;
                     } catch (Exception ignored) {}
                 }
-                prefs.edit().putString("passwords_v1", curP.toString()).commit();
+                prefs.edit().putString("passwords_v1", curP.toString()).apply();
             }
 
             if (data.has("bookmarks")) {
@@ -12433,10 +12639,6 @@ JSONArray tbArr = new JSONArray();
                 null
         );
         updateBottomBarUi();
-    }
-
-    private void toggleTranslateLanguage() {
-        showQuickTargetLanguagePicker(true);
     }
 
     private JSONArray translateBatchStrings(JSONArray texts, String targetLang) {
@@ -13661,7 +13863,7 @@ JSONArray tbArr = new JSONArray();
         nLp.setMargins(0, 0, dp(6), 0);
         actions.addView(btnNew, nLp);
 
-        Button btnIncog = makePillActionButton("🕵️ Incognito", cSurfaceAlt(), cText());
+        Button btnIncog = makePillActionButton("◎ Incognito", cSurfaceAlt(), cText());
         btnIncog.setBackground(pillBg(cSurfaceAlt(), cPrimary(), 1, 20));
         btnIncog.setOnClickListener(v -> {
             dialog.dismiss();
@@ -13681,6 +13883,16 @@ JSONArray tbArr = new JSONArray();
         Set<String> allValid = new HashSet<>();
         allValid.addAll(DEFAULT_MENU_TOP_ORDER);
         allValid.addAll(DEFAULT_MENU_LIST_ORDER);
+
+        if (!prefs.getBoolean("v100_layout_reset_done", false)) {
+            prefs.edit()
+                    .remove("menu_top_order_v1")
+                    .remove("menu_list_order_v1")
+                    .remove("menu_hidden_items_v1")
+                    .remove("custom_menu_labels_v1")
+                    .putBoolean("v100_layout_reset_done", true)
+                    .apply();
+        }
 
         customMenuLabels.clear();
         if (prefs.contains("custom_menu_labels_v1")) {
@@ -13856,6 +14068,7 @@ JSONArray tbArr = new JSONArray();
             case "force_dark": return "Force Dark";
             case "auto_hide_bar": return "Auto-Hide";
             case "edge_gestures": return "Gestures";
+            case "pull_down_gesture": return "Pull-Down";
             case "pull_down_settings": return "Pull Menu";
             case "pull_down_refresh": return "Pull Refresh";
             case "hide_google_ai": return "Hide AI";
@@ -13890,6 +14103,7 @@ JSONArray tbArr = new JSONArray();
             case "home_page": return "Home URL";
             case "restore_session": return "Session";
             case "dark_ui_theme": return "Dark UI";
+            case "cookie_banners": return "Cookie Banners";
             case "cookie_killer": return "Cookies";
             case "popup_blocker": return "Pop-ups";
             case "bg_play": return "BG Play";
@@ -13925,6 +14139,7 @@ JSONArray tbArr = new JSONArray();
             case "force_dark": return "◐";
             case "auto_hide_bar": return "↕\uFE0E";
             case "edge_gestures": return "⇄";
+            case "pull_down_gesture": return "↓";
             case "pull_down_settings": return "↓";
             case "pull_down_refresh": return "↻\uFE0E";
             case "hide_google_ai": return "✦";
@@ -13959,6 +14174,7 @@ JSONArray tbArr = new JSONArray();
             case "home_page": return "⌂";
             case "restore_session": return "↻\uFE0E";
             case "dark_ui_theme": return "☾";
+            case "cookie_banners": return "⛨";
             case "cookie_killer": return "⊘";
             case "popup_blocker": return "⊠";
             case "bg_play": return "▷";
@@ -13988,6 +14204,7 @@ JSONArray tbArr = new JSONArray();
             case "force_dark": return "Force Dark for websites";
             case "auto_hide_bar": return "Auto-hide bottom bar";
             case "edge_gestures": return "Edge swipe gestures (Back/Forward)";
+            case "pull_down_gesture": return "Pull-down gesture";
             case "pull_down_settings": return "Pull-down gesture opens Settings";
             case "pull_down_refresh": return "Pull-down gesture opens refresh";
             case "hide_google_ai": return "Hide Google AI in search results";
@@ -13997,7 +14214,7 @@ JSONArray tbArr = new JSONArray();
             case "qr_scanner": return "QR skener (kamera / galerija)";
             case "qr_generator": return "QR kod za trenutni URL";
             case "auto_reload": return "Automatsko osvježavanje (Auto-Reload)";
-            case "cookie_inspector": return "Kolačići, localStorage & JSON izvoz";
+            case "cookie_inspector": return "Cookies, localStorage & JSON export";
             case "font_size": return "Font size";
             case "grid_icon_size": return "Grid icon size";
             case "block_embeds": return "Block applets/embeds";
@@ -14027,6 +14244,7 @@ JSONArray tbArr = new JSONArray();
             case "home_page": return "Home page";
             case "restore_session": return "Restore last session on startup";
             case "dark_ui_theme": return "Dark UI theme";
+            case "cookie_banners": return "Cookie banners";
             case "cookie_killer": return "Cookie-Banner Killer";
             case "popup_blocker": return "Pop-up blocker";
             case "bg_play": return "Background playback";
@@ -14550,9 +14768,10 @@ JSONArray tbArr = new JSONArray();
                 } else {
                     if (isDefaultListOrder) {
                         String newSection = null;
-                        if ("force_dark".equals(id)) newSection = "DISPLAY & GESTURES";
-                        else if ("save_offline".equals(id)) newSection = "PAGE TOOLS";
+                        if ("bookmarks".equals(id)) newSection = "LIBRARY & TABS";
+                        else if ("force_dark".equals(id)) newSection = "DISPLAY & GESTURES";
                         else if ("site_dark".equals(id) && hasHost) newSection = "DOMAIN: " + host.toUpperCase(Locale.ROOT);
+                        else if ("save_offline".equals(id)) newSection = "PAGE TOOLS";
                         else if ("ad_filters".equals(id)) newSection = "SETTINGS & SYSTEM";
 
                         if (newSection != null) {
@@ -14982,6 +15201,43 @@ JSONArray tbArr = new JSONArray();
                     Toast.makeText(this, edgeGesturesEnabled ? "Edge gestures ON" : "Edge gestures OFF", Toast.LENGTH_SHORT).show();
                 });
                 break;
+            case "pull_down_gesture":
+                addMinimalTopToggle(parent, icon, label, pullDownOpensSettings || pullDownOpensRefresh, v -> {
+                    if (!pullDownOpensSettings && !pullDownOpensRefresh) {
+                        pullDownOpensSettings = true; pullDownOpensRefresh = false;
+                    } else if (pullDownOpensSettings) {
+                        pullDownOpensSettings = false; pullDownOpensRefresh = true;
+                    } else {
+                        pullDownOpensSettings = false; pullDownOpensRefresh = false;
+                    }
+                    prefs.edit()
+                            .putBoolean("pull_down_opens_settings", pullDownOpensSettings)
+                            .putBoolean("pull_down_opens_refresh", pullDownOpensRefresh)
+                            .apply();
+                    String nextLabel = pullDownOpensRefresh ? "Refresh" : (pullDownOpensSettings ? "Open Menu" : "Off");
+                    Toast.makeText(this, "Pull-down gesture: " + nextLabel, Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                });
+                break;
+            case "cookie_banners":
+                addMinimalTopToggle(parent, icon, label, extConsentMaticEnabled || globalCookieKiller, v -> {
+                    if (extConsentMaticEnabled) {
+                        extConsentMaticEnabled = false; globalCookieKiller = true;
+                    } else if (globalCookieKiller) {
+                        extConsentMaticEnabled = false; globalCookieKiller = false;
+                    } else {
+                        extConsentMaticEnabled = true; globalCookieKiller = false;
+                    }
+                    prefs.edit()
+                            .putBoolean("ext_consent_matic_enabled", extConsentMaticEnabled)
+                            .putBoolean("global_cookie_killer", globalCookieKiller)
+                            .apply();
+                    updateBottomBarUi();
+                    String nextCb = extConsentMaticEnabled ? "Auto-Reject" : (globalCookieKiller ? "CSS Hide" : "Off");
+                    Toast.makeText(this, "Cookie banners: " + nextCb, Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                });
+                break;
             case "pull_down_settings":
                 addMinimalTopToggle(parent, icon, label, pullDownOpensSettings, v -> {
                     pullDownOpensSettings = !pullDownOpensSettings;
@@ -15238,7 +15494,9 @@ JSONArray tbArr = new JSONArray();
                 break;
             case "dark_ui_theme":
                 addMinimalTopToggle(parent, icon, label, isDarkTheme, v -> {
-                    applyBrowserUiScheme(isDarkTheme ? "white" : "dark_grey");
+                    String darkTarget = TextUtils.isEmpty(lastDarkBrowserSchemeId) || "white".equals(lastDarkBrowserSchemeId)
+                            ? "dark_grey" : lastDarkBrowserSchemeId;
+                    applyBrowserUiScheme(isDarkTheme ? "white" : darkTarget);
                     dialog.dismiss();
                     showMainMenuDialog();
                 });
@@ -15635,6 +15893,29 @@ JSONArray tbArr = new JSONArray();
                     prefs.edit().putBoolean("edge_gestures_enabled", checked).apply();
                 });
                 break;
+            case "pull_down_gesture": {
+                String pdMode = pullDownOpensRefresh ? "Refresh" : (pullDownOpensSettings ? "Open Menu" : "Off");
+                addMinimalListRow(list, "↓", lbl, pdMode, v -> {
+                    if (!pullDownOpensSettings && !pullDownOpensRefresh) {
+                        pullDownOpensSettings = true;
+                        pullDownOpensRefresh = false;
+                    } else if (pullDownOpensSettings) {
+                        pullDownOpensSettings = false;
+                        pullDownOpensRefresh = true;
+                    } else {
+                        pullDownOpensSettings = false;
+                        pullDownOpensRefresh = false;
+                    }
+                    prefs.edit()
+                            .putBoolean("pull_down_opens_settings", pullDownOpensSettings)
+                            .putBoolean("pull_down_opens_refresh", pullDownOpensRefresh)
+                            .apply();
+                    String nextLabel = pullDownOpensRefresh ? "Refresh" : (pullDownOpensSettings ? "Open Menu" : "Off");
+                    Toast.makeText(this, "Pull-down gesture: " + nextLabel, Toast.LENGTH_SHORT).show();
+                    if (onRefreshMenu != null) onRefreshMenu.run();
+                });
+                break;
+            }
             case "pull_down_settings":
                 addMinimalSwitchRow(list, "↓", lbl, pullDownOpensSettings, checked -> {
                     pullDownOpensSettings = checked;
@@ -15947,15 +16228,45 @@ JSONArray tbArr = new JSONArray();
                 break;
             case "dark_ui_theme":
                 addMinimalSwitchRow(list, "☾", lbl, isDarkTheme, checked -> {
-                    applyBrowserUiScheme(checked ? "dark_grey" : "white");
+                    String darkTarget = TextUtils.isEmpty(lastDarkBrowserSchemeId) || "white".equals(lastDarkBrowserSchemeId)
+                            ? "dark_grey" : lastDarkBrowserSchemeId;
+                    applyBrowserUiScheme(checked ? darkTarget : "white");
                     dialog.dismiss();
                     showMainMenuDialog();
                 });
                 break;
+            case "cookie_banners": {
+                String cbMode = extConsentMaticEnabled ? "Auto-Reject" : (globalCookieKiller ? "CSS Hide" : "Off");
+                addMinimalListRow(list, "⛨", lbl, cbMode, v -> {
+                    if (extConsentMaticEnabled) {
+                        extConsentMaticEnabled = false;
+                        globalCookieKiller = true;
+                    } else if (globalCookieKiller) {
+                        extConsentMaticEnabled = false;
+                        globalCookieKiller = false;
+                    } else {
+                        extConsentMaticEnabled = true;
+                        globalCookieKiller = false;
+                    }
+                    prefs.edit()
+                            .putBoolean("ext_consent_matic_enabled", extConsentMaticEnabled)
+                            .putBoolean("global_cookie_killer", globalCookieKiller)
+                            .apply();
+                    updateBottomBarUi();
+                    String nextCb = extConsentMaticEnabled ? "Auto-Reject" : (globalCookieKiller ? "CSS Hide" : "Off");
+                    Toast.makeText(this, "Cookie banners: " + nextCb, Toast.LENGTH_SHORT).show();
+                    if (onRefreshMenu != null) onRefreshMenu.run();
+                });
+                break;
+            }
             case "cookie_killer":
                 addMinimalSwitchRow(list, "⊘", lbl, globalCookieKiller, checked -> {
                     globalCookieKiller = checked;
-                    prefs.edit().putBoolean("global_cookie_killer", checked).apply();
+                    if (checked) extConsentMaticEnabled = false;
+                    prefs.edit()
+                            .putBoolean("global_cookie_killer", checked)
+                            .putBoolean("ext_consent_matic_enabled", extConsentMaticEnabled)
+                            .apply();
                 });
                 break;
             case "popup_blocker":
@@ -16453,9 +16764,9 @@ JSONArray tbArr = new JSONArray();
         row.setText(label);
         row.setTextColor(textColor);
         row.setTypeface(Typeface.DEFAULT_BOLD);
-        row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        row.setPadding(dp(12), dp(10), dp(12), dp(10));
-        row.setBackground(pillBg(cBg(), cBorder(), 1, 11));
+        row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        row.setPadding(dp(14), dp(11), dp(14), dp(11));
+        row.setBackground(cardBg(cSurface(), cBorder(), 1, 13));
         row.setOnClickListener(click);
         parent.addView(row, marginBottom(dp(6)));
     }
@@ -16466,7 +16777,8 @@ JSONArray tbArr = new JSONArray();
         tv.setTextColor(cMuted());
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        tv.setPadding(dp(2), dp(8), dp(2), dp(5));
+        tv.setLetterSpacing(0.06f);
+        tv.setPadding(dp(4), dp(10), dp(4), dp(6));
         parent.addView(tv);
     }
 
@@ -16478,22 +16790,25 @@ JSONArray tbArr = new JSONArray();
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(6), dp(8), dp(6));
-        row.setBackground(pillBg(cBg(), cBorder(), 1, 10));
+        row.setPadding(dp(14), dp(8), dp(10), dp(8));
+        row.setBackground(cardBg(cSurface(), cBorder(), 1, 13));
 
         TextView tv = new TextView(this);
         tv.setText(label);
         tv.setTextColor(cText());
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Switch sw = new Switch(this);
+        final Switch sw = new Switch(this);
         styleGreenSwitch(sw);
         sw.setChecked(initial);
         sw.setOnCheckedChangeListener((buttonView, isChecked) -> cb.onChanged(isChecked));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(v -> sw.setChecked(!sw.isChecked()));
         row.addView(sw);
 
-        parent.addView(row, marginBottom(dp(5)));
+        parent.addView(row, marginBottom(dp(6)));
     }
 
     private Button makePillActionButton(String text, int bgColor, int fgColor) {
@@ -16503,7 +16818,8 @@ JSONArray tbArr = new JSONArray();
         b.setTextColor(fgColor);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        b.setBackground(pillBg(bgColor, bgColor, 0, 20));
+        boolean hasBorder = (bgColor == cSurface() || bgColor == cSurfaceAlt() || bgColor == cBg());
+        b.setBackground(cardBg(bgColor, hasBorder ? cBorder() : bgColor, hasBorder ? 1 : 0, 12));
         return b;
     }
 
@@ -16515,8 +16831,8 @@ JSONArray tbArr = new JSONArray();
         et.setTextColor(cText());
         et.setHintTextColor(cMuted());
         et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        et.setPadding(dp(12), dp(8), dp(12), dp(8));
-        et.setBackground(pillBg(cBg(), cBorder(), 1, 10));
+        et.setPadding(dp(12), dp(9), dp(12), dp(9));
+        et.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
         if (isPassword) {
             et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         }
@@ -16709,7 +17025,7 @@ JSONArray tbArr = new JSONArray();
         hdrRow.setPadding(0, 0, 0, dp(8));
 
         TextView hdr = new TextView(this);
-        hdr.setText(isEdit ? ("UREDI PREČAC (#" + (editIndex + 1) + ")") : "+ NOVI SPEED DIAL PREČAC");
+        hdr.setText(isEdit ? ("EDIT SHORTCUT (#" + (editIndex + 1) + ")") : "+ NEW SPEED DIAL SHORTCUT");
         hdr.setTextColor(cMint());
         hdr.setTypeface(Typeface.DEFAULT_BOLD);
         hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
@@ -16846,7 +17162,7 @@ JSONArray tbArr = new JSONArray();
             rLp.setMargins(0, 0, dp(5), 0);
             editTools.addView(btnRight, rLp);
 
-            Button btnDel = makePillActionButton("Obriši", cDanger(), Color.WHITE);
+            Button btnDel = makePillActionButton("Delete", cDanger(), Color.WHITE);
             btnDel.setOnClickListener(v -> {
                 removeSpeedDialByIndex(editIndex);
                 dialog.dismiss();
@@ -16859,13 +17175,13 @@ JSONArray tbArr = new JSONArray();
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
 
-        Button btnCancel = makePillActionButton("Odustani", cSurfaceAlt(), cText());
+        Button btnCancel = makePillActionButton("Cancel", cSurfaceAlt(), cText());
         btnCancel.setOnClickListener(v -> closeSubDialogToMenuIfNeeded(dialog));
         LinearLayout.LayoutParams caLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
         caLp.setMargins(0, 0, dp(6), 0);
         footer.addView(btnCancel, caLp);
 
-        Button btnSave = makePillActionButton("✓ Spremi", cMint(), Color.BLACK);
+        Button btnSave = makePillActionButton("Save", cMint(), Color.BLACK);
         btnSave.setOnClickListener(v -> {
             String rawU = etUrl.getText() != null ? etUrl.getText().toString().trim() : "";
             if (TextUtils.isEmpty(rawU) || "https://".equals(rawU)) {
@@ -17073,7 +17389,7 @@ JSONArray tbArr = new JSONArray();
         aLp.setMargins(0, 0, dp(6), 0);
         footer.addView(btnAdd, aLp);
 
-        Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
+        Button btnClose = makePillActionButton("Close", cSurfaceAlt(), cText());
         btnClose.setOnClickListener(v -> closeSubDialogToMenuIfNeeded(dialog));
         footer.addView(btnClose, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
@@ -17187,7 +17503,8 @@ JSONArray tbArr = new JSONArray();
                 }
                 String eff = resolveEffectiveHost(host);
                 JSONObject o = new JSONObject();
-                o.put("cookieKiller", globalCookieKiller);
+                boolean cmForHost = isConsentMaticEnabledForHost(eff);
+                o.put("cookieKiller", globalCookieKiller && !cmForHost);
                 o.put("forceDark", isSiteForceDark(eff));
                 o.put("forceDarkSmart", !hasSiteForceDarkOverride(eff));
                 o.put("darkBgStyle", darkBgStyle);
@@ -17219,7 +17536,7 @@ JSONArray tbArr = new JSONArray();
                 o.put("adFilterCss", getCosmeticCssForHost(eff));
                 o.put("stylusCss", getActiveStylusCssForHost(eff));
                 o.put("clearUrlsEnabled", extClearUrlsEnabled);
-                o.put("consentMaticEnabled", isConsentMaticEnabledForHost(eff));
+                o.put("consentMaticEnabled", cmForHost);
                 o.put("consentMaticMode", consentMaticMode);
                 o.put("adblockEnabled", globalAdblockEnabled && isSiteAdblockEnabled(eff) && !isHostWhitelisted(eff));
                 o.put("youtubeAdSkipEnabled", globalAdblockEnabled);
@@ -18312,7 +18629,7 @@ JSONArray tbArr = new JSONArray();
         tabRow.addView(tabOpened, new LinearLayout.LayoutParams(0, dp(34), 1f));
         box.addView(tabRow);
 
-        EditText etSearch = styledDialogInput("🔍 Pretraži naslove ili portale...", "", false);
+        EditText etSearch = styledDialogInput("Search headlines or portals...", "", false);
         box.addView(etSearch, marginBottom(dp(8)));
 
         AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
@@ -18414,7 +18731,7 @@ JSONArray tbArr = new JSONArray();
         footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setPadding(0, dp(8), 0, 0);
 
-        Button btnClearArch = makePillActionButton("Obriši arhivu", cDanger(), Color.WHITE);
+        Button btnClearArch = makePillActionButton("Clear Archive", cDanger(), Color.WHITE);
         btnClearArch.setOnClickListener(v -> {
             prefs.edit()
                     .putString("rss_archive_articles_v1", "[]")
@@ -18428,7 +18745,7 @@ JSONArray tbArr = new JSONArray();
         cLp.setMargins(0, 0, dp(6), 0);
         footer.addView(btnClearArch, cLp);
 
-        Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
+        Button btnClose = makePillActionButton("Close", cSurfaceAlt(), cText());
         btnClose.setOnClickListener(v -> closeSubDialogToMenuIfNeeded(dialog));
         footer.addView(btnClose, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
@@ -19089,7 +19406,7 @@ JSONArray tbArr = new JSONArray();
 
         AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
 
-        addMenuActionRow(box, "✋ Unlock cookie dialog for manual click", cSys(), v -> {
+        addMenuActionRow(box, "↻ Unlock cookie dialog for manual click", cSys(), v -> {
             returnToMenuOnClose = false;
             dialog.dismiss();
             unlockConsentDialogManuallyOnCurrentTab();
@@ -19288,7 +19605,7 @@ JSONArray tbArr = new JSONArray();
 
     private void saveStylerSchemesForMode(int mode, JSONArray arr) {
         String key = (mode == 1) ? "styler_browser_schemes_v1" : ((mode == 2) ? "styler_rss_schemes_v1" : "styler_site_schemes_v1");
-        prefs.edit().putString(key, arr.toString()).commit();
+        prefs.edit().putString(key, arr.toString()).apply();
     }
 
     private JSONArray getStylerSchemes(boolean isBrowserMode) {
@@ -19447,7 +19764,7 @@ JSONArray tbArr = new JSONArray();
             return;
         }
         tab.webView.evaluateJavascript("if(window.__hudStartColorPicker){window.__hudStartColorPicker();}", null);
-        Toast.makeText(this, "Dodirni element na stranici za odabir boje...", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Tap any element on page to pick a color...", Toast.LENGTH_SHORT).show();
     }
 
     private void showColorPickerDialog(String initialHex) {
@@ -19462,19 +19779,25 @@ JSONArray tbArr = new JSONArray();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(14), dp(16), dp(12));
-        root.setBackgroundColor(cSurface());
+        root.setPadding(dp(16), dp(6), dp(16), dp(16));
+        root.setBackground(bottomSheetBg());
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("◩ Color Picker");
+        tvTitle.setTextColor(cText());
+        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        tvTitle.setPadding(dp(2), dp(4), dp(2), dp(10));
+        root.addView(tvTitle);
 
         final View swatchPreview = new View(this);
-        swatchPreview.setBackground(pillBg(Color.parseColor(selHex[0]), cBorder(), 1, 12));
-        root.addView(swatchPreview, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+        swatchPreview.setBackground(cardBg(Color.parseColor(selHex[0]), cBorder(), 1, 14));
+        root.addView(swatchPreview, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
 
-        final EditText etHex = new EditText(this);
-        etHex.setText(selHex[0]);
-        etHex.setTextColor(cText());
-        etHex.setSingleLine(true);
+        final EditText etHex = styledDialogInput("#38BDF8", selHex[0], false);
+        etHex.setTypeface(Typeface.MONOSPACE);
         LinearLayout.LayoutParams hexLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hexLp.setMargins(0, dp(8), 0, dp(8));
+        hexLp.setMargins(0, dp(10), 0, dp(10));
         root.addView(etHex, hexLp);
 
         int cols = 6;
@@ -19485,34 +19808,52 @@ JSONArray tbArr = new JSONArray();
             for (int c = 0; c < cols && (r + c) < presets.length; c++) {
                 final String pHex = presets[r + c];
                 TextView chip = new TextView(this);
-                chip.setBackground(pillBg(Color.parseColor(pHex), cBorder(), 1, 8));
+                chip.setBackground(cardBg(Color.parseColor(pHex), cBorder(), 1, 9));
                 chip.setOnClickListener(v -> {
                     selHex[0] = pHex;
                     etHex.setText(pHex);
-                    swatchPreview.setBackground(pillBg(Color.parseColor(pHex), cBorder(), 1, 12));
+                    swatchPreview.setBackground(cardBg(Color.parseColor(pHex), cBorder(), 1, 14));
                 });
-                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(30), 1f);
-                cLp.setMargins(dp(2), 0, dp(2), 0);
+                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(32), 1f);
+                cLp.setMargins(dp(3), 0, dp(3), 0);
                 row.addView(chip, cLp);
             }
             root.addView(row);
         }
 
-        new AlertDialog.Builder(this)
-                .setTitle("Color Picker")
-                .setView(root)
-                .setNeutralButton("Sa stranice", (d, w) -> triggerPageColorPicker(getCurrentTab()))
-                .setPositiveButton("Kopiraj HEX", (d, w) -> {
-                    String typed = etHex.getText() != null ? etHex.getText().toString().trim().toUpperCase(Locale.ROOT) : selHex[0];
-                    if (!typed.startsWith("#")) typed = "#" + typed;
-                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    if (cm != null) {
-                        cm.setPrimaryClip(ClipData.newPlainText("Color", typed));
-                    }
-                    Toast.makeText(this, "Kopirano: " + typed, Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("Zatvori", null)
-                .show();
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        btns.setPadding(0, dp(12), 0, 0);
+
+        Button btnPickPage = makePillActionButton("Pick from Page", cSurface(), cMint());
+        btnPickPage.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
+        btnPickPage.setOnClickListener(v -> {
+            dlg.dismiss();
+            triggerPageColorPicker(getCurrentTab());
+        });
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        pLp.setMargins(0, 0, dp(6), 0);
+        btns.addView(btnPickPage, pLp);
+
+        Button btnCopy = makePillActionButton("Copy HEX", cMint(), Color.BLACK);
+        btnCopy.setBackground(cardBg(cMint(), cMint(), 0, 12));
+        btnCopy.setOnClickListener(v -> {
+            String typed = etHex.getText() != null ? etHex.getText().toString().trim().toUpperCase(Locale.ROOT) : selHex[0];
+            if (!typed.startsWith("#")) typed = "#" + typed;
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("Color", typed));
+            }
+            Toast.makeText(this, "Copied: " + typed, Toast.LENGTH_SHORT).show();
+            dlg.dismiss();
+        });
+        btns.addView(btnCopy, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        root.addView(btns);
+
+        dlg.show();
+        styleBottomSheetDialog(dlg);
     }
 
     private void applyStylusCssToTab(BrowserTab tab, String css) {
@@ -20333,7 +20674,7 @@ JSONArray tbArr = new JSONArray();
                         } else if (!TextUtils.isEmpty(targetDomain[0])) {
                             String freshCss = buildSiteCssFromColors(sBg, sCard, sText, sAcc, sBtn);
                             curRawCss[0] = freshCss;
-                            prefs.edit().putString("styler_selected_scheme_" + normHostKey(targetDomain[0]), scId).commit();
+                            prefs.edit().putString("styler_selected_scheme_" + normHostKey(targetDomain[0]), scId).apply();
                             upsertDomainStylerEntry(targetDomain[0], scId, scName, sBg, sCard, sText, sAcc, sBtn, freshCss, true);
                             Toast.makeText(this, "Applied \"" + scName + "\" to " + targetDomain[0], Toast.LENGTH_SHORT).show();
                         } else {
@@ -20597,7 +20938,7 @@ JSONArray tbArr = new JSONArray();
                     String cssToApply = !TextUtils.isEmpty(curRawCss[0]) ? curRawCss[0]
                             : buildSiteCssFromColors(curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0]);
                     curRawCss[0] = cssToApply;
-                    prefs.edit().putString("styler_selected_scheme_" + normHostKey(targetDomain[0]), editingSchemeId[0]).commit();
+                    prefs.edit().putString("styler_selected_scheme_" + normHostKey(targetDomain[0]), editingSchemeId[0]).apply();
                     upsertDomainStylerEntry(targetDomain[0], editingSchemeId[0], nm, curBg[0], curCard[0], curText[0], curAccent[0], curBtn[0], cssToApply, true);
                     Toast.makeText(this, "Applied to " + targetDomain[0], Toast.LENGTH_SHORT).show();
                 }
@@ -20783,57 +21124,6 @@ JSONArray tbArr = new JSONArray();
         void onString(String value);
     }
 
-    private void showRenameStylerSchemeDialog(final boolean isBrowserMode, final String schemeId, String currentName, final StringCallback onRenamed) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(bottomSheetBg());
-        box.setPadding(dp(16), dp(14), dp(16), dp(14));
-
-        TextView title = new TextView(this);
-        title.setText("✎ Rename Theme");
-        title.setTextColor(cMint());
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        title.setPadding(0, 0, 0, dp(8));
-        box.addView(title);
-
-        final EditText etName = styledDialogInput("Theme name", currentName, false);
-        box.addView(etName, marginBottom(dp(12)));
-
-        final AlertDialog dlg = new AlertDialog.Builder(this).setView(box).create();
-
-        LinearLayout btns = new LinearLayout(this);
-        btns.setOrientation(LinearLayout.HORIZONTAL);
-
-        Button btnCancel = makePillActionButton("Cancel", cSurfaceAlt(), cText());
-        btnCancel.setOnClickListener(v -> dlg.dismiss());
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        cLp.setMargins(0, 0, dp(6), 0);
-        btns.addView(btnCancel, cLp);
-
-        Button btnSave = makePillActionButton("Save", cMint(), Color.BLACK);
-        btnSave.setOnClickListener(v -> {
-            String nextName = etName.getText().toString().trim();
-            if (TextUtils.isEmpty(nextName)) return;
-            JSONArray arr = getStylerSchemes(isBrowserMode);
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.optJSONObject(i);
-                if (o != null && schemeId.equals(o.optString("id"))) {
-                    try { o.put("name", nextName); } catch (Exception ignored) {}
-                    break;
-                }
-            }
-            saveStylerSchemes(isBrowserMode, arr);
-            dlg.dismiss();
-            if (onRenamed != null) onRenamed.onString(nextName);
-        });
-        btns.addView(btnSave, new LinearLayout.LayoutParams(0, dp(38), 1f));
-
-        box.addView(btns);
-        dlg.show();
-        styleBottomSheetDialog(dlg);
-    }
-
     private void deleteCustomStylerScheme(boolean isBrowserMode, String schemeId) {
         if (TextUtils.isEmpty(schemeId)) return;
         JSONArray arr = getStylerSchemes(isBrowserMode);
@@ -20847,51 +21137,6 @@ JSONArray tbArr = new JSONArray();
             next.put(o);
         }
         saveStylerSchemes(isBrowserMode, next);
-    }
-
-    private JSONObject resetSingleDefaultStylerScheme(boolean isBrowserMode, String schemeId) {
-        if (TextUtils.isEmpty(schemeId)) return null;
-        JSONArray defaults = buildDefaultColorSchemesArray();
-        JSONObject factoryMatch = null;
-        for (int i = 0; i < defaults.length(); i++) {
-            JSONObject d = defaults.optJSONObject(i);
-            if (d != null && schemeId.equals(d.optString("id"))) {
-                factoryMatch = d;
-                break;
-            }
-        }
-        if (factoryMatch == null) return null;
-        JSONArray arr = getStylerSchemes(isBrowserMode);
-        JSONArray next = new JSONArray();
-        for (int i = 0; i < arr.length(); i++) {
-            JSONObject o = arr.optJSONObject(i);
-            if (o == null) continue;
-            if (schemeId.equals(o.optString("id"))) {
-                next.put(factoryMatch);
-            } else {
-                next.put(o);
-            }
-        }
-        saveStylerSchemes(isBrowserMode, next);
-        return factoryMatch;
-    }
-
-    private boolean isBuiltInSchemeModified(JSONObject sc) {
-        if (sc == null || !sc.optBoolean("builtIn", true)) return false;
-        String id = sc.optString("id", "");
-        JSONArray defaults = buildDefaultColorSchemesArray();
-        for (int i = 0; i < defaults.length(); i++) {
-            JSONObject d = defaults.optJSONObject(i);
-            if (d != null && id.equals(d.optString("id"))) {
-                return !d.optString("name", "").equals(sc.optString("name", ""))
-                        || !d.optString("bg", "").equalsIgnoreCase(sc.optString("bg", ""))
-                        || !d.optString("card", "").equalsIgnoreCase(sc.optString("card", ""))
-                        || !d.optString("text", "").equalsIgnoreCase(sc.optString("text", ""))
-                        || !d.optString("accent", "").equalsIgnoreCase(sc.optString("accent", ""))
-                        || !d.optString("btn", "").equalsIgnoreCase(sc.optString("btn", ""));
-            }
-        }
-        return false;
     }
 
     private void showColorMixerDialog(String fieldLabel, String initialHex, final StringCallback onColorApplied) {
@@ -21634,7 +21879,7 @@ JSONArray tbArr = new JSONArray();
             }
         });
 
-        Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
+        Button btnClose = makePillActionButton("Close", cSurfaceAlt(), cText());
         btnClose.setOnClickListener(v -> dialog.dismiss());
         LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
         cLp.setMargins(0, dp(8), 0, 0);
@@ -21734,17 +21979,18 @@ JSONArray tbArr = new JSONArray();
     }
 
     private void promptManualQrPayloadFallback() {
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle("QR kod nije prepoznat sa slike");
-        b.setMessage("Zalijepi ili unesi sadržaj QR koda za otvaranje ili kopiranje:");
-        final EditText et = styledDialogInput("https://... ili tekst", "", false);
-        b.setView(et);
-        b.setPositiveButton("Nastavi", (d, w) -> {
-            String raw = et.getText() != null ? et.getText().toString().trim() : "";
-            if (!TextUtils.isEmpty(raw)) handleDecodedQrResult(raw);
-        });
-        b.setNegativeButton("Odustani", null);
-        b.show();
+        showStyledInputSheet(
+                "QR Code Not Recognized",
+                "Paste or enter QR payload to open or copy:",
+                "https://... or text",
+                "",
+                false,
+                "Continue",
+                raw -> {
+                    if (!TextUtils.isEmpty(raw)) handleDecodedQrResult(raw);
+                },
+                null
+        );
     }
 
     private void handleDecodedQrResult(final String rawPayload) {
@@ -21757,7 +22003,7 @@ JSONArray tbArr = new JSONArray();
         if (looksLikeUrl) {
             String targetUrl = normalizeInputToUrl(trimmed);
             navigateCurrentTab(targetUrl);
-            Toast.makeText(this, "Otvoren QR URL: " + targetUrl, Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Opened QR URL: " + targetUrl, Toast.LENGTH_SHORT).show();
         } else {
             copyToClipboard("QR tekst", trimmed);
             Toast.makeText(this, "QR tekst kopiran u međuspremnik", Toast.LENGTH_LONG).show();
@@ -21806,10 +22052,10 @@ JSONArray tbArr = new JSONArray();
         actRow.setOrientation(LinearLayout.HORIZONTAL);
         actRow.setPadding(0, dp(12), 0, 0);
 
-        Button btnCopy = makePillActionButton("Kopiraj URL", cSurfaceAlt(), cText());
+        Button btnCopy = makePillActionButton("Copy URL", cSurfaceAlt(), cText());
         btnCopy.setOnClickListener(v -> {
             copyToClipboard("URL", targetUrl);
-            Toast.makeText(this, "URL kopiran", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "URL copied", Toast.LENGTH_SHORT).show();
         });
         LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
         cpLp.setMargins(0, 0, dp(6), 0);
@@ -21821,13 +22067,13 @@ JSONArray tbArr = new JSONArray();
         shLp.setMargins(0, 0, dp(6), 0);
         actRow.addView(btnShare, shLp);
 
-        Button btnSavePng = makePillActionButton("Spremi PNG", cSys(), Color.BLACK);
+        Button btnSavePng = makePillActionButton("Save PNG", cSys(), Color.BLACK);
         btnSavePng.setOnClickListener(v -> saveQrBitmapToDownloads(qrBitmap, targetUrl));
         actRow.addView(btnSavePng, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
         box.addView(actRow);
 
-        Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
+        Button btnClose = makePillActionButton("Close", cSurfaceAlt(), cText());
         btnClose.setOnClickListener(v -> dialog.dismiss());
         LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
         clLp.setMargins(0, dp(8), 0, 0);
@@ -22021,7 +22267,7 @@ JSONArray tbArr = new JSONArray();
         box.setPadding(dp(16), dp(14), dp(16), dp(14));
 
         TextView title = new TextView(this);
-        title.setText("↻ Automatsko osvježavanje kartice");
+        title.setText("↻ Auto-Reload Tab");
         title.setTextColor(cMint());
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
@@ -22062,7 +22308,7 @@ JSONArray tbArr = new JSONArray();
             });
         }
 
-        Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
+        Button btnClose = makePillActionButton("Close", cSurfaceAlt(), cText());
         btnClose.setOnClickListener(v -> dialog.dismiss());
         LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
         clLp.setMargins(0, dp(8), 0, 0);
@@ -22137,7 +22383,7 @@ JSONArray tbArr = new JSONArray();
         box.setPadding(dp(14), dp(14), dp(14), dp(14));
 
         TextView hdr = new TextView(this);
-        hdr.setText("KOLAČIĆI & LOCALSTORAGE: " + host.toUpperCase(Locale.ROOT));
+        hdr.setText("COOKIES & LOCALSTORAGE: " + host.toUpperCase(Locale.ROOT));
         hdr.setTextColor(cMint());
         hdr.setTypeface(Typeface.DEFAULT_BOLD);
         hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
@@ -22152,7 +22398,7 @@ JSONArray tbArr = new JSONArray();
 
         // Cookies section
         TextView cHdr = new TextView(this);
-        cHdr.setText("KOLAČIĆI (" + cookiePairs.size() + ")");
+        cHdr.setText("COOKIES (" + cookiePairs.size() + ")");
         cHdr.setTextColor(cSys());
         cHdr.setTypeface(Typeface.DEFAULT_BOLD);
         cHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
@@ -22161,7 +22407,7 @@ JSONArray tbArr = new JSONArray();
 
         if (cookiePairs.isEmpty()) {
             TextView emptyC = new TextView(this);
-            emptyC.setText("Nema kolačića za ovu domenu.");
+            emptyC.setText("No cookies found for this domain.");
             emptyC.setTextColor(cMuted());
             emptyC.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             list.addView(emptyC, marginBottom(dp(8)));
@@ -22294,7 +22540,7 @@ JSONArray tbArr = new JSONArray();
         exLp.setMargins(0, 0, dp(6), 0);
         footer.addView(btnExportJson, exLp);
 
-        Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
+        Button btnClose = makePillActionButton("Close", cSurfaceAlt(), cText());
         btnClose.setOnClickListener(v -> dialog.dismiss());
         footer.addView(btnClose, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
@@ -22304,30 +22550,32 @@ JSONArray tbArr = new JSONArray();
     }
 
     private void showEditCookieValueDialog(final BrowserTab tab, final String host, final String cookieName, final String currentVal) {
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle("Uredi kolačić: " + cookieName);
-        final EditText et = styledDialogInput("Nova vrijednost", currentVal, false);
-        b.setView(et);
-        b.setPositiveButton("Spremi", (d, w) -> {
-            String nextVal = et.getText() != null ? et.getText().toString() : "";
-            try {
-                CookieManager cm = CookieManager.getInstance();
-                String base = cookieName + "=" + nextVal + "; Path=/";
-                cm.setCookie("https://" + host, base);
-                cm.setCookie("https://" + host, base + "; Domain=." + host);
-                cm.flush();
-            } catch (Exception ignored) {}
-            if (tab != null && tab.webView != null) {
-                tab.webView.evaluateJavascript(
-                        "(function(){try{document.cookie=" + JSONObject.quote(cookieName + "=" + nextVal + "; path=/") + ";}catch(e){}})()",
-                        null
-                );
-            }
-            Toast.makeText(this, "Ažuriran kolačić: " + cookieName, Toast.LENGTH_SHORT).show();
-            uiHandler.postDelayed(this::showCookieInspectorDialog, 120);
-        });
-        b.setNegativeButton("Odustani", (d, w) -> showCookieInspectorDialog());
-        b.show();
+        showStyledInputSheet(
+                "Edit Cookie: " + cookieName,
+                null,
+                "New value",
+                currentVal,
+                false,
+                "Save",
+                nextVal -> {
+                    try {
+                        CookieManager cm = CookieManager.getInstance();
+                        String base = cookieName + "=" + nextVal + "; Path=/";
+                        cm.setCookie("https://" + host, base);
+                        cm.setCookie("https://" + host, base + "; Domain=." + host);
+                        cm.flush();
+                    } catch (Exception ignored) {}
+                    if (tab != null && tab.webView != null) {
+                        tab.webView.evaluateJavascript(
+                                "(function(){try{document.cookie=" + JSONObject.quote(cookieName + "=" + nextVal + "; path=/") + ";}catch(e){}})()",
+                                null
+                        );
+                    }
+                    Toast.makeText(this, "Updated cookie: " + cookieName, Toast.LENGTH_SHORT).show();
+                    uiHandler.postDelayed(this::showCookieInspectorDialog, 120);
+                },
+                this::showCookieInspectorDialog
+        );
     }
 
     private void deleteSingleCookie(final BrowserTab tab, final String host, final String cookieName) {
@@ -22345,27 +22593,29 @@ JSONArray tbArr = new JSONArray();
                     null
             );
         }
-        Toast.makeText(this, "Obrisan kolačić: " + cookieName, Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Deleted cookie: " + cookieName, Toast.LENGTH_SHORT).show();
     }
 
     private void showEditLocalStorageValueDialog(final BrowserTab tab, final String keyName, final String currentVal) {
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle("Uredi localStorage: " + keyName);
-        final EditText et = styledDialogInput("Nova vrijednost", currentVal, false);
-        b.setView(et);
-        b.setPositiveButton("Spremi", (d, w) -> {
-            String nextVal = et.getText() != null ? et.getText().toString() : "";
-            if (tab != null && tab.webView != null) {
-                tab.webView.evaluateJavascript(
-                        "(function(){try{localStorage.setItem(" + JSONObject.quote(keyName) + "," + JSONObject.quote(nextVal) + ");}catch(e){}})()",
-                        null
-                );
-            }
-            Toast.makeText(this, "Spremljen localStorage ključ: " + keyName, Toast.LENGTH_SHORT).show();
-            uiHandler.postDelayed(this::showCookieInspectorDialog, 120);
-        });
-        b.setNegativeButton("Odustani", (d, w) -> showCookieInspectorDialog());
-        b.show();
+        showStyledInputSheet(
+                "Edit localStorage: " + keyName,
+                null,
+                "New value",
+                currentVal,
+                true,
+                "Save",
+                nextVal -> {
+                    if (tab != null && tab.webView != null) {
+                        tab.webView.evaluateJavascript(
+                                "(function(){try{localStorage.setItem(" + JSONObject.quote(keyName) + "," + JSONObject.quote(nextVal) + ");}catch(e){}})()",
+                                null
+                        );
+                    }
+                    Toast.makeText(this, "Saved localStorage key: " + keyName, Toast.LENGTH_SHORT).show();
+                    uiHandler.postDelayed(this::showCookieInspectorDialog, 120);
+                },
+                this::showCookieInspectorDialog
+        );
     }
 
     private void deleteSingleLocalStorageKey(final BrowserTab tab, final String keyName) {
@@ -22418,7 +22668,7 @@ JSONArray tbArr = new JSONArray();
                         }
                         runOnUiThread(() -> {
                             copyToClipboard("Session JSON", prettyJson);
-                            Toast.makeText(MainActivity.this, "✓ Izvezeno u Downloads (" + fname + ") i kopirano u međuspremnik", Toast.LENGTH_LONG).show();
+                            Toast.makeText(MainActivity.this, "Exported to Downloads (" + fname + ") and copied to clipboard", Toast.LENGTH_LONG).show();
                         });
                         return;
                     }
@@ -22431,7 +22681,7 @@ JSONArray tbArr = new JSONArray();
                 }
                 runOnUiThread(() -> {
                     copyToClipboard("Session JSON", prettyJson);
-                    Toast.makeText(MainActivity.this, "✓ Izvezeno u Downloads (" + fname + ") i kopirano u međuspremnik", Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, "Exported to Downloads (" + fname + ") and copied to clipboard", Toast.LENGTH_LONG).show();
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, "Greška pri izvozu JSON sesije", Toast.LENGTH_SHORT).show());
@@ -22523,10 +22773,10 @@ JSONArray tbArr = new JSONArray();
             LinearLayout actRow = new LinearLayout(this);
             actRow.setOrientation(LinearLayout.HORIZONTAL);
 
-            Button btnCopy = makePillActionButton("Kopiraj URL", cSurfaceAlt(), cText());
+            Button btnCopy = makePillActionButton("Copy URL", cSurfaceAlt(), cText());
             btnCopy.setOnClickListener(v -> {
                 copyToClipboard("Stream URL", u);
-                Toast.makeText(this, "URL kopiran", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "URL copied", Toast.LENGTH_SHORT).show();
             });
             LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(32), 1f);
             cLp.setMargins(0, 0, dp(6), 0);
@@ -22566,7 +22816,7 @@ JSONArray tbArr = new JSONArray();
         allLp.setMargins(0, 0, dp(6), 0);
         footer.addView(btnDlAll, allLp);
 
-        Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
+        Button btnClose = makePillActionButton("Close", cSurfaceAlt(), cText());
         btnClose.setOnClickListener(v -> dialog.dismiss());
         footer.addView(btnClose, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
@@ -22668,7 +22918,7 @@ JSONArray tbArr = new JSONArray();
         footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setPadding(0, dp(10), 0, 0);
 
-        Button btnNewFolder = makePillActionButton("+ Novi folder", cMint(), Color.BLACK);
+        Button btnNewFolder = makePillActionButton("+ New Folder", cMint(), Color.BLACK);
         btnNewFolder.setOnClickListener(v -> {
             dialog.dismiss();
             promptCreateMenuFolder();
@@ -22677,7 +22927,7 @@ JSONArray tbArr = new JSONArray();
         nfLp.setMargins(0, 0, dp(6), 0);
         footer.addView(btnNewFolder, nfLp);
 
-        Button btnClose = makePillActionButton("Zatvori", cSurfaceAlt(), cText());
+        Button btnClose = makePillActionButton("Close", cSurfaceAlt(), cText());
         btnClose.setOnClickListener(v -> closeSubDialogToMenuIfNeeded(dialog));
         footer.addView(btnClose, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
@@ -22688,47 +22938,52 @@ JSONArray tbArr = new JSONArray();
     }
 
     private void promptCreateMenuFolder() {
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle("Novi folder");
-        final EditText et = styledDialogInput("Naziv foldera...", "", false);
-        b.setView(et);
-        b.setPositiveButton("Kreiraj", (d, w) -> {
-            String name = et.getText() != null ? et.getText().toString().trim() : "";
-            if (TextUtils.isEmpty(name)) name = "Folder";
-            try {
-                JSONArray folders = getMenuFoldersArray();
-                JSONObject nf = new JSONObject();
-                nf.put("name", name);
-                nf.put("items", new JSONArray());
-                folders.put(nf);
-                saveMenuFoldersArray(folders);
-                openSingleMenuFolderDialog(folders.length() - 1);
-            } catch (Exception ignored) {}
-        });
-        b.setNegativeButton("Odustani", (d, w) -> showMenuFoldersDialog());
-        b.show();
+        showStyledInputSheet(
+                "New Folder",
+                null,
+                "Folder name...",
+                "",
+                false,
+                "Create",
+                rawName -> {
+                    String name = TextUtils.isEmpty(rawName) ? "Folder" : rawName;
+                    try {
+                        JSONArray folders = getMenuFoldersArray();
+                        JSONObject nf = new JSONObject();
+                        nf.put("name", name);
+                        nf.put("items", new JSONArray());
+                        folders.put(nf);
+                        saveMenuFoldersArray(folders);
+                        openSingleMenuFolderDialog(folders.length() - 1);
+                    } catch (Exception ignored) {}
+                },
+                this::showMenuFoldersDialog
+        );
     }
 
     private void promptRenameMenuFolder(final int folderIdx, final String oldName) {
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle("Promijeni naziv foldera");
-        final EditText et = styledDialogInput("Novi naziv...", oldName, false);
-        b.setView(et);
-        b.setPositiveButton("Spremi", (d, w) -> {
-            String nextName = et.getText() != null ? et.getText().toString().trim() : "";
-            if (TextUtils.isEmpty(nextName)) return;
-            try {
-                JSONArray folders = getMenuFoldersArray();
-                JSONObject fo = folders.optJSONObject(folderIdx);
-                if (fo != null) {
-                    fo.put("name", nextName);
-                    saveMenuFoldersArray(folders);
-                }
-            } catch (Exception ignored) {}
-            openSingleMenuFolderDialog(folderIdx);
-        });
-        b.setNegativeButton("Odustani", (d, w) -> openSingleMenuFolderDialog(folderIdx));
-        b.show();
+        showStyledInputSheet(
+                "Rename Folder",
+                null,
+                "New folder name...",
+                oldName,
+                false,
+                "Save",
+                nextName -> {
+                    if (!TextUtils.isEmpty(nextName)) {
+                        try {
+                            JSONArray folders = getMenuFoldersArray();
+                            JSONObject fo = folders.optJSONObject(folderIdx);
+                            if (fo != null) {
+                                fo.put("name", nextName);
+                                saveMenuFoldersArray(folders);
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                    openSingleMenuFolderDialog(folderIdx);
+                },
+                () -> openSingleMenuFolderDialog(folderIdx)
+        );
     }
 
     private void openSingleMenuFolderDialog(final int folderIdx) {
@@ -22804,7 +23059,7 @@ JSONArray tbArr = new JSONArray();
         footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setPadding(0, dp(10), 0, 0);
 
-        Button btnAddIcon = makePillActionButton("+ Dodaj ikonu", cMint(), Color.BLACK);
+        Button btnAddIcon = makePillActionButton("+ Add Icon", cMint(), Color.BLACK);
         btnAddIcon.setOnClickListener(v -> {
             dialog.dismiss();
             showAddIconToFolderDialog(folderIdx);
@@ -22822,7 +23077,7 @@ JSONArray tbArr = new JSONArray();
         rLp.setMargins(0, 0, dp(6), 0);
         footer.addView(btnRename, rLp);
 
-        Button btnBack = makePillActionButton("Natrag", cSurfaceAlt(), cText());
+        Button btnBack = makePillActionButton("Back", cSurfaceAlt(), cText());
         btnBack.setOnClickListener(v -> {
             dialog.dismiss();
             showMenuFoldersDialog();
@@ -22857,9 +23112,10 @@ JSONArray tbArr = new JSONArray();
             labels[i] = menuListIconFor(cid) + "  " + menuListLabelFor(cid);
         }
 
-        new AlertDialog.Builder(this)
-                .setTitle("Dodaj ikonu u folder: " + fo.optString("name", "Folder"))
-                .setItems(labels, (d, which) -> {
+        showStyledListPickerSheet(
+                "Add Icon to " + fo.optString("name", "Folder"),
+                labels,
+                which -> {
                     if (which >= 0 && which < candidates.size()) {
                         fItems.put(candidates.get(which));
                         try {
@@ -22868,9 +23124,9 @@ JSONArray tbArr = new JSONArray();
                         } catch (Exception ignored) {}
                     }
                     openSingleMenuFolderDialog(folderIdx);
-                })
-                .setNegativeButton("Natrag", (d, w) -> openSingleMenuFolderDialog(folderIdx))
-                .show();
+                },
+                () -> openSingleMenuFolderDialog(folderIdx)
+        );
     }
 
     private void triggerMenuShortcutById(String id) {

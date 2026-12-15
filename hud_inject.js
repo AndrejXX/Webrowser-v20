@@ -1,4 +1,4 @@
-// Web Browser v20
+// Web Browser v100.0
 (function() {
   if (window.__hudInjected) {
     if (typeof window.__hudOnCommitVisible === 'function') {
@@ -4227,13 +4227,14 @@
   };
 
   // ---------------------------------------------------------------------------
-  // 8a. INTERACTIVE ELEMENT DARKEN PICKER (MULTI-MODE DARKEN + UNDO + PER-DOMAIN)
+  // 8a. INTERACTIVE ELEMENT DARKEN PICKER (REDESIGNED SHADOW-DOM HUD)
   // ---------------------------------------------------------------------------
   let darkPickerActive = false;
   let darkPickedEl = null;
   let darkHighlightedEl = null;
   let darkPickerHistoryStack = [];
   let darkPickerBar = null;
+  let darkPickerShadow = null;
   let darkPickerCss = null;
   let darkPickerTouchX = 0;
   let darkPickerTouchY = 0;
@@ -4242,13 +4243,18 @@
   let selectedDarkModeKey = 'bg_text';
 
   const DARK_PICKER_MODES = [
-    { key: 'bg_text', label: 'Tamna pozadina + svijetli tekst' },
-    { key: 'bg_only', label: 'Samo tamna pozadina (siva/crna)' },
-    { key: 'text_only', label: 'Samo tekst u svijetlo' },
-    { key: 'dim_media', label: 'Priguši slike / filter' },
-    { key: 'strip_bg', label: 'Ukloni svijetlu pozadinsku sliku/gradijent' },
-    { key: 'invert_soft', label: 'Pametna inverzija elementa' }
+    { key: 'bg_text', label: 'Dark background + light text' },
+    { key: 'bg_only', label: 'Dark background only' },
+    { key: 'text_only', label: 'Light text only' },
+    { key: 'dim_media', label: 'Dim media / soft filter' },
+    { key: 'strip_bg', label: 'Strip light background / gradient' },
+    { key: 'invert_soft', label: 'Smart soft inversion' }
   ];
+
+  function darkPickerEl(id) {
+    if (darkPickerShadow) return darkPickerShadow.getElementById(id);
+    return document.getElementById(id);
+  }
 
   function clearDarkPickedOutline() {
     if (darkHighlightedEl) {
@@ -4264,26 +4270,31 @@
 
   function updateDarkPickerHighlight() {
     clearDarkPickedOutline();
-    const applyBtn = document.getElementById('__hdp_apply');
+    const applyBtn = darkPickerEl('__hdp_apply');
+    const infoEl = darkPickerEl('__hud_dark_picker_info');
+    const dimsEl = darkPickerEl('__hud_dark_picker_dims');
+
     if (applyBtn) {
-      applyBtn.style.background = darkPickedEl ? '#34d399' : '#132a22';
-      applyBtn.style.color = darkPickedEl ? '#000000' : '#34d399';
-      applyBtn.style.border = '2px solid #34d399';
-      applyBtn.style.opacity = darkPickedEl ? '1' : '0.88';
+      applyBtn.classList.toggle('has-target', Boolean(darkPickedEl && darkPickedEl.isConnected));
     }
     if (!darkPickedEl || !darkPickedEl.isConnected) {
-      const infoEmpty = document.getElementById('__hud_dark_picker_info');
-      if (infoEmpty) infoEmpty.textContent = 'Dodirni element za zatamnjenje';
+      if (infoEl) infoEl.textContent = 'Tap any element on page to darken';
+      if (dimsEl) {
+        dimsEl.textContent = '';
+        dimsEl.style.display = 'none';
+      }
       return;
     }
     darkPickedEl.setAttribute('data-hud-dark-picked', '1');
     darkHighlightedEl = darkPickedEl;
     const r = darkPickedEl.getBoundingClientRect();
-    const info = document.getElementById('__hud_dark_picker_info');
-    if (info) {
-      const dims = ' (' + Math.round(r.width) + '×' + Math.round(r.height) + ')';
+    if (infoEl) {
       const sel = buildCssSelector(darkPickedEl);
-      info.textContent = (sel.length > 32 ? sel.slice(0, 32) + '…' : sel) + dims;
+      infoEl.textContent = sel.length > 44 ? (sel.slice(0, 44) + '…') : sel;
+    }
+    if (dimsEl) {
+      dimsEl.textContent = Math.round(r.width) + '×' + Math.round(r.height);
+      dimsEl.style.display = 'inline-flex';
     }
   }
 
@@ -4303,6 +4314,7 @@
   function isDarkPickerBarTarget(target) {
     if (!target) return false;
     if (darkPickerBar && (target === darkPickerBar || darkPickerBar.contains(target))) return true;
+    if (darkPickerShadow && target.getRootNode && target.getRootNode() === darkPickerShadow) return true;
     return false;
   }
 
@@ -4373,6 +4385,7 @@
     }
     if (darkPickerCss) { darkPickerCss.remove(); darkPickerCss = null; }
     if (darkPickerBar) { darkPickerBar.remove(); darkPickerBar = null; }
+    darkPickerShadow = null;
     try {
       if (window.HudBridge && typeof window.HudBridge.onDarkPickerClosed === 'function') {
         window.HudBridge.onDarkPickerClosed(host);
@@ -4385,10 +4398,7 @@
     if (pickerActive && typeof window.__hudStopPicker === 'function') {
       window.__hudStopPicker();
     }
-    if (darkPickerActive) {
-      window.__hudStopDarkPicker();
-      return;
-    }
+    if (darkPickerActive) { window.__hudStopDarkPicker(); return; }
     darkPickerActive = true;
     darkPickedEl = null;
     darkPickerHistoryStack = [];
@@ -4397,17 +4407,25 @@
     darkPickerCss.id = '__hud_dark_picker_css';
     darkPickerCss.textContent =
       '[data-hud-dark-picked="1"] {' +
-      ' outline: 3px solid #34d399 !important;' +
-      ' outline-offset: -3px !important;' +
-      ' box-shadow: inset 0 0 0 3px #34d399 !important;' +
+      ' outline: 2.5px solid #34d399 !important;' +
+      ' outline-offset: -2.5px !important;' +
+      ' box-shadow: inset 0 0 0 2.5px #34d399, inset 0 0 0 9999px rgba(52, 211, 153, 0.10) !important;' +
       '}\n' +
-      '#__hud_dark_picker_bar, #__hud_dark_picker_bar * { box-sizing: border-box !important; }\n' +
-      '#__hud_dark_picker_bar #__hdp_drag_handle { display: flex !important; flex-direction: row !important; justify-content: space-between !important; align-items: center !important; gap: 6px !important; margin-bottom: 7px !important; width: 100% !important; }\n' +
-      '#__hud_dark_picker_bar #__hdp_mode_row { display: flex !important; align-items: center !important; gap: 6px !important; margin-bottom: 7px !important; width: 100% !important; }\n' +
-      '#__hud_dark_picker_bar #__hdp_mode_select { flex: 1 !important; min-width: 0 !important; height: 32px !important; padding: 0 8px !important; border-radius: 9px !important; border: 1px solid #34d399 !important; background: #14171c !important; color: #e2e6ec !important; font-size: 11px !important; font-weight: 700 !important; }\n' +
-      '#__hud_dark_picker_bar #__hdp_btn_grid { display: grid !important; grid-template-columns: repeat(5, minmax(0, 1fr)) !important; gap: 4px !important; width: 100% !important; }\n' +
-      '#__hud_dark_picker_bar #__hdp_btn_grid button { display: flex !important; align-items: center !important; justify-content: center !important; width: 100% !important; min-width: 0 !important; max-width: none !important; height: 34px !important; min-height: 34px !important; max-height: 34px !important; margin: 0 !important; padding: 0 2px !important; line-height: 1.05 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }\n' +
-      '#__hud_dark_picker_bar #__hdp_dock_toggle { display: inline-flex !important; align-items: center !important; justify-content: center !important; width: 26px !important; min-width: 26px !important; height: 22px !important; margin: 0 !important; padding: 0 !important; }';
+      '#__hud_dark_picker_bar {' +
+      ' all: initial !important;' +
+      ' position: fixed !important;' +
+      ' top: 10px !important;' +
+      ' left: 10px !important;' +
+      ' width: calc(100vw - 20px) !important;' +
+      ' max-width: 520px !important;' +
+      ' z-index: 2147483647 !important;' +
+      ' display: block !important;' +
+      ' background: transparent !important;' +
+      ' border: none !important;' +
+      ' margin: 0 !important;' +
+      ' padding: 0 !important;' +
+      ' pointer-events: auto !important;' +
+      '}';
     (document.head || document.documentElement).appendChild(darkPickerCss);
 
     let modeOptionsHtml = '';
@@ -4419,130 +4437,212 @@
 
     darkPickerBar = document.createElement('div');
     darkPickerBar.id = '__hud_dark_picker_bar';
-    darkPickerBar.style.cssText =
-      'position:fixed;top:8px;left:8px;width:calc(100vw - 16px);max-width:540px;z-index:2147483647;' +
-      'background:#0a0a0a;border:1px solid #34d399;border-radius:14px;padding:10px;box-sizing:border-box;' +
-      'cursor:grab;font-family:-apple-system,Roboto,sans-serif;color:#c8ccd0;box-shadow:0 10px 30px rgba(0,0,0,0.92);';
 
-    darkPickerBar.innerHTML =
-      '<div id="__hdp_drag_handle" style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:7px;cursor:grab;">' +
-        '<span style="font-size:11.5px;font-weight:900;color:#34d399;letter-spacing:0.06em;white-space:nowrap;">⋮⋮ DARKEN PICKER</span>' +
-        '<span id="__hud_dark_picker_info" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:10px;color:#a3a8b0;font-family:monospace;">Dodirni element za zatamnjenje</span>' +
-        '<button id="__hdp_dock_toggle" type="button" title="Move Top / Bottom" style="flex:0 0 auto;height:22px;padding:0 7px;border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">↕</button>' +
+    let mountRoot = null;
+    try {
+      darkPickerShadow = darkPickerBar.attachShadow({ mode: 'open' });
+      mountRoot = darkPickerShadow;
+    } catch (e) {
+      darkPickerShadow = null;
+      mountRoot = darkPickerBar;
+    }
+
+    const shadowStyle = document.createElement('style');
+    shadowStyle.textContent =
+      '*, *::before, *::after { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }' +
+      '.hdp-panel {' +
+      '  background: rgba(20, 23, 29, 0.97);' +
+      '  border: 1px solid #2c3240;' +
+      '  border-radius: 20px;' +
+      '  padding: 6px 12px 12px 12px;' +
+      '  color: #e5e7eb;' +
+      '  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;' +
+      '  cursor: grab; user-select: none; -webkit-user-select: none;' +
+      '}' +
+      '.hdp-handle-wrap { display: flex; justify-content: center; padding: 2px 0 8px 0; cursor: grab; }' +
+      '.hdp-handle-pill { width: 38px; height: 4px; border-radius: 99px; background: #363e4d; }' +
+      '.hdp-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }' +
+      '.hdp-title-wrap { display: flex; align-items: center; gap: 7px; min-width: 0; }' +
+      '.hdp-dot { width: 8px; height: 8px; border-radius: 99px; background: #34d399; box-shadow: 0 0 8px rgba(52, 211, 153, 0.75); flex-shrink: 0; }' +
+      '.hdp-title { font-size: 13px; font-weight: 800; color: #f3f4f6; letter-spacing: 0.03em; white-space: nowrap; }' +
+      '.hdp-hdr-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }' +
+      '.hdp-icon-btn {' +
+      '  width: 30px; height: 28px; border-radius: 10px; border: 1px solid #2e3442;' +
+      '  background: #1b1f27; color: #cbd5e1; font-size: 12px; font-weight: 700;' +
+      '  display: inline-flex; align-items: center; justify-content: center; padding: 0; cursor: pointer;' +
+      '}' +
+      '.hdp-selector-pill {' +
+      '  display: flex; align-items: center; justify-content: space-between; gap: 8px;' +
+      '  background: #0e1015; border: 1px solid #242936; border-radius: 11px;' +
+      '  padding: 6px 10px; margin-bottom: 8px; min-height: 30px;' +
+      '}' +
+      '#__hud_dark_picker_info {' +
+      '  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;' +
+      '  font-size: 11px; color: #9ca3af; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;' +
+      '}' +
+      '#__hud_dark_picker_dims {' +
+      '  display: none; align-items: center; flex-shrink: 0;' +
+      '  font-size: 10px; font-weight: 700; color: #34d399;' +
+      '  background: rgba(52, 211, 153, 0.12); border: 1px solid rgba(52, 211, 153, 0.35);' +
+      '  border-radius: 7px; padding: 1px 6px; font-family: ui-monospace, monospace;' +
+      '}' +
+      '.hdp-mode-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }' +
+      '.hdp-mode-lbl { font-size: 11px; font-weight: 700; color: #9ca3af; white-space: nowrap; }' +
+      '#__hdp_mode_select {' +
+      '  flex: 1; min-width: 0; height: 34px; padding: 0 10px; border-radius: 10px;' +
+      '  border: 1px solid #2e3442; background: #161920; color: #f3f4f6;' +
+      '  font-size: 11.5px; font-weight: 700; outline: none;' +
+      '}' +
+      '.hdp-btn-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; width: 100%; }' +
+      '.hdp-btn {' +
+      '  height: 36px; border-radius: 12px; border: 1px solid #2e3442;' +
+      '  background: #1b1f27; color: #d4d8dc; font-size: 11px; font-weight: 700;' +
+      '  display: flex; align-items: center; justify-content: center; padding: 0 4px;' +
+      '  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;' +
+      '}' +
+      '#__hdp_apply {' +
+      '  background: #10b981; border: 1px solid #6ee7b7; color: #042016; font-weight: 800;' +
+      '  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.30);' +
+      '}' +
+      '#__hdp_apply.has-target {' +
+      '  background: #34d399; border-color: #a7f3d0;' +
+      '  box-shadow: 0 3px 14px rgba(52, 211, 153, 0.50);' +
+      '}';
+
+    const panel = document.createElement('div');
+    panel.className = 'hdp-panel';
+    panel.innerHTML =
+      '<div id="__hdp_drag_handle" class="hdp-handle-wrap"><div class="hdp-handle-pill"></div></div>' +
+      '<div class="hdp-header">' +
+        '<div class="hdp-title-wrap">' +
+          '<span class="hdp-dot"></span>' +
+          '<span class="hdp-title">Darken Picker</span>' +
+        '</div>' +
+        '<div class="hdp-hdr-actions">' +
+          '<button id="__hdp_dock_toggle" class="hdp-icon-btn" type="button" title="Move Top / Bottom">↕</button>' +
+          '<button id="__hdp_done" class="hdp-icon-btn" type="button" title="Close">✕</button>' +
+        '</div>' +
       '</div>' +
-      '<div id="__hdp_mode_row">' +
-        '<span style="font-size:10px;color:#9aa0a6;font-weight:800;white-space:nowrap;">Način:</span>' +
+      '<div class="hdp-selector-pill">' +
+        '<span id="__hud_dark_picker_info">Tap any element on page to darken</span>' +
+        '<span id="__hud_dark_picker_dims"></span>' +
+      '</div>' +
+      '<div class="hdp-mode-row">' +
+        '<span class="hdp-mode-lbl">Mode</span>' +
         '<select id="__hdp_mode_select">' + modeOptionsHtml + '</select>' +
       '</div>' +
-      '<div id="__hdp_btn_grid">' +
-        '<button id="__hdp_parent" type="button" style="border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Broader ↑</button>' +
-        '<button id="__hdp_child" type="button" style="border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#c8ccd0;font-size:10px;font-weight:800;">Narrower ↓</button>' +
-        '<button id="__hdp_apply" type="button" style="border-radius:999px;border:2px solid #34d399;background:#132a22;color:#34d399;font-size:10.5px;font-weight:900;">Darken</button>' +
-        '<button id="__hdp_undo" type="button" style="border-radius:999px;border:1px solid #4a4e56;background:#161618;color:#a3a8b0;font-size:10px;font-weight:800;">Undo</button>' +
-        '<button id="__hdp_done" type="button" style="border-radius:999px;border:none;background:#c8ccd0;color:#000000;font-size:10px;font-weight:900;">Done</button>' +
+      '<div id="__hdp_btn_grid" class="hdp-btn-grid">' +
+        '<button id="__hdp_parent" class="hdp-btn" type="button">↑ Broader</button>' +
+        '<button id="__hdp_child" class="hdp-btn" type="button">↓ Narrow</button>' +
+        '<button id="__hdp_apply" class="hdp-btn" type="button">Darken</button>' +
+        '<button id="__hdp_undo" class="hdp-btn" type="button">↩ Undo</button>' +
       '</div>';
 
+    mountRoot.appendChild(shadowStyle);
+    mountRoot.appendChild(panel);
     document.documentElement.appendChild(darkPickerBar);
 
-    (function setupDarkPickerBarDrag(bar) {
+    (function setupDarkPickerBarDrag(hostEl, dragSurface) {
       let dragging = false;
       let startClientX = 0;
       let startClientY = 0;
-      let startLeft = 8;
-      let startTop = 8;
+      let startLeft = 10;
+      let startTop = 10;
 
       function clampPos(nextLeft, nextTop) {
-        const rect = bar.getBoundingClientRect();
+        const rect = hostEl.getBoundingClientRect();
         const vw = Math.max(240, window.innerWidth || document.documentElement.clientWidth || 360);
         const vh = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 640);
         const maxLeft = Math.max(4, vw - rect.width - 4);
         const maxTop = Math.max(4, vh - rect.height - 4);
-        bar.style.left = Math.min(maxLeft, Math.max(4, nextLeft)) + 'px';
-        bar.style.top = Math.min(maxTop, Math.max(4, nextTop)) + 'px';
-        bar.style.right = 'auto';
-        bar.style.bottom = 'auto';
+        hostEl.style.setProperty('left', Math.min(maxLeft, Math.max(4, nextLeft)) + 'px', 'important');
+        hostEl.style.setProperty('top', Math.min(maxTop, Math.max(4, nextTop)) + 'px', 'important');
+        hostEl.style.setProperty('right', 'auto', 'important');
+        hostEl.style.setProperty('bottom', 'auto', 'important');
       }
 
-      function beginDrag(cx, cy, target) {
+      function startDarkDrag(cx, cy, target) {
         if (target && target.closest && target.closest('button, select, option')) return false;
-        const rect = bar.getBoundingClientRect();
+        const rect = hostEl.getBoundingClientRect();
         dragging = true;
         startClientX = cx;
         startClientY = cy;
         startLeft = rect.left;
         startTop = rect.top;
-        bar.style.cursor = 'grabbing';
+        dragSurface.style.cursor = 'grabbing';
         return true;
       }
 
-      bar.addEventListener('touchstart', function(ev) {
+      function moveDrag(cx, cy) {
+        if (!dragging) return;
+        clampPos(startLeft + (cx - startClientX), startTop + (cy - startClientY));
+      }
+
+      function endDrag() {
+        if (!dragging) return;
+        dragging = false;
+        dragSurface.style.cursor = 'grab';
+      }
+
+      dragSurface.addEventListener('touchstart', function(ev) {
         if (!ev.touches || ev.touches.length !== 1) return;
         const t = ev.touches[0];
-        if (beginDrag(t.clientX, t.clientY, ev.target)) ev.stopPropagation();
+        if (startDarkDrag(t.clientX, t.clientY, ev.target)) ev.stopPropagation();
       }, { capture: true, passive: true });
 
-      bar.addEventListener('touchmove', function(ev) {
+      dragSurface.addEventListener('touchmove', function(ev) {
         if (!dragging || !ev.touches || ev.touches.length !== 1) return;
         ev.preventDefault();
         ev.stopPropagation();
         const t = ev.touches[0];
-        clampPos(startLeft + (t.clientX - startClientX), startTop + (t.clientY - startClientY));
+        moveDrag(t.clientX, t.clientY);
       }, { capture: true, passive: false });
 
-      bar.addEventListener('touchend', function(ev) {
+      dragSurface.addEventListener('touchend', function(ev) {
         if (!dragging) return;
         ev.stopPropagation();
-        dragging = false;
-        bar.style.cursor = 'grab';
+        endDrag();
       }, { capture: true, passive: true });
 
-      bar.addEventListener('touchcancel', function() { dragging = false; bar.style.cursor = 'grab'; }, { capture: true, passive: true });
+      dragSurface.addEventListener('touchcancel', endDrag, { capture: true, passive: true });
 
-      bar.addEventListener('mousedown', function(ev) {
+      dragSurface.addEventListener('mousedown', function(ev) {
         if (ev.button !== 0) return;
-        if (beginDrag(ev.clientX, ev.clientY, ev.target)) {
+        if (startDarkDrag(ev.clientX, ev.clientY, ev.target)) {
           ev.preventDefault();
           ev.stopPropagation();
         }
       }, true);
 
-      const onWinMove = function(ev) {
-        if (!dragging) return;
-        clampPos(startLeft + (ev.clientX - startClientX), startTop + (ev.clientY - startClientY));
-      };
-      const onWinUp = function() {
-        if (!dragging) return;
-        dragging = false;
-        bar.style.cursor = 'grab';
-      };
+      const onWinMove = function(ev) { if (dragging) moveDrag(ev.clientX, ev.clientY); };
       window.addEventListener('mousemove', onWinMove, true);
-      window.addEventListener('mouseup', onWinUp, true);
-      bar.__hudCleanupDrag = function() {
+      window.addEventListener('mouseup', endDrag, true);
+      hostEl.__hudCleanupDrag = function() {
         window.removeEventListener('mousemove', onWinMove, true);
-        window.removeEventListener('mouseup', onWinUp, true);
+        window.removeEventListener('mouseup', endDrag, true);
       };
 
-      const dockBtn = document.getElementById('__hdp_dock_toggle');
+      const dockBtn = darkPickerEl('__hdp_dock_toggle');
       if (dockBtn) {
         dockBtn.addEventListener('click', function(ev) {
           ev.preventDefault();
           ev.stopPropagation();
-          const rect = bar.getBoundingClientRect();
+          const rect = hostEl.getBoundingClientRect();
           const vh = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 640);
           const isUpper = (rect.top + rect.height / 2) < (vh / 2);
-          clampPos(rect.left, isUpper ? (vh - rect.height - 12) : 8);
+          clampPos(rect.left, isUpper ? (vh - rect.height - 14) : 10);
         }, true);
       }
-    })(darkPickerBar);
+    })(darkPickerBar, panel);
 
-    const modeSelect = document.getElementById('__hdp_mode_select');
+    const modeSelect = darkPickerEl('__hdp_mode_select');
     if (modeSelect) {
-      modeSelect.addEventListener('change', function(ev) {
-        selectedDarkModeKey = ev.target.value || 'bg_text';
-      }, true);
+      modeSelect.addEventListener('change', function() {
+        selectedDarkModeKey = modeSelect.value || 'bg_text';
+      });
     }
 
-    document.getElementById('__hdp_parent').addEventListener('click', function(ev) {
+    darkPickerEl('__hdp_parent').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
       if (darkPickedEl && darkPickedEl.parentElement && darkPickedEl.parentElement !== document.body && darkPickedEl.parentElement !== document.documentElement) {
@@ -4552,7 +4652,7 @@
       }
     }, true);
 
-    document.getElementById('__hdp_child').addEventListener('click', function(ev) {
+    darkPickerEl('__hdp_child').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
       if (darkPickerHistoryStack.length > 0) {
@@ -4561,18 +4661,18 @@
       }
     }, true);
 
-    document.getElementById('__hdp_apply').addEventListener('click', function(ev) {
+    darkPickerEl('__hdp_apply').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
       if (!darkPickedEl) return;
       const sel = buildCssSelector(darkPickedEl);
       if (!sel) return;
-      const modeVal = (document.getElementById('__hdp_mode_select') && document.getElementById('__hdp_mode_select').value) || selectedDarkModeKey || 'bg_text';
+      const modeVal = (darkPickerEl('__hdp_mode_select') && darkPickerEl('__hdp_mode_select').value) || selectedDarkModeKey || 'bg_text';
       darkPickedEl = null;
       darkPickerHistoryStack = [];
       clearDarkPickedOutline();
-      const infoEl = document.getElementById('__hud_dark_picker_info');
-      if (infoEl) infoEl.textContent = 'Primijenjeno: ' + (sel.length > 26 ? sel.slice(0, 26) + '…' : sel);
+      const infoEl = darkPickerEl('__hud_dark_picker_info');
+      if (infoEl) infoEl.textContent = 'Applied: ' + (sel.length > 34 ? sel.slice(0, 34) + '…' : sel);
       if (window.HudBridge && typeof window.HudBridge.addDarkRule === 'function') {
         try {
           const updated = JSON.parse(window.HudBridge.addDarkRule(host, sel, modeVal));
@@ -4581,7 +4681,7 @@
       }
     }, true);
 
-    document.getElementById('__hdp_undo').addEventListener('click', function(ev) {
+    darkPickerEl('__hdp_undo').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
       if (window.HudBridge && typeof window.HudBridge.undoDarkRule === 'function') {
@@ -4592,7 +4692,7 @@
       }
     }, true);
 
-    document.getElementById('__hdp_done').addEventListener('click', function(ev) {
+    darkPickerEl('__hdp_done').addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
       window.__hudStopDarkPicker();
