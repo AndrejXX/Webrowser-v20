@@ -420,6 +420,8 @@
         const bodyTxt = document.body ? (document.body.innerText || '') : '';
         if (bodyTxt.indexOf('Please allow ads on this site') === -1
             && bodyTxt.indexOf('html-load.com is tainted') === -1
+            && bodyTxt.indexOf('First party stylesheet error') === -1
+            && bodyTxt.indexOf('Allow first party stylesheet') === -1
             && bodyTxt.indexOf('Allow Ads to Continue') === -1) {
           return;
         }
@@ -432,6 +434,8 @@
           const txt = el.innerText || '';
           if (txt.indexOf('Please allow ads on this site') !== -1
               || txt.indexOf('html-load.com is tainted') !== -1
+              || txt.indexOf('First party stylesheet error') !== -1
+              || txt.indexOf('Allow first party stylesheet') !== -1
               || txt.indexOf('error-report.com') !== -1) {
             el.style.setProperty('display', 'none', 'important');
             el.style.setProperty('visibility', 'hidden', 'important');

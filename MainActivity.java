@@ -5511,14 +5511,22 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                                 || reqHost.contains("btloader") || lowReqUrl.contains("ad-shield")
                                 || lowReqUrl.contains("html-load") || lowReqUrl.contains("content-loader")
                                 || lowReqUrl.contains("_as_bfa_retry");
-                        if (!isIndexFirstParty && !isAntiAdblockProbe && globalAdblockEnabled && isSiteAdblockEnabled(pageHost) && !isHostWhitelisted(pageHost)
+                        String acceptHdr = "";
+                        if (hdrs != null) {
+                            String acc = hdrs.get("Accept");
+                            if (acc == null) acc = hdrs.get("accept");
+                            if (acc != null) acceptHdr = acc.toLowerCase(Locale.ROOT);
+                        }
+                        boolean isStylesheetReq = lowReqUrl.endsWith(".css") || lowReqUrl.contains(".css?") || acceptHdr.contains("text/css");
+                        boolean allowOnIndex = isIndexPage && (isIndexFirstParty || isStylesheetReq);
+                        if (!allowOnIndex && !isAntiAdblockProbe && globalAdblockEnabled && isSiteAdblockEnabled(pageHost) && !isHostWhitelisted(pageHost)
                                 && (isAdHostBlockedFast(reqHost, pageHost) || (!isIndexPage && isAdUrlPathBlocked(reqHost, fullReqUrl)))) {
                             tab.blockedAds++;
                             if (lowReqUrl.endsWith(".js") || lowReqUrl.contains(".js?")) {
                                 return new WebResourceResponse(
                                         "application/javascript", "utf-8", new ByteArrayInputStream("/* */".getBytes(StandardCharsets.UTF_8))
                                 );
-                            } else if (lowReqUrl.endsWith(".css") || lowReqUrl.contains(".css?")) {
+                            } else if (isStylesheetReq) {
                                 return new WebResourceResponse(
                                         "text/css", "utf-8", new ByteArrayInputStream(new byte[0])
                                 );
