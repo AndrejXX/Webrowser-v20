@@ -425,43 +425,78 @@
         history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
       }
     } catch (e) {}
+    function matchesAntiAdWallText(str) {
+      if (!str) return false;
+      return str.indexOf('Please allow ads on this site') !== -1
+          || str.indexOf('html-load.com is tainted') !== -1
+          || str.indexOf('First party stylesheet error') !== -1
+          || str.indexOf('Allow first party stylesheet') !== -1
+          || str.indexOf('First party script error') !== -1
+          || str.indexOf('Allow first party script') !== -1
+          || str.indexOf('Allow Ads to Continue') !== -1
+          || str.indexOf('error-report.com') !== -1;
+    }
+
+    function hideWallTarget(el) {
+      let cur = el;
+      for (let depth = 0; depth < 4 && cur && cur !== document.body && cur !== document.documentElement; depth++) {
+        const cs = getComputedStyle(cur);
+        const r = cur.getBoundingClientRect ? cur.getBoundingClientRect() : null;
+        const coversScreen = r && r.width >= window.innerWidth * 0.7 && r.height >= window.innerHeight * 0.5;
+        if (cs.position === 'fixed' || cs.position === 'absolute' || coversScreen) {
+          cur.style.setProperty('display', 'none', 'important');
+          cur.style.setProperty('visibility', 'hidden', 'important');
+          cur.style.setProperty('pointer-events', 'none', 'important');
+          return;
+        }
+        cur = cur.parentElement;
+      }
+      el.style.setProperty('display', 'none', 'important');
+      el.style.setProperty('visibility', 'hidden', 'important');
+      el.style.setProperty('pointer-events', 'none', 'important');
+    }
+
     function cleanAdShieldWall() {
       try {
         const bodyTxt = document.body ? (document.body.innerText || '') : '';
-        if (bodyTxt.indexOf('Please allow ads on this site') === -1
-            && bodyTxt.indexOf('html-load.com is tainted') === -1
-            && bodyTxt.indexOf('First party stylesheet error') === -1
-            && bodyTxt.indexOf('Allow first party stylesheet') === -1
-            && bodyTxt.indexOf('Allow Ads to Continue') === -1) {
-          return;
-        }
-        const candidates = document.querySelectorAll('div, section, aside, iframe');
+        if (!matchesAntiAdWallText(bodyTxt)) return;
+        const candidates = document.querySelectorAll('div, section, aside, dialog, iframe, p, pre');
         for (let i = 0; i < candidates.length; i++) {
           const el = candidates[i];
           if (!el || isHudOwnEl(el)) continue;
-          const cs = getComputedStyle(el);
-          if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
           const txt = el.innerText || '';
-          if (txt.indexOf('Please allow ads on this site') !== -1
-              || txt.indexOf('html-load.com is tainted') !== -1
-              || txt.indexOf('First party stylesheet error') !== -1
-              || txt.indexOf('Allow first party stylesheet') !== -1
-              || txt.indexOf('error-report.com') !== -1) {
-            el.style.setProperty('display', 'none', 'important');
-            el.style.setProperty('visibility', 'hidden', 'important');
-            el.style.setProperty('pointer-events', 'none', 'important');
+          if (txt.length > 0 && txt.length < 4000 && matchesAntiAdWallText(txt)) {
+            hideWallTarget(el);
           }
         }
         if (document.documentElement) document.documentElement.style.setProperty('overflow', 'auto', 'important');
         if (document.body) document.body.style.setProperty('overflow', 'auto', 'important');
       } catch (e) {}
     }
+
     document.addEventListener('DOMContentLoaded', cleanAdShieldWall, { once: true });
     window.addEventListener('load', function() {
       cleanAdShieldWall();
-      setTimeout(cleanAdShieldWall, 800);
-      setTimeout(cleanAdShieldWall, 2200);
+      setTimeout(cleanAdShieldWall, 500);
+      setTimeout(cleanAdShieldWall, 1500);
+      setTimeout(cleanAdShieldWall, 3200);
     }, { once: true });
+
+    try {
+      const wallObsTarget = document.documentElement || document.body;
+      if (wallObsTarget && typeof MutationObserver === 'function') {
+        let wallTimer = null;
+        const wallObs = new MutationObserver(function() {
+          if (wallTimer) return;
+          wallTimer = setTimeout(function() {
+            wallTimer = null;
+            cleanAdShieldWall();
+          }, 180);
+        });
+        wallObs.observe(wallObsTarget, { childList: true, subtree: true });
+        setTimeout(function() { wallObs.disconnect(); }, 12000);
+      }
+    } catch (e) {}
   }
   if (!isInternal && !isSubFrame && cfg.adblockEnabled && !__hudIsStrictAntiTaintHost) {
     const builtinAdCss = document.createElement('style');

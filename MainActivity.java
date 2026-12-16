@@ -3390,6 +3390,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     // =========================================================================
     private void toggleFullScreenMode() {
         isFullScreenMode = !isFullScreenMode;
+        bottomBarAutoHidden = false;
+        tabStripAutoHidden = false;
+        scrollAccumY = 0;
+        lastAutoHideToggleMs = 0L;
         applyFullScreenState();
         updateBottomBarUi();
         Toast.makeText(this, isFullScreenMode ? "Full Screen ON" : "Full Screen OFF", Toast.LENGTH_SHORT).show();
@@ -3500,25 +3504,31 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             return;
         }
         long now = System.currentTimeMillis();
-        if (now - lastAutoHideToggleMs < 260L) return;
+        if (now - lastAutoHideToggleMs < 140L) return;
 
-        if ((dy > 0 && scrollAccumY < 0) || (dy < 0 && scrollAccumY > 0)) {
+        // Clear any stray input focus when scrolling down so bottom bar is not held open
+        if (dy > 4 && urlInput != null && urlInput.isFocused() && !urlInput.hasWindowFocus()) {
+            urlInput.clearFocus();
+        }
+
+        if ((dy > 2 && scrollAccumY < -dp(6)) || (dy < -2 && scrollAccumY > dp(6))) {
             scrollAccumY = 0;
         }
         scrollAccumY += dy;
 
-        boolean anyHidden = (autoHideBottomBar && bottomBarAutoHidden) || (tabStripAutoHide && tabStripAutoHidden);
-        if (!anyHidden && scrollAccumY > dp(34) && scrollY > dp(48)) {
-            if (autoHideBottomBar) setBottomBarAutoHidden(true);
+        boolean barHidden = !autoHideBottomBar || bottomBarAutoHidden;
+        boolean stripHidden = !tabStripAutoHide || tabStripAutoHidden;
+        boolean allWantedHidden = barHidden && stripHidden;
+
+        if (!allWantedHidden && scrollAccumY > dp(24) && scrollY > dp(24)) {
+            if (autoHideBottomBar && !bottomBarAutoHidden) setBottomBarAutoHidden(true);
             if (tabStripAutoHide && !tabStripAutoHidden) {
                 tabStripAutoHidden = true;
                 syncTabStripVisibility();
             }
-        } else if (anyHidden && (scrollAccumY < -dp(18) || scrollY <= dp(8))) {
-            if (tabStripAutoHide && tabStripAutoHidden) {
-                tabStripAutoHidden = false;
-            }
-            if (autoHideBottomBar && bottomBarAutoHidden) {
+        } else if ((bottomBarAutoHidden || tabStripAutoHidden) && (scrollAccumY < -dp(16) || scrollY <= dp(6))) {
+            if (tabStripAutoHidden) tabStripAutoHidden = false;
+            if (bottomBarAutoHidden) {
                 setBottomBarAutoHidden(false);
             } else {
                 syncTabStripVisibility();
@@ -16082,11 +16092,15 @@ JSONArray tbArr = new JSONArray();
             case "auto_hide_bar":
                 addMinimalTopToggle(parent, icon, label, autoHideBottomBar, v -> {
                     autoHideBottomBar = !autoHideBottomBar;
+                    bottomBarAutoHidden = false;
+                    scrollAccumY = 0;
+                    lastAutoHideToggleMs = 0L;
                     prefs.edit().putBoolean("auto_hide_bottom_bar", autoHideBottomBar).apply();
                     if (!autoHideBottomBar) {
                         uiHandler.removeCallbacks(autoHideBarIdleRunnable);
                         setBottomBarAutoHidden(false);
                     } else {
+                        syncBottomBarVisibility();
                         scheduleAutoHideBarIdleTimer();
                     }
                     dialog.dismiss();
@@ -16855,11 +16869,15 @@ JSONArray tbArr = new JSONArray();
             case "auto_hide_bar":
                 addMinimalSwitchRow(list, "↕\uFE0E", lbl, autoHideBottomBar, checked -> {
                     autoHideBottomBar = checked;
+                    bottomBarAutoHidden = false;
+                    scrollAccumY = 0;
+                    lastAutoHideToggleMs = 0L;
                     prefs.edit().putBoolean("auto_hide_bottom_bar", checked).apply();
                     if (!checked) {
                         uiHandler.removeCallbacks(autoHideBarIdleRunnable);
                         setBottomBarAutoHidden(false);
                     } else {
+                        syncBottomBarVisibility();
                         scheduleAutoHideBarIdleTimer();
                     }
                     Toast.makeText(this, checked ? "Auto-hide bottom bar ON" : "Auto-hide bottom bar OFF", Toast.LENGTH_SHORT).show();
