@@ -314,6 +314,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private TextView pullRefreshIndicator;
     private TextView fullScreenExitBtn;
     private TextView floatingMenuBtn;
+    private TextView topRightMenuBtn;
+    private boolean topRightMenuAlways = false;
+    private boolean bottomRightAlways = false;
     private LinearLayout undoBanner;
     private TextView undoBannerText;
     private LinearLayout findBarContainer;
@@ -367,6 +370,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private TextView btnCookieInspector;
     private TextView btnUrlCopy;
     private TextView btnUrlPaste;
+    private TextView btnUrlShare;
     private TextView btnTabsBadge;
     private TextView btnMenu;
 
@@ -513,7 +517,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean timerTtsReady = false;
     private int textZoomPercent = 100;
     private int gridIconScalePercent = 100;
-    private static final long NAV_BAR_REVEAL_MS = 1000L;
+    private static final long NAV_BAR_REVEAL_MS = 2500L;
     private boolean bottomBarAutoHidden = false;
     private boolean systemNavBarAutoHidden = false;
     private boolean fullScreenBarsRevealed = false;
@@ -891,6 +895,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         autoClearHistoryOnExit = prefs.getBoolean("auto_clear_history_on_exit", false);
         customHomeUrl = prefs.getString("custom_home_url", BUILTIN_HOME_URL);
         autoHideBottomBar = prefs.getBoolean("auto_hide_bottom_bar", false);
+        topRightMenuAlways = prefs.getBoolean("top_right_menu_always", false);
+        bottomRightAlways = prefs.getBoolean("bottom_right_always", false);
         edgeGesturesEnabled = prefs.getBoolean("edge_gestures_enabled", true);
         pullDownOpensSettings = prefs.getBoolean("pull_down_opens_settings", true);
         pullDownOpensRefresh = prefs.getBoolean("pull_down_opens_refresh", false);
@@ -1786,6 +1792,16 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         fmLp.bottomMargin = dp(14);
         swipeWrapper.addView(floatingMenuBtn, fmLp);
 
+        topRightMenuBtn = makeBarButton("⋮", 16f, cText());
+        topRightMenuBtn.setAlpha(0.72f);
+        topRightMenuBtn.setVisibility(View.GONE);
+        topRightMenuBtn.setOnClickListener(v -> showMainMenuDialog());
+        FrameLayout.LayoutParams trLp = new FrameLayout.LayoutParams(dp(34), dp(34));
+        trLp.gravity = Gravity.TOP | Gravity.END;
+        trLp.topMargin = dp(8);
+        trLp.rightMargin = dp(10);
+        swipeWrapper.addView(topRightMenuBtn, trLp);
+
         // Soul-style Quick Dial + Copied Text + Autocomplete Overlay Panel (shown when URL bar is tapped)
         urlOverlayPanel = new LinearLayout(this);
         urlOverlayPanel.setOrientation(LinearLayout.VERTICAL);
@@ -2301,6 +2317,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 if (btnUrlClear != null) btnUrlClear.setVisibility(View.GONE);
                 if (btnUrlCopy != null) btnUrlCopy.setVisibility(View.GONE);
                 if (btnUrlPaste != null) btnUrlPaste.setVisibility(View.GONE);
+                if (btnUrlShare != null) btnUrlShare.setVisibility(View.GONE);
             } else {
                 urlUserTyped = false;
                 updateUrlClearButtonVisibility();
@@ -2385,8 +2402,29 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
         });
         LinearLayout.LayoutParams uPasteLp = new LinearLayout.LayoutParams(dp(28), dp(28));
-        uPasteLp.setMargins(dp(1), 0, dp(3), 0);
+        uPasteLp.setMargins(dp(1), 0, dp(1), 0);
         urlBarWrapper.addView(btnUrlPaste, uPasteLp);
+
+        btnUrlShare = makeBarButton("⤴", 14f, cText());
+        btnUrlShare.setVisibility(View.GONE);
+        btnUrlShare.setOnClickListener(v -> {
+            String curTxt = (urlInput != null && urlInput.getText() != null) ? urlInput.getText().toString().trim() : "";
+            if (TextUtils.isEmpty(curTxt)) {
+                BrowserTab ct = getCurrentTab();
+                if (ct != null && !TextUtils.isEmpty(ct.url) && !BUILTIN_HOME_URL.equals(ct.url)) {
+                    curTxt = ct.url;
+                }
+            }
+            if (!TextUtils.isEmpty(curTxt)) {
+                BrowserTab ct = getCurrentTab();
+                sharePlainText(curTxt, ct != null ? ct.title : "");
+            } else {
+                Toast.makeText(this, "Nothing to share", Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams uShareLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+        uShareLp.setMargins(dp(1), 0, dp(3), 0);
+        urlBarWrapper.addView(btnUrlShare, uShareLp);
 
         btnTranslate = makeBarButton("Aあ", 11.5f, cPrimary());
         btnTranslate.setOnClickListener(v -> toggleFullPageTranslate());
@@ -3002,6 +3040,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (btnUrlClear != null) btnUrlClear.setVisibility(hasTxt ? View.VISIBLE : View.GONE);
         if (btnUrlCopy != null) btnUrlCopy.setVisibility(focused ? View.VISIBLE : View.GONE);
         if (btnUrlPaste != null) btnUrlPaste.setVisibility(focused ? View.VISIBLE : View.GONE);
+        if (btnUrlShare != null) btnUrlShare.setVisibility(focused ? View.VISIBLE : View.GONE);
     }
 
     private String readClipboardTextSafe() {
@@ -3270,6 +3309,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (btnUrlClear != null) btnUrlClear.setVisibility(View.GONE);
         if (btnUrlCopy != null) btnUrlCopy.setVisibility(View.GONE);
         if (btnUrlPaste != null) btnUrlPaste.setVisibility(View.GONE);
+        if (btnUrlShare != null) btnUrlShare.setVisibility(View.GONE);
         updateBottomBarUi();
     }
 
@@ -3548,12 +3588,31 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         syncTabStripVisibility();
 
         if (fullScreenExitBtn != null) {
-            fullScreenExitBtn.setVisibility((isFullScreenMode && !fullScreenBarsRevealed) ? View.VISIBLE : View.GONE);
+            fullScreenExitBtn.setVisibility(View.GONE);
         }
+        boolean barsShownNow = !hideBar;
         if (floatingMenuBtn != null) {
-            boolean showFloat = !isFullScreenMode && (emptyBar || bottomBarAutoHidden || noMenuAccess);
-            floatingMenuBtn.setText((emptyBar || noMenuAccess) ? "⋮" : "▲");
+            boolean inFsHidden = isFullScreenMode && !fullScreenBarsRevealed;
+            boolean showFloat = inFsHidden || emptyBar || bottomBarAutoHidden || noMenuAccess || (bottomRightAlways && !barsShownNow);
+            String glyph = inFsHidden ? "⤢" : ((emptyBar || noMenuAccess) ? "⋮" : "▲");
+            floatingMenuBtn.setText(glyph);
+            floatingMenuBtn.setOnClickListener(v -> {
+                if (isFullScreenMode && !fullScreenBarsRevealed) {
+                    toggleFullScreenMode();
+                } else if (bottomBarAutoHidden && !toolbarOrder.isEmpty()) {
+                    setBottomBarAutoHidden(false);
+                } else if (toolbarOrder.isEmpty() || noMenuAccess) {
+                    showMainMenuDialog();
+                } else {
+                    setBottomBarAutoHidden(false);
+                }
+            });
             floatingMenuBtn.setVisibility(showFloat ? View.VISIBLE : View.GONE);
+        }
+        if (topRightMenuBtn != null) {
+            boolean showTopRight = topRightMenuAlways || (isFullScreenMode && !fullScreenBarsRevealed);
+            topRightMenuBtn.setVisibility(showTopRight ? View.VISIBLE : View.GONE);
+            if (showTopRight) topRightMenuBtn.bringToFront();
         }
     }
 
@@ -3648,7 +3707,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             return;
         }
         bottomBarAutoHidden = hidden;
-        if (tabStripAutoHide) tabStripAutoHidden = hidden;
+        if (tabStripAutoHide && (!tabStripEnabled || tabs.size() > 1)) {
+            tabStripAutoHidden = hidden;
+        } else if (!tabStripAutoHide) {
+            tabStripAutoHidden = false;
+        }
         lastAutoHideToggleMs = System.currentTimeMillis();
         scrollAccumY = 0;
         syncBottomBarVisibility();
@@ -3732,7 +3795,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (!wantAutoHide) return;
 
         boolean barHidden = !autoHideBottomBar || (bottomBarAutoHidden && systemNavBarAutoHidden);
-        boolean stripHidden = !tabStripAutoHide || tabStripAutoHidden;
+        boolean stripEffectiveAutoHide = tabStripAutoHide && (!tabStripEnabled || tabs.size() > 1);
+        boolean stripHidden = !stripEffectiveAutoHide || tabStripAutoHidden;
         boolean allWantedHidden = barHidden && stripHidden;
 
         if (!allWantedHidden && scrollAccumY > dp(24) && scrollY > dp(24) && (!recentTouch || lastWebTouchDir != -1)) {
@@ -5578,8 +5642,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private void syncTabStripVisibility() {
         if (tabStripScroll == null || tabStripDivider == null) return;
+        boolean singleTab = tabs.size() <= 1;
         boolean fsHideStrip = isFullScreenMode && !fullScreenBarsRevealed;
-        boolean hideStrip = !tabStripEnabled || fsHideStrip || (!isFullScreenMode && tabStripAutoHide && tabStripAutoHidden);
+        boolean hideStrip = !tabStripEnabled || singleTab || fsHideStrip || (!isFullScreenMode && tabStripAutoHide && tabStripAutoHidden);
         tabStripScroll.setVisibility(hideStrip ? View.GONE : View.VISIBLE);
         tabStripDivider.setVisibility(hideStrip ? View.GONE : View.VISIBLE);
     }
@@ -5607,8 +5672,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             chip.setGravity(Gravity.CENTER_VERTICAL);
             chip.setPadding(dp(8), dp(4), dp(6), dp(4));
             int bgCol = isAct ? cSurfaceAlt() : cBg();
-            int bdrCol = isAct ? (t.incognito ? cIncognito() : cPrimary()) : (t.pinned ? cMint() : cBorder());
-            chip.setBackground(cardBg(bgCol, bdrCol, 1, 9));
+            chip.setBackground(cardBg(bgCol, Color.TRANSPARENT, 0, 9));
 
             String rawLbl = !TextUtils.isEmpty(t.title) && !"New Tab".equals(t.title) && !"Incognito".equals(t.title)
                     ? t.title
@@ -10903,46 +10967,79 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     String activeScId = activeEntry != null ? activeEntry.optString("schemeId", "") : "";
                     String activeScName = activeEntry != null ? activeEntry.optString("name", "Custom") : "Default (Force Dark)";
 
+                    LinearLayout scHdrRow = new LinearLayout(this);
+                    scHdrRow.setOrientation(LinearLayout.HORIZONTAL);
+                    scHdrRow.setGravity(Gravity.CENTER_VERTICAL);
+                    scHdrRow.setPadding(0, 0, 0, dp(6));
+
                     TextView tvScHdr = new TextView(this);
                     tvScHdr.setText("✦ Styler Scheme: " + activeScName);
                     tvScHdr.setTextColor(cMint());
                     tvScHdr.setTypeface(Typeface.DEFAULT_BOLD);
                     tvScHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-                    tvScHdr.setPadding(0, 0, 0, dp(6));
-                    scBox.addView(tvScHdr);
+                    tvScHdr.setSingleLine(true);
+                    tvScHdr.setEllipsize(TextUtils.TruncateAt.END);
+                    scHdrRow.addView(tvScHdr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-                    LinearLayout scPills = new LinearLayout(this);
-                    scPills.setOrientation(LinearLayout.HORIZONTAL);
+                    TextView btnEditStyler = makeBarButton("Styler ↗", 10f, cText());
+                    btnEditStyler.setPadding(dp(8), dp(2), dp(8), dp(2));
+                    btnEditStyler.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnEditStyler.setOnClickListener(v -> {
+                        dialog.dismiss();
+                        showStylerDialogWithMode(0);
+                    });
+                    scHdrRow.addView(btnEditStyler);
+                    scBox.addView(scHdrRow);
+
                     JSONArray siteSchemes = getStylerSchemesForMode(0);
-                    int maxChips = Math.min(4, siteSchemes.length());
-                    for (int si = 0; si < maxChips; si++) {
-                        JSONObject so = siteSchemes.optJSONObject(si);
-                        if (so == null) continue;
-                        final String sId = so.optString("id", "");
-                        final String sName = so.optString("name", "Scheme");
-                        final String sBg = so.optString("bg", "#16181c");
-                        final String sCard = so.optString("card", "#1f2228");
-                        final String sText = so.optString("text", "#d4d8dc");
-                        final String sAcc = so.optString("accent", "#34d399");
-                        final String sBtn = so.optString("btn", "#282c34");
-                        boolean isChosen = sId.equals(activeScId);
+                    int colsPerRow = 3;
+                    for (int rStart = 0; rStart < siteSchemes.length(); rStart += colsPerRow) {
+                        LinearLayout scRow = new LinearLayout(this);
+                        scRow.setOrientation(LinearLayout.HORIZONTAL);
+                        if (rStart > 0) scRow.setPadding(0, dp(4), 0, 0);
 
-                        TextView chip = makeBarButton(sName, 10f, isChosen ? Color.BLACK : cText());
-                        chip.setSingleLine(true);
-                        chip.setEllipsize(TextUtils.TruncateAt.END);
-                        chip.setBackground(cardBg(isChosen ? cMint() : cSurfaceAlt(), isChosen ? cMint() : cBorder(), 1, 9));
-                        chip.setOnClickListener(v -> {
-                            String freshCss = buildSiteCssFromColors(sBg, sCard, sText, sAcc, sBtn);
-                            prefs.edit().putString("styler_selected_scheme_" + cleanH, sId).apply();
-                            upsertDomainStylerEntry(cleanH, sId, sName, sBg, sCard, sText, sAcc, sBtn, freshCss, true);
-                            syncAllSitesIntoControlCenterJson();
-                            Toast.makeText(this, "Applied \"" + sName + "\" to " + cleanH, Toast.LENGTH_SHORT).show();
-                            renderDetailItems[0].run();
-                        });
-                        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(28), 1f);
-                        cLp.setMargins(dp(2), 0, dp(2), 0);
-                        scPills.addView(chip, cLp);
+                        for (int c = 0; c < colsPerRow; c++) {
+                            int sIdx = rStart + c;
+                            if (sIdx >= siteSchemes.length()) {
+                                View sp = new View(this);
+                                LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, dp(28), 1f);
+                                sLp.setMargins(dp(2), 0, dp(2), 0);
+                                scRow.addView(sp, sLp);
+                                continue;
+                            }
+                            JSONObject so = siteSchemes.optJSONObject(sIdx);
+                            if (so == null) continue;
+                            final String sId = so.optString("id", "");
+                            final String sName = so.optString("name", "Scheme");
+                            final String sBg = so.optString("bg", "#16181c");
+                            final String sCard = so.optString("card", "#1f2228");
+                            final String sText = so.optString("text", "#d4d8dc");
+                            final String sAcc = so.optString("accent", "#34d399");
+                            final String sBtn = so.optString("btn", "#282c34");
+                            boolean isChosen = sId.equals(activeScId);
+
+                            TextView chip = makeBarButton(sName, 10f, isChosen ? Color.BLACK : cText());
+                            chip.setSingleLine(true);
+                            chip.setEllipsize(TextUtils.TruncateAt.END);
+                            chip.setBackground(cardBg(isChosen ? cMint() : cSurfaceAlt(), isChosen ? cMint() : cBorder(), 1, 9));
+                            chip.setOnClickListener(v -> {
+                                String freshCss = buildSiteCssFromColors(sBg, sCard, sText, sAcc, sBtn);
+                                prefs.edit().putString("styler_selected_scheme_" + cleanH, sId).apply();
+                                upsertDomainStylerEntry(cleanH, sId, sName, sBg, sCard, sText, sAcc, sBtn, freshCss, true);
+                                syncAllSitesIntoControlCenterJson();
+                                Toast.makeText(this, "Applied \"" + sName + "\" to " + cleanH, Toast.LENGTH_SHORT).show();
+                                renderDetailItems[0].run();
+                            });
+                            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(28), 1f);
+                            cLp.setMargins(dp(2), 0, dp(2), 0);
+                            scRow.addView(chip, cLp);
+                        }
+                        scBox.addView(scRow);
                     }
+
+                    LinearLayout offRow = new LinearLayout(this);
+                    offRow.setOrientation(LinearLayout.HORIZONTAL);
+                    offRow.setPadding(0, dp(4), 0, 0);
 
                     TextView chipOff = makeBarButton("Off", 10f, TextUtils.isEmpty(activeScId) ? Color.BLACK : cDanger());
                     chipOff.setBackground(cardBg(TextUtils.isEmpty(activeScId) ? cMint() : cSurfaceAlt(), cBorder(), 1, 9));
@@ -10963,11 +11060,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         syncAllSitesIntoControlCenterJson();
                         renderDetailItems[0].run();
                     });
-                    LinearLayout.LayoutParams offLp = new LinearLayout.LayoutParams(dp(46), dp(28));
-                    offLp.setMargins(dp(2), 0, 0, 0);
-                    scPills.addView(chipOff, offLp);
+                    LinearLayout.LayoutParams offLp = new LinearLayout.LayoutParams(0, dp(28), 1f);
+                    offLp.setMargins(dp(2), 0, dp(2), 0);
+                    offRow.addView(chipOff, offLp);
+                    scBox.addView(offRow);
 
-                    scBox.addView(scPills);
                     itemHost.addView(scBox);
                     addHairlineDivider(itemHost);
                 } else if ("ua_mode".equals(optId)) {
@@ -16355,6 +16452,20 @@ JSONArray tbArr = new JSONArray();
                     dialog.dismiss();
                     Toast.makeText(this, autoHideBottomBar ? "Auto-hide bottom bar ON" : "Auto-hide bottom bar OFF", Toast.LENGTH_SHORT).show();
                 });
+                addMinimalTopToggle(parent, "⋮", "Top-right icon: " + (topRightMenuAlways ? "Always" : "Auto-hide"), topRightMenuAlways, v -> {
+                    topRightMenuAlways = !topRightMenuAlways;
+                    prefs.edit().putBoolean("top_right_menu_always", topRightMenuAlways).apply();
+                    syncBottomBarVisibility();
+                    dialog.dismiss();
+                    Toast.makeText(this, "Top-right icon: " + (topRightMenuAlways ? "Always" : "Auto-hide"), Toast.LENGTH_SHORT).show();
+                });
+                addMinimalTopToggle(parent, "▲", "Bottom-right icon: " + (bottomRightAlways ? "Always" : "Auto-hide"), bottomRightAlways, v -> {
+                    bottomRightAlways = !bottomRightAlways;
+                    prefs.edit().putBoolean("bottom_right_always", bottomRightAlways).apply();
+                    syncBottomBarVisibility();
+                    dialog.dismiss();
+                    Toast.makeText(this, "Bottom-right icon: " + (bottomRightAlways ? "Always" : "Auto-hide"), Toast.LENGTH_SHORT).show();
+                });
                 break;
             case "edge_gestures":
                 addMinimalTopToggle(parent, icon, label, edgeGesturesEnabled, v -> {
@@ -17133,6 +17244,16 @@ JSONArray tbArr = new JSONArray();
                         scheduleSystemNavBarAutoHide(NAV_BAR_REVEAL_MS);
                     }
                     Toast.makeText(this, checked ? "Auto-hide bottom bar ON" : "Auto-hide bottom bar OFF", Toast.LENGTH_SHORT).show();
+                });
+                addMinimalSwitchRow(list, "⋮", "Top-right icon Always (else Auto-hide)", topRightMenuAlways, checked -> {
+                    topRightMenuAlways = checked;
+                    prefs.edit().putBoolean("top_right_menu_always", topRightMenuAlways).apply();
+                    syncBottomBarVisibility();
+                });
+                addMinimalSwitchRow(list, "▲", "Bottom-right icon Always (else Auto-hide)", bottomRightAlways, checked -> {
+                    bottomRightAlways = checked;
+                    prefs.edit().putBoolean("bottom_right_always", bottomRightAlways).apply();
+                    syncBottomBarVisibility();
                 });
                 break;
             case "edge_gestures":
