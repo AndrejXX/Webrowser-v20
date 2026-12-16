@@ -82,6 +82,7 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -201,7 +202,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "force_dark", "dark_engine", "auto_hide_bar", "edge_gestures", "pull_down_gesture", "hide_google_ai", "pinch_zoom", "native_address_bar", "font_size", "grid_icon_size",
             "site_dark", "site_adblock",
             "save_offline", "download_video", "reader_mode", "tts_reader", "news_feed", "export_pdf", "full_screenshot", "qr_generator", "ip_whois", "add_speed_dial", "legacy_chromium",
-            "ad_filters", "ad_whitelist", "cookie_banners", "popup_blocker", "privacy_shield", "biometric_lock", "pip_mode", "bg_play", "video_autoplay",
+            "ad_filters", "ad_whitelist", "cookie_banners", "popup_blocker", "privacy_shield", "biometric_lock", "pip_mode", "tab_strip", "tab_strip_pos", "tab_strip_autohide", "bg_play", "video_autoplay",
             "offer_translate", "translate_settings", "bottom_bar_icons", "menu_folders", "home_page",
             "restore_session", "dark_ui_theme", "backup_buttons", "clear_cache"
     );
@@ -272,6 +273,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private String darkScriptSource = "";
     private String translateScriptSource = "";
     private boolean globalPipEnabled = true;
+    private boolean tabStripEnabled = true;
+    private String tabStripPosition = "bottom"; // "top" or "bottom"
+    private boolean tabStripAutoHide = false;
+    private boolean tabStripAutoHidden = false;
+    private HorizontalScrollView tabStripScroll;
+    private LinearLayout tabStripContainer;
+    private View tabStripDivider;
     private boolean globalPrivacyShield = true;
     private int biometricLockMode = 0; // 0=Off, 1=Passwords, 2=Passwords+Incognito
     private volatile boolean isVideoPlayingNow = false;
@@ -826,6 +834,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         globalForceDark = prefs.getBoolean("global_force_dark", true);
         globalNativeDarkEngine = prefs.getBoolean("global_native_dark_engine", true);
         globalPipEnabled = prefs.getBoolean("global_pip_enabled", true);
+        tabStripEnabled = prefs.getBoolean("tab_strip_enabled", true);
+        String sp = prefs.getString("tab_strip_position", "bottom");
+        tabStripPosition = "top".equals(sp) ? "top" : "bottom";
+        tabStripAutoHide = prefs.getBoolean("tab_strip_auto_hide", false);
         globalPrivacyShield = prefs.getBoolean("global_privacy_shield", true);
         biometricLockMode = prefs.getInt("biometric_lock_mode", 0);
         globalAdblockEnabled = prefs.getBoolean("global_adblock", true);
@@ -1115,6 +1127,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             if (floatingMenuBtn != null) floatingMenuBtn.setVisibility(View.GONE);
             if (fullScreenExitBtn != null) fullScreenExitBtn.setVisibility(View.GONE);
             if (urlOverlayPanel != null) urlOverlayPanel.setVisibility(View.GONE);
+            if (tabStripScroll != null) tabStripScroll.setVisibility(View.GONE);
+            if (tabStripDivider != null) tabStripDivider.setVisibility(View.GONE);
         } else {
             applyFullScreenState();
             updateBottomBarUi();
@@ -2145,6 +2159,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         rootLayout.addView(bottomBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ));
+
+        initTabStripViews();
+        applyTabStripPlacementAndVisibility();
+        refreshTabStripUi();
 
         outerRoot.addView(rootLayout);
 
@@ -3431,6 +3449,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         if (bottomBar != null) bottomBar.setVisibility(hideBar ? View.GONE : View.VISIBLE);
         if (bottomDivider != null) bottomDivider.setVisibility(hideBar ? View.GONE : View.VISIBLE);
+        syncTabStripVisibility();
 
         if (fullScreenExitBtn != null) {
             fullScreenExitBtn.setVisibility(isFullScreenMode ? View.VISIBLE : View.GONE);
@@ -3456,6 +3475,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             return;
         }
         bottomBarAutoHidden = hidden;
+        if (tabStripAutoHide) tabStripAutoHidden = hidden;
         lastAutoHideToggleMs = System.currentTimeMillis();
         scrollAccumY = 0;
         syncBottomBarVisibility();
@@ -3467,12 +3487,16 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private void handleWebViewScroll(BrowserTab tab, int scrollY, int dy) {
-        if (!autoHideBottomBar || isFullScreenMode || toolbarOrder.isEmpty()) return;
+        boolean wantAutoHide = autoHideBottomBar || tabStripAutoHide;
+        if (!wantAutoHide || isFullScreenMode) return;
         if (tab != getCurrentTab()) return;
         if (urlInput != null && urlInput.hasFocus()) return;
         if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return;
         if (BUILTIN_HOME_URL.equals(tab.url)) {
-            if (bottomBarAutoHidden) setBottomBarAutoHidden(false);
+            if (bottomBarAutoHidden || tabStripAutoHidden) {
+                tabStripAutoHidden = false;
+                setBottomBarAutoHidden(false);
+            }
             return;
         }
         long now = System.currentTimeMillis();
@@ -3483,10 +3507,22 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
         scrollAccumY += dy;
 
-        if (!bottomBarAutoHidden && scrollAccumY > dp(34) && scrollY > dp(48)) {
-            setBottomBarAutoHidden(true);
-        } else if (bottomBarAutoHidden && (scrollAccumY < -dp(18) || scrollY <= dp(8))) {
-            setBottomBarAutoHidden(false);
+        boolean anyHidden = (autoHideBottomBar && bottomBarAutoHidden) || (tabStripAutoHide && tabStripAutoHidden);
+        if (!anyHidden && scrollAccumY > dp(34) && scrollY > dp(48)) {
+            if (autoHideBottomBar) setBottomBarAutoHidden(true);
+            if (tabStripAutoHide && !tabStripAutoHidden) {
+                tabStripAutoHidden = true;
+                syncTabStripVisibility();
+            }
+        } else if (anyHidden && (scrollAccumY < -dp(18) || scrollY <= dp(8))) {
+            if (tabStripAutoHide && tabStripAutoHidden) {
+                tabStripAutoHidden = false;
+            }
+            if (autoHideBottomBar && bottomBarAutoHidden) {
+                setBottomBarAutoHidden(false);
+            } else {
+                syncTabStripVisibility();
+            }
         }
     }
 
@@ -4899,6 +4935,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (rootLayout != null) rootLayout.setBackgroundColor(cBg());
         if (webContainer != null) webContainer.setBackgroundColor(cBg());
         if (pageCoverView != null) pageCoverView.setBackgroundColor(cBg());
+        if (tabStripScroll != null) tabStripScroll.setBackgroundColor(cSurface());
+        if (tabStripDivider != null) tabStripDivider.setBackgroundColor(cBorder());
+        refreshTabStripUi();
         if (bottomBar != null) bottomBar.setBackgroundColor(cSurface());
         if (bottomDivider != null) bottomDivider.setBackgroundColor(cBorder());
         if (oneHandSpacer != null) {
@@ -5220,6 +5259,174 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 } catch (Exception ignored) {}
             });
         } catch (Exception ignored) {}
+    }
+
+    private void initTabStripViews() {
+        tabStripScroll = new HorizontalScrollView(this);
+        tabStripScroll.setHorizontalScrollBarEnabled(false);
+        tabStripScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        tabStripScroll.setBackgroundColor(cSurface());
+        tabStripScroll.setPadding(dp(4), dp(3), dp(4), dp(3));
+
+        tabStripContainer = new LinearLayout(this);
+        tabStripContainer.setOrientation(LinearLayout.HORIZONTAL);
+        tabStripContainer.setGravity(Gravity.CENTER_VERTICAL);
+        tabStripScroll.addView(tabStripContainer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+
+        tabStripDivider = new View(this);
+        tabStripDivider.setBackgroundColor(cBorder());
+    }
+
+    private void detachTabStripViews() {
+        if (rootLayout == null) return;
+        if (tabStripScroll != null && tabStripScroll.getParent() == rootLayout) {
+            rootLayout.removeView(tabStripScroll);
+        }
+        if (tabStripDivider != null && tabStripDivider.getParent() == rootLayout) {
+            rootLayout.removeView(tabStripDivider);
+        }
+    }
+
+    private void applyTabStripPlacementAndVisibility() {
+        if (rootLayout == null || tabStripScroll == null || tabStripDivider == null) return;
+        detachTabStripViews();
+        if (!tabStripEnabled) return;
+
+        int swIdx = -1;
+        int bbIdx = -1;
+        for (int i = 0; i < rootLayout.getChildCount(); i++) {
+            View ch = rootLayout.getChildAt(i);
+            if (ch instanceof FrameLayout && ch != webContainer) swIdx = i;
+            if (ch == bottomBar) bbIdx = i;
+        }
+        if ("top".equals(tabStripPosition)) {
+            int insertAt = swIdx >= 0 ? swIdx : 0;
+            rootLayout.addView(tabStripScroll, insertAt++, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ));
+            rootLayout.addView(tabStripDivider, insertAt, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+            ));
+        } else {
+            int insertAt = bbIdx >= 0 ? bbIdx : rootLayout.getChildCount();
+            rootLayout.addView(tabStripDivider, insertAt++, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+            ));
+            rootLayout.addView(tabStripScroll, insertAt, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ));
+        }
+        syncTabStripVisibility();
+    }
+
+    private void syncTabStripVisibility() {
+        if (tabStripScroll == null || tabStripDivider == null) return;
+        boolean hideStrip = !tabStripEnabled || isFullScreenMode || (tabStripAutoHide && tabStripAutoHidden);
+        tabStripScroll.setVisibility(hideStrip ? View.GONE : View.VISIBLE);
+        tabStripDivider.setVisibility(hideStrip ? View.GONE : View.VISIBLE);
+    }
+
+    private void refreshTabStripUi() {
+        if (!tabStripEnabled || tabStripContainer == null || tabStripScroll == null) return;
+        tabStripContainer.removeAllViews();
+
+        List<Integer> ordered = new ArrayList<>(tabs.size());
+        for (int i = 0; i < tabs.size(); i++) {
+            if (tabs.get(i).pinned) ordered.add(i);
+        }
+        for (int i = 0; i < tabs.size(); i++) {
+            if (!tabs.get(i).pinned) ordered.add(i);
+        }
+
+        View activeChipView = null;
+        for (int p = 0; p < ordered.size(); p++) {
+            final int idx = ordered.get(p);
+            final BrowserTab t = tabs.get(idx);
+            final boolean isAct = (idx == currentTabIndex);
+
+            LinearLayout chip = new LinearLayout(this);
+            chip.setOrientation(LinearLayout.HORIZONTAL);
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            chip.setPadding(dp(8), dp(4), dp(6), dp(4));
+            int bgCol = isAct ? cSurfaceAlt() : cBg();
+            int bdrCol = isAct ? (t.incognito ? cIncognito() : cPrimary()) : (t.pinned ? cMint() : cBorder());
+            chip.setBackground(cardBg(bgCol, bdrCol, 1, 9));
+
+            String rawLbl = !TextUtils.isEmpty(t.title) && !"New Tab".equals(t.title) && !"Incognito".equals(t.title)
+                    ? t.title
+                    : (BUILTIN_HOME_URL.equals(t.url) ? "Home" : (!TextUtils.isEmpty(extractHost(t.url)) ? extractHost(t.url) : "Tab " + (idx + 1)));
+            if (rawLbl.length() > 16) rawLbl = rawLbl.substring(0, 15) + "…";
+            String badge = (t.pinned ? "📌 " : "") + (t.incognito ? "◎ " : "");
+
+            TextView tv = new TextView(this);
+            tv.setText(badge + rawLbl);
+            tv.setTextColor(isAct ? cText() : (t.pinned ? cMint() : cMuted()));
+            tv.setTypeface(Typeface.DEFAULT_BOLD);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            tv.setSingleLine(true);
+            chip.addView(tv);
+
+            if (!t.pinned && tabs.size() > 1) {
+                TextView xBtn = new TextView(this);
+                xBtn.setText("×");
+                xBtn.setTextColor(isAct ? cText() : cMuted());
+                xBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                xBtn.setPadding(dp(5), 0, dp(2), 0);
+                xBtn.setOnClickListener(v -> closeTab(idx));
+                chip.addView(xBtn);
+            }
+
+            chip.setOnClickListener(v -> {
+                if (t.incognito && biometricLockMode >= 2) {
+                    requireBiometricAuth("Unlock Incognito Tab", "Verify identity to view Incognito", () -> selectTab(idx));
+                } else {
+                    selectTab(idx);
+                }
+            });
+            chip.setOnLongClickListener(v -> {
+                showTabSwitcherDialog();
+                return true;
+            });
+
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            cLp.setMargins(0, 0, dp(4), 0);
+            tabStripContainer.addView(chip, cLp);
+            if (isAct) activeChipView = chip;
+        }
+
+        TextView plusBtn = new TextView(this);
+        plusBtn.setText("+");
+        plusBtn.setTextColor(cMint());
+        plusBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        plusBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        plusBtn.setGravity(Gravity.CENTER);
+        plusBtn.setPadding(dp(9), dp(3), dp(9), dp(3));
+        plusBtn.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
+        plusBtn.setOnClickListener(v -> createNewTab(getEffectiveHomeUrl(), false, true));
+        tabStripContainer.addView(plusBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+
+        if (activeChipView != null) {
+            final View targetChip = activeChipView;
+            tabStripScroll.post(() -> {
+                try {
+                    int chipLeft = targetChip.getLeft();
+                    int chipRight = targetChip.getRight();
+                    int scrollX = tabStripScroll.getScrollX();
+                    int width = tabStripScroll.getWidth();
+                    if (chipLeft < scrollX + dp(8)) {
+                        tabStripScroll.smoothScrollTo(Math.max(0, chipLeft - dp(8)), 0);
+                    } else if (chipRight > scrollX + width - dp(8)) {
+                        tabStripScroll.smoothScrollTo(Math.max(0, chipRight - width + dp(8)), 0);
+                    }
+                } catch (Exception ignored) {}
+            });
+        }
     }
 
     private void restoreSavedSessionOrOpenHome() {
@@ -5793,6 +6000,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             applyPerSiteSettingsBeforeLoad(tab, host);
             tab.webView.loadUrl(url);
             updateBottomBarUi();
+            refreshTabStripUi();
             saveSessionState();
         }
     }
@@ -6115,6 +6323,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 String safeUrl = loadedUrl != null ? loadedUrl : "";
                 tab.url = safeUrl;
                 touchTabActivity(tab);
+                if (tabStripEnabled) refreshTabStripUi();
                 tab.detectedVideos.clear();
                 tab.blockedAds = 0;
                 tab.hudInjectedForLoad = false;
@@ -6289,7 +6498,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
             @Override
             public void onReceivedTitle(WebView view, String title) {
-                if (!TextUtils.isEmpty(title)) tab.title = title;
+                if (!TextUtils.isEmpty(title)) {
+                    tab.title = title;
+                    if (tabStripEnabled) runOnUiThread(MainActivity.this::refreshTabStripUi);
+                }
             }
 
             @Override
@@ -6518,6 +6730,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             target.webView.loadUrl(initUrl);
         }
         updateBottomBarUi();
+        refreshTabStripUi();
         saveSessionState();
     }
 
@@ -6540,6 +6753,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             createNewTab(getEffectiveHomeUrl(), false, true);
         } else {
             int nextIdx = Math.min(index, tabs.size() - 1);
+            refreshTabStripUi();
             if (!TextUtils.isEmpty(removed.openerTabId)) {
                 for (int i = 0; i < tabs.size(); i++) {
                     if (removed.openerTabId.equals(tabs.get(i).id)) {
@@ -6571,6 +6785,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
         }
         currentTabIndex = tabs.indexOf(keep);
+        refreshTabStripUi();
         selectTab(Math.max(0, currentTabIndex));
     }
 
@@ -6597,6 +6812,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         tabs.clear();
         tabs.addAll(keptPinned);
         currentTabIndex = -1;
+        refreshTabStripUi();
         if (tabs.isEmpty()) {
             createNewTab(getEffectiveHomeUrl(), false, true);
         } else {
@@ -12506,6 +12722,9 @@ JSONArray tbArr = new JSONArray();
             settings.put("globalPipEnabled", globalPipEnabled);
             settings.put("globalPrivacyShield", globalPrivacyShield);
             settings.put("biometricLockMode", biometricLockMode);
+            settings.put("tabStripEnabled", tabStripEnabled);
+            settings.put("tabStripPosition", tabStripPosition);
+            settings.put("tabStripAutoHide", tabStripAutoHide);
             settings.put("textZoomPercent", textZoomPercent);
             settings.put("gridIconScalePercent", gridIconScalePercent);
             settings.put("globalBlockEmbeds", globalBlockEmbeds);
@@ -12790,6 +13009,9 @@ JSONArray tbArr = new JSONArray();
                 globalPipEnabled = st.optBoolean("globalPipEnabled", globalPipEnabled);
                 globalPrivacyShield = st.optBoolean("globalPrivacyShield", globalPrivacyShield);
                 biometricLockMode = st.optInt("biometricLockMode", biometricLockMode);
+                tabStripEnabled = st.optBoolean("tabStripEnabled", tabStripEnabled);
+                tabStripPosition = "top".equals(st.optString("tabStripPosition", tabStripPosition)) ? "top" : "bottom";
+                tabStripAutoHide = st.optBoolean("tabStripAutoHide", tabStripAutoHide);
                 textZoomPercent = Math.max(70, Math.min(160, st.optInt("textZoomPercent", textZoomPercent)));
                 gridIconScalePercent = Math.max(70, Math.min(150, st.optInt("gridIconScalePercent", gridIconScalePercent)));
                 globalBlockEmbeds = st.optBoolean("globalBlockEmbeds", globalBlockEmbeds);
@@ -12828,6 +13050,9 @@ JSONArray tbArr = new JSONArray();
                         .putBoolean("global_pip_enabled", globalPipEnabled)
                         .putBoolean("global_privacy_shield", globalPrivacyShield)
                         .putInt("biometric_lock_mode", biometricLockMode)
+                        .putBoolean("tab_strip_enabled", tabStripEnabled)
+                        .putString("tab_strip_position", tabStripPosition)
+                        .putBoolean("tab_strip_auto_hide", tabStripAutoHide)
                         .putInt("text_zoom_percent", textZoomPercent)
                         .putInt("grid_icon_scale_percent", gridIconScalePercent)
                         .putBoolean("global_block_embeds", globalBlockEmbeds)
@@ -14585,6 +14810,22 @@ JSONArray tbArr = new JSONArray();
             }
             prefs.edit().putBoolean("v102_items_placed", true).apply();
         }
+        if (!prefs.getBoolean("v102_1_strip_placed", false)) {
+            int pipI = listLoaded.indexOf("pip_mode");
+            if (pipI >= 0) {
+                String[] sKeys = {"tab_strip", "tab_strip_pos", "tab_strip_autohide"};
+                int ins = pipI + 1;
+                for (String k : sKeys) {
+                    int ki = listLoaded.indexOf(k);
+                    if (ki >= 0) {
+                        listLoaded.remove(ki);
+                        if (ki < ins) ins--;
+                        listLoaded.add(ins++, k);
+                    }
+                }
+            }
+            prefs.edit().putBoolean("v102_1_strip_placed", true).apply();
+        }
         menuTopOrder = topLoaded;
         menuListOrder = listLoaded;
     }
@@ -14721,6 +14962,9 @@ JSONArray tbArr = new JSONArray();
             case "privacy_shield": return "Privacy";
             case "biometric_lock": return "Bio Lock";
             case "pip_mode": return "PiP Video";
+            case "tab_strip": return "Tab Strip";
+            case "tab_strip_pos": return "Strip Pos";
+            case "tab_strip_autohide": return "Strip Hide";
             case "bg_play": return "BG Play";
             case "video_autoplay": return "Autoplay";
             case "ext_timer": return "Timer Ext";
@@ -14797,6 +15041,9 @@ JSONArray tbArr = new JSONArray();
             case "privacy_shield": return "⛨";
             case "biometric_lock": return "🔒";
             case "pip_mode": return "▣";
+            case "tab_strip": return "▤";
+            case "tab_strip_pos": return "⇅";
+            case "tab_strip_autohide": return "⇕";
             case "bg_play": return "▷";
             case "video_autoplay": return "▶";
             case "ext_ip_whois": return "⊕";
@@ -14872,6 +15119,9 @@ JSONArray tbArr = new JSONArray();
             case "privacy_shield": return "WebRTC & Fingerprint shield";
             case "biometric_lock": return "Biometric / PIN lock";
             case "pip_mode": return "Picture-in-Picture (PiP) video";
+            case "tab_strip": return "Horizontal tab strip";
+            case "tab_strip_pos": return "Tab strip position (Top / Bottom)";
+            case "tab_strip_autohide": return "Auto-hide tab strip on scroll";
             case "bg_play": return "Background playback";
             case "video_autoplay": return "Allow video autoplay";
             case "ext_ip_whois": return "Country Flags & IP Whois";
@@ -16186,6 +16436,36 @@ JSONArray tbArr = new JSONArray();
                     dialog.dismiss();
                 });
                 break;
+            case "tab_strip":
+                addMinimalTopToggle(parent, icon, label, tabStripEnabled, v -> {
+                    tabStripEnabled = !tabStripEnabled;
+                    prefs.edit().putBoolean("tab_strip_enabled", tabStripEnabled).apply();
+                    applyTabStripPlacementAndVisibility();
+                    refreshTabStripUi();
+                    Toast.makeText(this, tabStripEnabled ? "Tab strip ON" : "Tab strip OFF", Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                });
+                break;
+            case "tab_strip_pos":
+                addMinimalTopToggle(parent, icon, label, "top".equals(tabStripPosition), v -> {
+                    tabStripPosition = "top".equals(tabStripPosition) ? "bottom" : "top";
+                    prefs.edit().putString("tab_strip_position", tabStripPosition).apply();
+                    applyTabStripPlacementAndVisibility();
+                    refreshTabStripUi();
+                    Toast.makeText(this, "Tab strip position: " + ("top".equals(tabStripPosition) ? "Top" : "Bottom"), Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                });
+                break;
+            case "tab_strip_autohide":
+                addMinimalTopToggle(parent, icon, label, tabStripAutoHide, v -> {
+                    tabStripAutoHide = !tabStripAutoHide;
+                    if (!tabStripAutoHide) tabStripAutoHidden = false;
+                    prefs.edit().putBoolean("tab_strip_auto_hide", tabStripAutoHide).apply();
+                    syncTabStripVisibility();
+                    Toast.makeText(this, tabStripAutoHide ? "Tab strip auto-hide ON" : "Tab strip auto-hide OFF", Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                });
+                break;
             case "popup_blocker":
                 addMinimalTopToggle(parent, icon, label, globalPopupBlocker, v -> {
                     globalPopupBlocker = !globalPopupBlocker;
@@ -16998,6 +17278,32 @@ JSONArray tbArr = new JSONArray();
                 addMinimalSwitchRow(list, "▣", lbl, globalPipEnabled, checked -> {
                     globalPipEnabled = checked;
                     prefs.edit().putBoolean("global_pip_enabled", checked).apply();
+                });
+                break;
+            case "tab_strip":
+                addMinimalSwitchRow(list, "▤", lbl, tabStripEnabled, checked -> {
+                    tabStripEnabled = checked;
+                    prefs.edit().putBoolean("tab_strip_enabled", checked).apply();
+                    applyTabStripPlacementAndVisibility();
+                    refreshTabStripUi();
+                });
+                break;
+            case "tab_strip_pos":
+                addMinimalListRow(list, "⇅", lbl, "top".equals(tabStripPosition) ? "Top" : "Bottom", v -> {
+                    tabStripPosition = "top".equals(tabStripPosition) ? "bottom" : "top";
+                    prefs.edit().putString("tab_strip_position", tabStripPosition).apply();
+                    applyTabStripPlacementAndVisibility();
+                    refreshTabStripUi();
+                    Toast.makeText(this, "Tab strip position: " + ("top".equals(tabStripPosition) ? "Top" : "Bottom"), Toast.LENGTH_SHORT).show();
+                    if (onRefreshMenu != null) onRefreshMenu.run();
+                });
+                break;
+            case "tab_strip_autohide":
+                addMinimalSwitchRow(list, "⇕", lbl, tabStripAutoHide, checked -> {
+                    tabStripAutoHide = checked;
+                    if (!checked) tabStripAutoHidden = false;
+                    prefs.edit().putBoolean("tab_strip_auto_hide", checked).apply();
+                    syncTabStripVisibility();
                 });
                 break;
             case "bg_play":
