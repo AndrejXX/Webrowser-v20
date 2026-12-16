@@ -513,7 +513,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean timerTtsReady = false;
     private int textZoomPercent = 100;
     private int gridIconScalePercent = 100;
-    private static final long NAV_BAR_REVEAL_MS = 2000L;
+    private static final long NAV_BAR_REVEAL_MS = 1000L;
     private boolean bottomBarAutoHidden = false;
     private boolean systemNavBarAutoHidden = false;
     private boolean fullScreenBarsRevealed = false;
