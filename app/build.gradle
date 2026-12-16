@@ -10,8 +10,8 @@ android {
         applicationId "hr.hudbrowser.app"
         minSdk 26
         targetSdk 34
-        versionCode 107
-        versionName "101.0"
+        versionCode 108
+        versionName "102.0"
     }
 
     signingConfigs {
@@ -25,12 +25,13 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.release
         }
         debug {
-            versionNameSuffix "-v101.0"
+            versionNameSuffix "-v102.0"
         }
     }
 
