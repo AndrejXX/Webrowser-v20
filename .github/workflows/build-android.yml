@@ -50,6 +50,27 @@ jobs:
           if [ -f "hud_tools.js" ]; then
             cp -f "hud_tools.js" "app/src/main/assets/hud_tools.js"
           fi
+          if [ -f "hud_dark.js" ]; then
+            cp -f "hud_dark.js" "app/src/main/assets/hud_dark.js"
+          fi
+          if [ -f "hud_translate.js" ]; then
+            cp -f "hud_translate.js" "app/src/main/assets/hud_translate.js"
+          fi
+          if [ -f "proguard-rules.pro" ]; then
+            cp -f "proguard-rules.pro" "app/proguard-rules.pro"
+          fi
+          if [ -f "app/src/main/AndroidManifest.xml" ]; then
+            python3 -c '
+import re
+p = "app/src/main/AndroidManifest.xml"
+s = open(p, "r", encoding="utf-8").read()
+if "supportsPictureInPicture" not in s:
+    s = re.sub(r"(<activity[^>]*MainActivity[^>]*)(>)", r"\1\n            android:supportsPictureInPicture=\"true\"\2", s, count=1)
+if "smallestScreenSize" not in s and "configChanges=" in s:
+    s = re.sub(r"(android:configChanges=\"[^\"]*)(\")", r"\1|smallestScreenSize|screenLayout\2", s, count=1)
+open(p, "w", encoding="utf-8").write(s)
+'
+          fi
           if [ -f "home.html" ]; then
             cp -f "home.html" "app/src/main/assets/home.html"
           fi
@@ -93,6 +114,6 @@ jobs:
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: WebBrowser-v101.0-release
+          name: WebBrowser-v102.0-release
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: warn
