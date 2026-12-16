@@ -4,6 +4,8 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.app.KeyguardManager;
+import android.app.PictureInPictureParams;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -18,6 +20,10 @@ import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -25,6 +31,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
@@ -45,6 +52,7 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Base64;
+import android.util.Rational;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -192,8 +200,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab", "incognito_tab",
             "force_dark", "dark_engine", "auto_hide_bar", "edge_gestures", "pull_down_gesture", "hide_google_ai", "pinch_zoom", "native_address_bar", "font_size", "grid_icon_size",
             "site_dark", "site_adblock",
-            "save_offline", "download_video", "reader_mode", "tts_reader", "news_feed", "export_pdf", "qr_generator", "ip_whois", "add_speed_dial", "legacy_chromium",
-            "ad_filters", "ad_whitelist", "cookie_banners", "popup_blocker", "bg_play", "video_autoplay",
+            "save_offline", "download_video", "reader_mode", "tts_reader", "news_feed", "export_pdf", "full_screenshot", "qr_generator", "ip_whois", "add_speed_dial", "legacy_chromium",
+            "ad_filters", "ad_whitelist", "cookie_banners", "popup_blocker", "privacy_shield", "biometric_lock", "pip_mode", "bg_play", "video_autoplay",
             "offer_translate", "translate_settings", "bottom_bar_icons", "menu_folders", "home_page",
             "restore_session", "dark_ui_theme", "backup_buttons", "clear_cache"
     );
@@ -261,6 +269,16 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private int currentTabIndex = -1;
     private String injectedScriptSource = "";
     private String toolsScriptSource = "";
+    private String darkScriptSource = "";
+    private String translateScriptSource = "";
+    private boolean globalPipEnabled = true;
+    private boolean globalPrivacyShield = true;
+    private int biometricLockMode = 0; // 0=Off, 1=Passwords, 2=Passwords+Incognito
+    private volatile boolean isVideoPlayingNow = false;
+    private volatile boolean isCapturingFullScreenshot = false;
+    private long biometricUnlockedUntilMs = 0L;
+    private Runnable pendingBiometricSuccess = null;
+    private ActivityResultLauncher<Intent> credentialConfirmLauncher;
     private boolean globalNativeDarkEngine = true;
     private final Map<String, String> siteDarkEngineCache = new ConcurrentHashMap<>();
     private final Map<String, String> siteBlockedSelectorsCache = new ConcurrentHashMap<>();
@@ -688,6 +706,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         String originalUrlBeforeTranslate = null;
         boolean hudInjectedForLoad = false;
         boolean toolsInjectedForLoad = false;
+        boolean translateInjectedForLoad = false;
+        boolean pinned = false;
         String cachedHostUrl = null;
         String cachedHost = "";
         boolean hasDocStartScript = false;
@@ -805,6 +825,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
         globalForceDark = prefs.getBoolean("global_force_dark", true);
         globalNativeDarkEngine = prefs.getBoolean("global_native_dark_engine", true);
+        globalPipEnabled = prefs.getBoolean("global_pip_enabled", true);
+        globalPrivacyShield = prefs.getBoolean("global_privacy_shield", true);
+        biometricLockMode = prefs.getInt("biometric_lock_mode", 0);
         globalAdblockEnabled = prefs.getBoolean("global_adblock", true);
         globalBlockEmbeds = prefs.getBoolean("global_block_embeds", false);
         globalJsEnabled = prefs.getBoolean("global_js_enabled", true);
@@ -856,6 +879,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         loadBuiltinAdblockList();
         injectedScriptSource = readAssetText("hud_inject.js");
         toolsScriptSource = readAssetText("hud_tools.js");
+        darkScriptSource = readAssetText("hud_dark.js");
+        translateScriptSource = readAssetText("hud_translate.js");
 
         buildMainLayout();
         applyUiTheme();
@@ -889,6 +914,20 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 result -> {
                     if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null && result.getData().getData() != null) {
                         writeBackupToUri(result.getData().getData());
+                    }
+                }
+        );
+
+        credentialConfirmLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    Runnable cb = pendingBiometricSuccess;
+                    pendingBiometricSuccess = null;
+                    if (result.getResultCode() == Activity.RESULT_OK && cb != null) {
+                        biometricUnlockedUntilMs = System.currentTimeMillis() + 30000L;
+                        cb.run();
+                    } else if (cb != null) {
+                        Toast.makeText(this, "Authentication cancelled", Toast.LENGTH_SHORT).show();
                     }
                 }
         );
@@ -1051,10 +1090,43 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        try {
+            if (globalPipEnabled && (isVideoPlayingNow || customVideoView != null)
+                    && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+                PictureInPictureParams params = new PictureInPictureParams.Builder()
+                        .setAspectRatio(new Rational(16, 9))
+                        .build();
+                enterPictureInPictureMode(params);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        if (isInPictureInPictureMode) {
+            if (bottomBar != null) bottomBar.setVisibility(View.GONE);
+            if (bottomDivider != null) bottomDivider.setVisibility(View.GONE);
+            if (progressBar != null) progressBar.setVisibility(View.GONE);
+            if (oneHandSpacer != null) oneHandSpacer.setVisibility(View.GONE);
+            if (floatingMenuBtn != null) floatingMenuBtn.setVisibility(View.GONE);
+            if (fullScreenExitBtn != null) fullScreenExitBtn.setVisibility(View.GONE);
+            if (urlOverlayPanel != null) urlOverlayPanel.setVisibility(View.GONE);
+        } else {
+            applyFullScreenState();
+            updateBottomBarUi();
+        }
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         saveSessionState();
-        if (!globalBackgroundPlay) {
+        boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode();
+        if (!globalBackgroundPlay && !inPip) {
             releaseVideoPlaybackKeepAlive();
             BrowserTab t = getCurrentTab();
             if (t != null && t.webView != null) t.webView.onPause();
@@ -1081,6 +1153,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     @Override
     protected void onStop() {
         TimerForegroundService.sAppInForeground = false;
+        biometricUnlockedUntilMs = 0L;
         super.onStop();
     }
 
@@ -4686,6 +4759,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private boolean handleBottomBarGesture(MotionEvent ev) {
+        if (urlInput != null && urlInput.hasFocus()) {
+            barSwipeConsumed = false;
+            return false;
+        }
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 barSwipeStartX = ev.getRawX();
@@ -4698,13 +4775,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 float dy = ev.getRawY() - barSwipeStartY;
                 float absX = Math.abs(dx);
                 float absY = Math.abs(dy);
-                if (absX > dp(46) && absX > absY * 1.4f) {
+                if (absX > dp(36) && absX > absY * 1.35f) {
                     barSwipeConsumed = true;
                     if (dx < 0) switchRelativeTab(1);
                     else switchRelativeTab(-1);
                     return true;
                 }
-                if (dy < -dp(44) && absY > absX * 1.4f) {
+                if (dy < -dp(40) && absY > absX * 1.35f) {
                     barSwipeConsumed = true;
                     showTabSwitcherDialog();
                     return true;
@@ -5028,6 +5105,68 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
+    private void evalWithTranslate(final BrowserTab tab, final String jsCall, final android.webkit.ValueCallback<String> callback) {
+        if (tab == null || tab.webView == null || TextUtils.isEmpty(jsCall)) return;
+        if (!tab.translateInjectedForLoad && !TextUtils.isEmpty(translateScriptSource)) {
+            tab.translateInjectedForLoad = true;
+            tab.webView.evaluateJavascript(translateScriptSource, v -> {
+                if (tab.webView != null) {
+                    tab.webView.evaluateJavascript(jsCall, callback);
+                }
+            });
+        } else {
+            tab.webView.evaluateJavascript(jsCall, callback);
+        }
+    }
+
+    private String biometricLockModeLabel() {
+        if (biometricLockMode == 1) return "Passwords";
+        if (biometricLockMode == 2) return "Passwords + Incognito";
+        return "Off";
+    }
+
+    private void requireBiometricAuth(String title, String subtitle, final Runnable onAuthorized) {
+        if (onAuthorized == null) return;
+        if (System.currentTimeMillis() < biometricUnlockedUntilMs) {
+            onAuthorized.run();
+            return;
+        }
+        try {
+            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            if (km == null || !km.isDeviceSecure()) {
+                onAuthorized.run();
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                BiometricPrompt.Builder pb = new BiometricPrompt.Builder(this)
+                        .setTitle(title)
+                        .setSubtitle(subtitle)
+                        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+                BiometricPrompt prompt = pb.build();
+                prompt.authenticate(new CancellationSignal(), getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        biometricUnlockedUntilMs = System.currentTimeMillis() + 30000L;
+                        onAuthorized.run();
+                    }
+                    @Override
+                    public void onAuthenticationError(int errorCode, CharSequence errString) {
+                        Toast.makeText(MainActivity.this, "Locked: " + errString, Toast.LENGTH_SHORT).show();
+                    }
+                });
+                return;
+            }
+            @SuppressWarnings("deprecation")
+            Intent credIntent = km.createConfirmDeviceCredentialIntent(title, subtitle);
+            if (credIntent != null && credentialConfirmLauncher != null) {
+                pendingBiometricSuccess = onAuthorized;
+                credentialConfirmLauncher.launch(credIntent);
+                return;
+            }
+        } catch (Exception ignored) {}
+        onAuthorized.run();
+    }
+
     private void applyForceDarkToAllTabs() {
         invalidateHudConfigCache();
         for (BrowserTab t : tabs) {
@@ -5052,7 +5191,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 snapshot.add(new String[]{
                         TextUtils.isEmpty(t.url) ? getEffectiveHomeUrl() : t.url,
                         TextUtils.isEmpty(t.title) ? "Tab" : t.title,
-                        String.valueOf(t.lastActiveAtMs)
+                        String.valueOf(t.lastActiveAtMs),
+                        t.pinned ? "1" : "0"
                 });
                 if (i == currentTabIndex) savedActive = regIdx;
                 regIdx++;
@@ -5067,6 +5207,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         o.put("title", pair[1]);
                         if (pair.length > 2) {
                             try { o.put("lastActiveAtMs", Long.parseLong(pair[2])); } catch (Exception ignored) {}
+                        }
+                        if (pair.length > 3) {
+                            o.put("pinned", "1".equals(pair[3]));
                         }
                         arr.put(o);
                     }
@@ -5099,6 +5242,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         lazyTab.title = TextUtils.isEmpty(title) ? "Tab" : title;
                         lazyTab.lastActiveAtMs = o.optLong("lastActiveAtMs", System.currentTimeMillis() + i);
                         lazyTab.lastActivitySeq = ++tabActivitySeq;
+                        lazyTab.pinned = o.optBoolean("pinned", false);
                         tabs.add(lazyTab);
                     }
                     if (!tabs.isEmpty()) {
@@ -5932,6 +6076,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         tab.webView = null;
                         tab.hudInjectedForLoad = false;
                         tab.toolsInjectedForLoad = false;
+                        tab.translateInjectedForLoad = false;
                         tab.hasDocStartScript = false;
                         tab.lastDesktopScaleApplied = null;
                         tab.lastAlgoDarkApplied = null;
@@ -5974,6 +6119,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 tab.blockedAds = 0;
                 tab.hudInjectedForLoad = false;
                         tab.toolsInjectedForLoad = false;
+                        tab.translateInjectedForLoad = false;
                 tab.isTranslated = false;
                 if (tab == getCurrentTab()) {
                     String lowSafe = safeUrl.toLowerCase(Locale.ROOT);
@@ -6245,6 +6391,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
             @Override
             public void onShowCustomView(View view, CustomViewCallback callback) {
+                isVideoPlayingNow = true;
                 requestMediaPlaybackAudioFocus();
                 if (customVideoView != null) {
                     exitVideoFullscreen();
@@ -6264,6 +6411,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
             @Override
             public void onHideCustomView() {
+                isVideoPlayingNow = false;
                 exitVideoFullscreen();
             }
 
@@ -6408,7 +6556,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (keepIndex < 0 || keepIndex >= tabs.size()) return;
         BrowserTab keep = tabs.get(keepIndex);
         for (int i = tabs.size() - 1; i >= 0; i--) {
-            if (i == keepIndex) continue;
+            if (i == keepIndex || tabs.get(i).pinned) continue;
             BrowserTab r = tabs.remove(i);
             if (!r.incognito && !BUILTIN_HOME_URL.equals(r.url)) {
                 pushClosedTab(r);
@@ -6427,7 +6575,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private void closeAllTabs() {
+        List<BrowserTab> keptPinned = new ArrayList<>();
         for (BrowserTab r : tabs) {
+            if (r.pinned) {
+                keptPinned.add(r);
+                continue;
+            }
             cancelAutoReloadForTab(r);
             if (!r.incognito && !BUILTIN_HOME_URL.equals(r.url)) {
                 pushClosedTab(r);
@@ -6442,8 +6595,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
         }
         tabs.clear();
+        tabs.addAll(keptPinned);
         currentTabIndex = -1;
-        createNewTab(getEffectiveHomeUrl(), false, true);
+        if (tabs.isEmpty()) {
+            createNewTab(getEffectiveHomeUrl(), false, true);
+        } else {
+            selectTab(0);
+            Toast.makeText(this, "Kept " + tabs.size() + " pinned tab(s)", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private BrowserTab getCurrentTab() {
@@ -6504,6 +6663,31 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (low.startsWith("file://")) return s;
         if (low.startsWith("http://")) return "http://" + s.substring(7);
         if (low.startsWith("https://")) return "https://" + s.substring(8);
+
+        // Quick Search Engine Shortcuts: y / w / wh / r / m / g / i / d / gh / a
+        int sp = s.indexOf(' ');
+        if (sp > 0 && sp <= 3) {
+            String prefix = low.substring(0, sp);
+            String query = s.substring(sp + 1).trim();
+            if (!TextUtils.isEmpty(query)) {
+                try {
+                    String enc = URLEncoder.encode(query, "UTF-8");
+                    switch (prefix) {
+                        case "y":  return "https://www.youtube.com/results?search_query=" + enc;
+                        case "w":  return "https://en.wikipedia.org/w/index.php?search=" + enc;
+                        case "wh": return "https://hr.wikipedia.org/w/index.php?search=" + enc;
+                        case "r":  return "https://www.reddit.com/search/?q=" + enc;
+                        case "m":  return "https://www.google.com/maps/search/?api=1&query=" + enc;
+                        case "g":  return "https://www.google.com/search?q=" + enc;
+                        case "i":  return "https://www.google.com/search?tbm=isch&q=" + enc;
+                        case "d":  return "https://duckduckgo.com/?q=" + enc;
+                        case "gh": return "https://github.com/search?q=" + enc;
+                        case "a":  return "https://www.amazon.de/s?k=" + enc;
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
+
         if (!s.contains(" ") && s.contains(".")) return "https://" + s;
         try {
             return "https://www.google.com/search?q=" + URLEncoder.encode(s, "UTF-8");
@@ -11531,6 +11715,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private void showPasswordManagerDialog() {
+        if (biometricLockMode >= 1) {
+            requireBiometricAuth("Unlock Passwords", "Verify identity to access saved logins", this::showPasswordManagerDialogUnlocked);
+            return;
+        }
+        showPasswordManagerDialogUnlocked();
+    }
+
+    private void showPasswordManagerDialogUnlocked() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(bottomSheetBg());
@@ -12311,6 +12503,9 @@ JSONArray tbArr = new JSONArray();
             settings.put("pinchZoomEnabled", globalPinchZoom);
             settings.put("darkBgStyle", darkBgStyle);
             settings.put("globalNativeDarkEngine", globalNativeDarkEngine);
+            settings.put("globalPipEnabled", globalPipEnabled);
+            settings.put("globalPrivacyShield", globalPrivacyShield);
+            settings.put("biometricLockMode", biometricLockMode);
             settings.put("textZoomPercent", textZoomPercent);
             settings.put("gridIconScalePercent", gridIconScalePercent);
             settings.put("globalBlockEmbeds", globalBlockEmbeds);
@@ -12592,6 +12787,9 @@ JSONArray tbArr = new JSONArray();
                 if (pullDownOpensRefresh) pullDownOpensSettings = false;
                 darkBgStyle = st.optString("darkBgStyle", darkBgStyle);
                 globalNativeDarkEngine = st.optBoolean("globalNativeDarkEngine", globalNativeDarkEngine);
+                globalPipEnabled = st.optBoolean("globalPipEnabled", globalPipEnabled);
+                globalPrivacyShield = st.optBoolean("globalPrivacyShield", globalPrivacyShield);
+                biometricLockMode = st.optInt("biometricLockMode", biometricLockMode);
                 textZoomPercent = Math.max(70, Math.min(160, st.optInt("textZoomPercent", textZoomPercent)));
                 gridIconScalePercent = Math.max(70, Math.min(150, st.optInt("gridIconScalePercent", gridIconScalePercent)));
                 globalBlockEmbeds = st.optBoolean("globalBlockEmbeds", globalBlockEmbeds);
@@ -12627,6 +12825,9 @@ JSONArray tbArr = new JSONArray();
                         .putBoolean("global_pinch_zoom", globalPinchZoom)
                         .putString("dark_bg_style", darkBgStyle)
                         .putBoolean("global_native_dark_engine", globalNativeDarkEngine)
+                        .putBoolean("global_pip_enabled", globalPipEnabled)
+                        .putBoolean("global_privacy_shield", globalPrivacyShield)
+                        .putInt("biometric_lock_mode", biometricLockMode)
                         .putInt("text_zoom_percent", textZoomPercent)
                         .putInt("grid_icon_scale_percent", gridIconScalePercent)
                         .putBoolean("global_block_embeds", globalBlockEmbeds)
@@ -12870,7 +13071,8 @@ JSONArray tbArr = new JSONArray();
     private void translateTabUrl(BrowserTab tab, String targetUrl) {
         if (tab == null || tab.webView == null) return;
         tab.isTranslated = true;
-        tab.webView.evaluateJavascript(
+        evalWithTranslate(
+                tab,
                 "if(window.__hudStartInPlaceTranslate){window.__hudStartInPlaceTranslate(" + JSONObject.quote(translateTargetLang) + ", true);}",
                 null
         );
@@ -13352,6 +13554,122 @@ JSONArray tbArr = new JSONArray();
         String jobName = (TextUtils.isEmpty(tab.title) ? "WebBrowser_Page" : tab.title).replaceAll("[^a-zA-Z0-9._-]", "_");
         PrintDocumentAdapter adapter = tab.webView.createPrintDocumentAdapter(jobName);
         pm.print(jobName, adapter, new PrintAttributes.Builder().build());
+    }
+
+    private void captureFullPageScreenshot() {
+        final BrowserTab tab = getCurrentTab();
+        if (tab == null || tab.webView == null) {
+            Toast.makeText(this, "Open a web page first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (isCapturingFullScreenshot) {
+            Toast.makeText(this, "Screenshot capture already in progress...", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final HudWebView wv = tab.webView;
+        final int vw = wv.getWidth();
+        final int vh = wv.getHeight();
+        if (vw <= 0 || vh <= 0) return;
+
+        @SuppressWarnings("deprecation")
+        float scale = wv.getScale();
+        if (scale <= 0f) scale = getResources().getDisplayMetrics().density;
+        int rawContentH = Math.round(wv.getContentHeight() * scale);
+        final int totalH = Math.max(vh, Math.min(rawContentH, 14000));
+        final int origScrollY = wv.getScrollY();
+        final String safeHost = TextUtils.isEmpty(extractHost(tab.url)) ? "page" : extractHost(tab.url).replaceAll("[^a-zA-Z0-9._-]", "_");
+
+        Bitmap outBmp;
+        try {
+            outBmp = Bitmap.createBitmap(vw, totalH, Bitmap.Config.RGB_565);
+        } catch (OutOfMemoryError oom) {
+            Toast.makeText(this, "Page too tall for full screenshot", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final Bitmap finalBmp = outBmp;
+        final Canvas outCanvas = new Canvas(finalBmp);
+        outCanvas.drawColor(cBg());
+
+        isCapturingFullScreenshot = true;
+        Toast.makeText(this, "Capturing full page...", Toast.LENGTH_SHORT).show();
+
+        final int[] curY = { 0 };
+        final Runnable[] stepRef = new Runnable[1];
+        stepRef[0] = () -> {
+            if (isFinishing() || isDestroyed() || tab.webView != wv) {
+                isCapturingFullScreenshot = false;
+                try { finalBmp.recycle(); } catch (Exception ignored) {}
+                return;
+            }
+            int y = curY[0];
+            if (y >= totalH) {
+                wv.scrollTo(0, origScrollY);
+                isCapturingFullScreenshot = false;
+                bgExecutor.execute(() -> {
+                    String savedName = "WebBrowser_" + safeHost + "_" + System.currentTimeMillis() + ".png";
+                    boolean ok = false;
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            ContentValues cv = new ContentValues();
+                            cv.put(MediaStore.Images.Media.DISPLAY_NAME, savedName);
+                            cv.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                            cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/WebBrowser");
+                            Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                            if (uri != null) {
+                                try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                                    if (os != null) ok = finalBmp.compress(Bitmap.CompressFormat.PNG, 95, os);
+                                }
+                            }
+                        } else {
+                            File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "WebBrowser");
+                            if (!dir.exists()) dir.mkdirs();
+                            File outFile = new File(dir, savedName);
+                            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                                ok = finalBmp.compress(Bitmap.CompressFormat.PNG, 95, fos);
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                    final int wPx = finalBmp.getWidth();
+                    final int hPx = finalBmp.getHeight();
+                    try { finalBmp.recycle(); } catch (Exception ignored) {}
+                    final boolean finalOk = ok;
+                    runOnUiThread(() -> Toast.makeText(
+                            MainActivity.this,
+                            finalOk ? ("Saved full-page screenshot (" + wPx + "×" + hPx + ") to Pictures/WebBrowser") : "Failed to save screenshot",
+                            Toast.LENGTH_LONG
+                    ).show());
+                });
+                return;
+            }
+
+            wv.scrollTo(0, y);
+            uiHandler.postDelayed(() -> {
+                if (isFinishing() || isDestroyed() || tab.webView != wv) {
+                    isCapturingFullScreenshot = false;
+                    try { finalBmp.recycle(); } catch (Exception ignored) {}
+                    return;
+                }
+                try {
+                    int actualY = wv.getScrollY();
+                    Bitmap slice = Bitmap.createBitmap(vw, vh, Bitmap.Config.RGB_565);
+                    Canvas sc = new Canvas(slice);
+                    sc.translate(0, -actualY);
+                    wv.draw(sc);
+                    int remaining = totalH - y;
+                    if (remaining >= vh) {
+                        outCanvas.drawBitmap(slice, 0, y, null);
+                    } else {
+                        android.graphics.Rect srcRect = new android.graphics.Rect(0, vh - remaining, vw, vh);
+                        android.graphics.Rect dstRect = new android.graphics.Rect(0, y, vw, totalH);
+                        outCanvas.drawBitmap(slice, srcRect, dstRect, null);
+                    }
+                    slice.recycle();
+                } catch (Exception ignored) {}
+                curY[0] = y + vh;
+                uiHandler.post(stepRef[0]);
+            }, 95L);
+        };
+        uiHandler.post(stepRef[0]);
     }
 
     private void ensureNotificationPermissionIfNeeded() {
@@ -14021,10 +14339,11 @@ JSONArray tbArr = new JSONArray();
             sortedTabIndices.add(i);
         }
         Collections.sort(sortedTabIndices, (a, b) -> {
-            if (a == currentTabIndex && b != currentTabIndex) return -1;
-            if (b == currentTabIndex && a != currentTabIndex) return 1;
             BrowserTab ta = tabs.get(a);
             BrowserTab tb = tabs.get(b);
+            if (ta.pinned != tb.pinned) return ta.pinned ? -1 : 1;
+            if (a == currentTabIndex && b != currentTabIndex) return -1;
+            if (b == currentTabIndex && a != currentTabIndex) return 1;
             int cmpSeq = Long.compare(tb.lastActivitySeq, ta.lastActivitySeq);
             if (cmpSeq != 0) return cmpSeq;
             int cmpTime = Long.compare(tb.lastActiveAtMs, ta.lastActiveAtMs);
@@ -14047,8 +14366,9 @@ JSONArray tbArr = new JSONArray();
             LinearLayout info = new LinearLayout(this);
             info.setOrientation(LinearLayout.VERTICAL);
             TextView tvTitle = new TextView(this);
-            tvTitle.setText((t.incognito ? "🕵️ " : "") + (TextUtils.isEmpty(t.title) ? "Tab " + (idx + 1) : t.title));
-            tvTitle.setTextColor(cText());
+            String prefixIcons = (t.pinned ? "📌 " : "") + (t.incognito ? "◎ " : "");
+            tvTitle.setText(prefixIcons + (TextUtils.isEmpty(t.title) ? "Tab " + (idx + 1) : t.title));
+            tvTitle.setTextColor(t.pinned ? cMint() : cText());
             tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
             tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             tvTitle.setSingleLine(true);
@@ -14065,20 +14385,41 @@ JSONArray tbArr = new JSONArray();
             info.addView(tvUrl);
             row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            TextView closeBtn = makeBarButton("×", 19, cText());
-            closeBtn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 10));
+            TextView pinBtn = makeBarButton("📌", 13.5f, t.pinned ? cMint() : cMuted());
+            pinBtn.setBackground(cardBg(t.pinned ? cMintBg() : cSurfaceAlt(), t.pinned ? cMint() : cBorder(), 1, 10));
+            pinBtn.setOnClickListener(v -> {
+                t.pinned = !t.pinned;
+                saveSessionState();
+                Toast.makeText(this, t.pinned ? "Tab pinned" : "Tab unpinned", Toast.LENGTH_SHORT).show();
+                dialog.dismiss();
+                showTabSwitcherDialog();
+            });
+            LinearLayout.LayoutParams pinLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            pinLp.setMargins(dp(6), 0, 0, 0);
+            row.addView(pinBtn, pinLp);
+
+            TextView closeBtn = makeBarButton(t.pinned ? "🔒" : "×", t.pinned ? 13 : 19, t.pinned ? cMuted() : cText());
+            closeBtn.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 10));
             closeBtn.setOnClickListener(v -> {
+                if (t.pinned) {
+                    Toast.makeText(this, "Tab is pinned — tap 📌 to unpin first", Toast.LENGTH_SHORT).show();
+                    return;
+                }
                 dialog.dismiss();
                 closeTab(idx);
                 if (tabs.size() > 1) showTabSwitcherDialog();
             });
-            LinearLayout.LayoutParams xLp = new LinearLayout.LayoutParams(dp(36), dp(36));
-            xLp.setMargins(dp(8), 0, 0, 0);
+            LinearLayout.LayoutParams xLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            xLp.setMargins(dp(5), 0, 0, 0);
             row.addView(closeBtn, xLp);
 
             row.setOnClickListener(v -> {
                 dialog.dismiss();
-                selectTab(idx);
+                if (t.incognito && biometricLockMode >= 2) {
+                    requireBiometricAuth("Unlock Incognito Tab", "Verify identity to view Incognito", () -> selectTab(idx));
+                } else {
+                    selectTab(idx);
+                }
             });
             list.addView(row, marginBottom(dp(7)));
         }
@@ -14103,7 +14444,11 @@ JSONArray tbArr = new JSONArray();
         btnIncog.setBackground(pillBg(cSurfaceAlt(), cPrimary(), 1, 20));
         btnIncog.setOnClickListener(v -> {
             dialog.dismiss();
-            createNewTab(BUILTIN_HOME_URL, true, true);
+            if (biometricLockMode >= 2) {
+                requireBiometricAuth("Unlock Incognito", "Verify identity to open Incognito", () -> createNewTab(BUILTIN_HOME_URL, true, true));
+            } else {
+                createNewTab(BUILTIN_HOME_URL, true, true);
+            }
         });
         actions.addView(btnIncog, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
@@ -14218,6 +14563,28 @@ JSONArray tbArr = new JSONArray();
             listLoaded.add(fdIdx + 1, "dark_engine");
             prefs.edit().putBoolean("v101_dark_engine_placed", true).apply();
         }
+        if (!prefs.getBoolean("v102_items_placed", false)) {
+            int pdfI = listLoaded.indexOf("export_pdf");
+            int fsI = listLoaded.indexOf("full_screenshot");
+            if (pdfI >= 0 && fsI > pdfI + 1) {
+                listLoaded.remove(fsI);
+                listLoaded.add(pdfI + 1, "full_screenshot");
+            }
+            int popI = listLoaded.indexOf("popup_blocker");
+            if (popI >= 0) {
+                String[] v102Sys = {"privacy_shield", "biometric_lock", "pip_mode"};
+                int ins = popI + 1;
+                for (String k : v102Sys) {
+                    int ki = listLoaded.indexOf(k);
+                    if (ki >= 0) {
+                        listLoaded.remove(ki);
+                        if (ki < ins) ins--;
+                        listLoaded.add(ins++, k);
+                    }
+                }
+            }
+            prefs.edit().putBoolean("v102_items_placed", true).apply();
+        }
         menuTopOrder = topLoaded;
         menuListOrder = listLoaded;
     }
@@ -14329,6 +14696,7 @@ JSONArray tbArr = new JSONArray();
             case "tts_reader": return "Listen";
             case "news_feed": return "News Feed";
             case "export_pdf": return "Export PDF";
+            case "full_screenshot": return "Full Shot";
             case "blocked_elements": return "Blocked";
             case "darkened_elements": return "Darkened";
             case "add_speed_dial": return "+ Dial";
@@ -14350,6 +14718,9 @@ JSONArray tbArr = new JSONArray();
             case "cookie_banners": return "Cookie Banners";
             case "cookie_killer": return "Cookies";
             case "popup_blocker": return "Pop-ups";
+            case "privacy_shield": return "Privacy";
+            case "biometric_lock": return "Bio Lock";
+            case "pip_mode": return "PiP Video";
             case "bg_play": return "BG Play";
             case "video_autoplay": return "Autoplay";
             case "ext_timer": return "Timer Ext";
@@ -14400,6 +14771,7 @@ JSONArray tbArr = new JSONArray();
             case "tts_reader": return "🔊\uFE0E";
             case "news_feed": return "≡";
             case "export_pdf": return "◫";
+            case "full_screenshot": return "⬚";
             case "blocked_elements": return "⊘";
             case "darkened_elements": return "◑";
             case "site_control": return "⚙︎";
@@ -14422,6 +14794,9 @@ JSONArray tbArr = new JSONArray();
             case "cookie_banners": return "⛨";
             case "cookie_killer": return "⊘";
             case "popup_blocker": return "⊠";
+            case "privacy_shield": return "⛨";
+            case "biometric_lock": return "🔒";
+            case "pip_mode": return "▣";
             case "bg_play": return "▷";
             case "video_autoplay": return "▶";
             case "ext_ip_whois": return "⊕";
@@ -14470,6 +14845,7 @@ JSONArray tbArr = new JSONArray();
             case "tts_reader": return "Listen to this page (TTS)";
             case "news_feed": return "RSS News Feed on Home";
             case "export_pdf": return "Export page to PDF";
+            case "full_screenshot": return "Full-page scrolling screenshot";
             case "blocked_elements": return "Blocked elements";
             case "darkened_elements": return "Darkened elements";
             case "site_control": return "Site Control Center (all domain settings)";
@@ -14493,6 +14869,9 @@ JSONArray tbArr = new JSONArray();
             case "cookie_banners": return "Cookie banners";
             case "cookie_killer": return "Cookie-Banner Killer";
             case "popup_blocker": return "Pop-up blocker";
+            case "privacy_shield": return "WebRTC & Fingerprint shield";
+            case "biometric_lock": return "Biometric / PIN lock";
+            case "pip_mode": return "Picture-in-Picture (PiP) video";
             case "bg_play": return "Background playback";
             case "video_autoplay": return "Allow video autoplay";
             case "ext_ip_whois": return "Country Flags & IP Whois";
@@ -15616,6 +15995,9 @@ JSONArray tbArr = new JSONArray();
             case "export_pdf":
                 addMinimalTopAction(parent, icon, label, v -> { dialog.dismiss(); exportCurrentPageToPdf(); });
                 break;
+            case "full_screenshot":
+                addMinimalTopAction(parent, icon, label, v -> { dialog.dismiss(); captureFullPageScreenshot(); });
+                break;
             case "blocked_elements":
                 addMinimalTopAction(parent, icon, label, v -> {
                     dialog.dismiss();
@@ -15779,6 +16161,31 @@ JSONArray tbArr = new JSONArray();
                     dialog.dismiss();
                 });
                 break;
+            case "privacy_shield":
+                addMinimalTopToggle(parent, icon, label, globalPrivacyShield, v -> {
+                    globalPrivacyShield = !globalPrivacyShield;
+                    prefs.edit().putBoolean("global_privacy_shield", globalPrivacyShield).apply();
+                    invalidateHudConfigCache();
+                    Toast.makeText(this, globalPrivacyShield ? "WebRTC & Fingerprint shield ON" : "WebRTC & Fingerprint shield OFF", Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                });
+                break;
+            case "biometric_lock":
+                addMinimalTopToggle(parent, icon, label, biometricLockMode > 0, v -> {
+                    biometricLockMode = (biometricLockMode + 1) % 3;
+                    prefs.edit().putInt("biometric_lock_mode", biometricLockMode).apply();
+                    Toast.makeText(this, "Biometric lock: " + biometricLockModeLabel(), Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                });
+                break;
+            case "pip_mode":
+                addMinimalTopToggle(parent, icon, label, globalPipEnabled, v -> {
+                    globalPipEnabled = !globalPipEnabled;
+                    prefs.edit().putBoolean("global_pip_enabled", globalPipEnabled).apply();
+                    Toast.makeText(this, globalPipEnabled ? "PiP video ON" : "PiP video OFF", Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                });
+                break;
             case "popup_blocker":
                 addMinimalTopToggle(parent, icon, label, globalPopupBlocker, v -> {
                     globalPopupBlocker = !globalPopupBlocker;
@@ -15854,7 +16261,14 @@ JSONArray tbArr = new JSONArray();
                 addMinimalTopAction(parent, icon, label, v -> { dialog.dismiss(); startExportBackup(); });
                 break;
             case "incognito_tab":
-                addMinimalTopAction(parent, icon, label, v -> { dialog.dismiss(); createNewTab(BUILTIN_HOME_URL, true, true); });
+                addMinimalTopAction(parent, icon, label, v -> {
+                    dialog.dismiss();
+                    if (biometricLockMode >= 2) {
+                        requireBiometricAuth("Unlock Incognito", "Verify identity to open Incognito", () -> createNewTab(BUILTIN_HOME_URL, true, true));
+                    } else {
+                        createNewTab(BUILTIN_HOME_URL, true, true);
+                    }
+                });
                 break;
             case "clear_cache":
                 addMinimalTopAction(parent, icon, label, v -> {
@@ -16340,6 +16754,12 @@ JSONArray tbArr = new JSONArray();
                     exportCurrentPageToPdf();
                 });
                 break;
+            case "full_screenshot":
+                addMinimalListRow(list, "⬚", lbl, "PNG", v -> {
+                    dialog.dismiss();
+                    captureFullPageScreenshot();
+                });
+                break;
             case "blocked_elements":
                 if (customBlockedCount > 0) {
                     addMinimalListRow(list, "⊘", lbl, String.valueOf(customBlockedCount), v -> {
@@ -16558,6 +16978,28 @@ JSONArray tbArr = new JSONArray();
                     prefs.edit().putBoolean("global_popup_blocker", checked).apply();
                 });
                 break;
+            case "privacy_shield":
+                addMinimalSwitchRow(list, "⛨", lbl, globalPrivacyShield, checked -> {
+                    globalPrivacyShield = checked;
+                    prefs.edit().putBoolean("global_privacy_shield", checked).apply();
+                    invalidateHudConfigCache();
+                    Toast.makeText(this, checked ? "WebRTC & Fingerprint shield ON" : "WebRTC & Fingerprint shield OFF", Toast.LENGTH_SHORT).show();
+                });
+                break;
+            case "biometric_lock":
+                addMinimalListRow(list, "🔒", lbl, biometricLockModeLabel(), v -> {
+                    biometricLockMode = (biometricLockMode + 1) % 3;
+                    prefs.edit().putInt("biometric_lock_mode", biometricLockMode).apply();
+                    Toast.makeText(this, "Biometric lock: " + biometricLockModeLabel(), Toast.LENGTH_SHORT).show();
+                    if (onRefreshMenu != null) onRefreshMenu.run();
+                });
+                break;
+            case "pip_mode":
+                addMinimalSwitchRow(list, "▣", lbl, globalPipEnabled, checked -> {
+                    globalPipEnabled = checked;
+                    prefs.edit().putBoolean("global_pip_enabled", checked).apply();
+                });
+                break;
             case "bg_play":
                 addMinimalSwitchRow(list, "▷", lbl, globalBackgroundPlay, checked -> {
                     globalBackgroundPlay = checked;
@@ -16651,7 +17093,11 @@ JSONArray tbArr = new JSONArray();
             case "incognito_tab":
                 addMinimalListRow(list, "◎", lbl, null, v -> {
                     dialog.dismiss();
-                    createNewTab(BUILTIN_HOME_URL, true, true);
+                    if (biometricLockMode >= 2) {
+                        requireBiometricAuth("Unlock Incognito", "Verify identity to open Incognito", () -> createNewTab(BUILTIN_HOME_URL, true, true));
+                    } else {
+                        createNewTab(BUILTIN_HOME_URL, true, true);
+                    }
                 });
                 break;
             case "clear_cache":
@@ -17744,6 +18190,16 @@ JSONArray tbArr = new JSONArray();
         }
 
         @JavascriptInterface
+        public String getDarkModuleCode() {
+            return darkScriptSource != null ? darkScriptSource : "";
+        }
+
+        @JavascriptInterface
+        public String getTranslateModuleCode() {
+            return translateScriptSource != null ? translateScriptSource : "";
+        }
+
+        @JavascriptInterface
         public boolean shouldSkipSubframe(String frameHost) {
             if (tab != null && tab.legacyChromiumMode) return true;
             String topHost = getCachedTabHost(tab);
@@ -17811,6 +18267,7 @@ JSONArray tbArr = new JSONArray();
                         + "|" + (globalForceDark ? 1 : 0)
                         + "|" + (globalNativeDarkEngine ? 1 : 0)
                         + "|" + (isDarkTheme ? 1 : 0)
+                        + "|" + (globalPrivacyShield ? 1 : 0)
                         + "|" + darkBgStyle;
                 String cachedJson = hudConfigJsonCache.get(cacheKey);
                 if (cachedJson != null) return cachedJson;
@@ -17858,6 +18315,7 @@ JSONArray tbArr = new JSONArray();
                 o.put("youtubeAdSkipEnabled", globalAdblockEnabled);
                 o.put("hideGoogleAi", globalHideGoogleAi);
                 o.put("pinchZoomEnabled", globalPinchZoom);
+                o.put("privacyShield", globalPrivacyShield);
                 String out = o.toString();
                 if (hudConfigJsonCache.size() > 64) hudConfigJsonCache.clear();
                 hudConfigJsonCache.put(cacheKey, out);
@@ -17878,11 +18336,13 @@ JSONArray tbArr = new JSONArray();
 
         @JavascriptInterface
         public void onVideoPlaying() {
+            isVideoPlayingNow = true;
             runOnUiThread(MainActivity.this::requestMediaPlaybackAudioFocus);
         }
 
         @JavascriptInterface
         public void onVideoStopped() {
+            isVideoPlayingNow = false;
             runOnUiThread(MainActivity.this::releaseVideoPlaybackKeepAlive);
         }
 
@@ -20083,7 +20543,7 @@ JSONArray tbArr = new JSONArray();
             showColorPickerDialog("#38BDF8");
             return;
         }
-        tab.webView.evaluateJavascript("if(window.__hudStartColorPicker){window.__hudStartColorPicker();}", null);
+        evalWithTools(tab, "if(window.__hudStartColorPicker){window.__hudStartColorPicker();}", null);
         Toast.makeText(this, "Tap any element on page to pick a color...", Toast.LENGTH_SHORT).show();
     }
 
