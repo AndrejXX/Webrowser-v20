@@ -163,7 +163,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "s.id='__hud_pre_dark';" +
             "s.textContent='html{background-color:'+bg+'!important;color-scheme:dark!important;}body{background-color:'+bg+'!important;opacity:0!important;visibility:hidden!important;}';" +
             "(document.head||document.documentElement).appendChild(s);" +
-            "setTimeout(function(){try{if(window.__hudRevealDark){window.__hudRevealDark();}else{var e=document.getElementById('__hud_pre_dark');if(e)e.remove();}}catch(ex){}},300);" +
+            "setTimeout(function(){try{if(window.__hudRevealDark){window.__hudRevealDark();}else{var e=document.getElementById('__hud_pre_dark');if(e)e.remove();}}catch(ex){}},900);" +
             "}" +
             "}catch(e){}" +
             "})();";
@@ -5057,6 +5057,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private void showPageDarkCover(String targetUrl) {
+        showPageDarkCover(targetUrl, -1L);
+    }
+
+    private void showPageDarkCover(String targetUrl, long customMaxWaitMs) {
         BrowserTab curTab = getCurrentTab();
         if (pageCoverView == null || (curTab != null && curTab.legacyChromiumMode)) return;
         if (!TextUtils.isEmpty(targetUrl) && (targetUrl.startsWith("file://") || "about:blank".equals(targetUrl))) return;
@@ -5074,7 +5078,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         pageCoverView.bringToFront();
         pageCoverView.setVisibility(View.VISIBLE);
 
-        long maxWaitMs = (TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 480L : 260L;
+        long maxWaitMs = customMaxWaitMs > 0L
+                ? customMaxWaitMs
+                : ((TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 1150L : 320L);
         hideCoverRunnable = () -> {
             if (pageCoverView != null) pageCoverView.setVisibility(View.GONE);
             hideCoverRunnable = null;
@@ -5921,7 +5927,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         if (tab == getCurrentTab()) hidePageDarkCover(60L);
                     } else {
                         if (tab == getCurrentTab()) {
-                            extendPageDarkCover(220L);
+                            if (pageCoverView != null && pageCoverView.getVisibility() == View.VISIBLE) {
+                                extendPageDarkCover(650L);
+                            } else {
+                                showPageDarkCover(safeUrl, 650L);
+                            }
                         }
                         tab.hudInjectedForLoad = true;
                         if (tab.hasDocStartScript) {
@@ -5972,14 +5982,22 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         }
                     }
                     String activeCss = getActiveStylusCssForHost(finHost);
+                    tab.isReloading = false;
                     if (!TextUtils.isEmpty(activeCss)) {
                         applyStylusCssToTab(tab, activeCss);
+                        if (tab == getCurrentTab()) {
+                            hidePageDarkCover(30L);
+                        }
                     } else if (isSiteJsEnabled(finHost)) {
-                        view.evaluateJavascript("if(window.__hudRefreshDark){window.__hudRefreshDark();}", null);
-                    }
-                    tab.isReloading = false;
-                    if (tab == getCurrentTab()) {
-                        hidePageDarkCover(0L);
+                        view.evaluateJavascript("if(window.__hudRefreshDark){window.__hudRefreshDark();}", val -> {
+                            if (tab == getCurrentTab()) {
+                                hidePageDarkCover(16L);
+                            }
+                        });
+                    } else {
+                        if (tab == getCurrentTab()) {
+                            hidePageDarkCover(0L);
+                        }
                     }
                     if (extIpWhoisEnabled && !TextUtils.isEmpty(finHost) && toolbarOrder.contains("ip_whois")) {
                         lookupServerGeoAsync(finHost);
