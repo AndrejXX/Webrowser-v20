@@ -190,7 +190,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private static final List<String> DEFAULT_MENU_LIST_ORDER = Arrays.asList(
             "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab", "incognito_tab",
-            "force_dark", "auto_hide_bar", "edge_gestures", "pull_down_gesture", "hide_google_ai", "pinch_zoom", "native_address_bar", "font_size", "grid_icon_size",
+            "force_dark", "dark_engine", "auto_hide_bar", "edge_gestures", "pull_down_gesture", "hide_google_ai", "pinch_zoom", "native_address_bar", "font_size", "grid_icon_size",
             "site_dark", "site_adblock",
             "save_offline", "download_video", "reader_mode", "tts_reader", "news_feed", "export_pdf", "qr_generator", "ip_whois", "add_speed_dial", "legacy_chromium",
             "ad_filters", "ad_whitelist", "cookie_banners", "popup_blocker", "bg_play", "video_autoplay",
@@ -260,6 +260,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private final List<BrowserTab> tabs = new ArrayList<>();
     private int currentTabIndex = -1;
     private String injectedScriptSource = "";
+    private String toolsScriptSource = "";
+    private boolean globalNativeDarkEngine = true;
+    private final Map<String, String> siteDarkEngineCache = new ConcurrentHashMap<>();
+    private final Map<String, String> siteBlockedSelectorsCache = new ConcurrentHashMap<>();
+    private final Map<String, String> siteDarkRulesCache = new ConcurrentHashMap<>();
+    private final Map<String, String> hudConfigJsonCache = new ConcurrentHashMap<>();
+    private volatile long hudConfigCacheEpoch = 1L;
+    private final Object historyLock = new Object();
     private final ExecutorService bgExecutor = Executors.newFixedThreadPool(3);
     private static final Set<String> STRIP_TRACKING_EXACT = new HashSet<>(Arrays.asList(
             "fbclid", "gclid", "gclsrc", "dclid", "wbraid", "gbraid",
@@ -679,6 +687,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         boolean isTranslated = false;
         String originalUrlBeforeTranslate = null;
         boolean hudInjectedForLoad = false;
+        boolean toolsInjectedForLoad = false;
+        String cachedHostUrl = null;
+        String cachedHost = "";
         boolean hasDocStartScript = false;
         boolean isReloading = false;
         String openerTabId = null;
@@ -793,6 +804,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             AppCompatDelegate.setDefaultNightMode(targetNight);
         }
         globalForceDark = prefs.getBoolean("global_force_dark", true);
+        globalNativeDarkEngine = prefs.getBoolean("global_native_dark_engine", true);
         globalAdblockEnabled = prefs.getBoolean("global_adblock", true);
         globalBlockEmbeds = prefs.getBoolean("global_block_embeds", false);
         globalJsEnabled = prefs.getBoolean("global_js_enabled", true);
@@ -843,6 +855,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         registerBackupLaunchers();
         loadBuiltinAdblockList();
         injectedScriptSource = readAssetText("hud_inject.js");
+        toolsScriptSource = readAssetText("hud_tools.js");
 
         buildMainLayout();
         applyUiTheme();
@@ -1076,6 +1089,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_MODERATE) {
             adHostDecisionCache.clear();
+        invalidateHudConfigCache();
             siteAdblockCache.clear();
             siteEmbedsCache.clear();
         siteJsCache.clear();
@@ -2315,7 +2329,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             if (!TextUtils.isEmpty(h)) {
                 boolean next = !isSiteForceDark(h);
                 setSiteForceDark(h, next);
-                t.webView.evaluateJavascript("if(window.__hudSetForceDark){window.__hudSetForceDark(" + next + ", false);}", null);
+                syncDarkModeForTab(t, h);
                 updateBottomBarUi();
                 Toast.makeText(this, next ? "Force Dark ON for " + h : "Force Dark OFF for " + h, Toast.LENGTH_SHORT).show();
             } else {
@@ -2348,15 +2362,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 ct.pickerTempJsEnabled = true;
                 try { ct.webView.getSettings().setJavaScriptEnabled(true); } catch (Exception ignored) {}
                 String startCmd = "if(window.__hudStartPicker){window.__hudStartPicker();}";
-                if (!TextUtils.isEmpty(injectedScriptSource)) {
-                    ct.webView.evaluateJavascript(injectedScriptSource + "\n" + startCmd, null);
-                } else {
-                    ct.webView.evaluateJavascript(startCmd, null);
-                }
+                String fullBundle = (TextUtils.isEmpty(injectedScriptSource) ? "" : (injectedScriptSource + "\n"))
+                        + (TextUtils.isEmpty(toolsScriptSource) ? "" : (toolsScriptSource + "\n")) + startCmd;
+                ct.toolsInjectedForLoad = true;
+                ct.webView.evaluateJavascript(fullBundle, null);
                 Toast.makeText(this, "Picker active (JS temporarily ON for " + h + ")", Toast.LENGTH_SHORT).show();
                 return;
             }
-            ct.webView.evaluateJavascript("if(window.__hudStartPicker){window.__hudStartPicker();}", null);
+            evalWithTools(ct, "if(window.__hudStartPicker){window.__hudStartPicker();}", null);
         });
         btnPicker.setOnLongClickListener(v -> {
             BrowserTab ct = getCurrentTab();
@@ -2458,15 +2471,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             ct.darkPickerTempJsEnabled = true;
             try { ct.webView.getSettings().setJavaScriptEnabled(true); } catch (Exception ignored) {}
             String startCmd = "if(window.__hudStartDarkPicker){window.__hudStartDarkPicker();}";
-            if (!TextUtils.isEmpty(injectedScriptSource)) {
-                ct.webView.evaluateJavascript(injectedScriptSource + "\n" + startCmd, null);
-            } else {
-                ct.webView.evaluateJavascript(startCmd, null);
-            }
+            String fullBundle = (TextUtils.isEmpty(injectedScriptSource) ? "" : (injectedScriptSource + "\n"))
+                    + (TextUtils.isEmpty(toolsScriptSource) ? "" : (toolsScriptSource + "\n")) + startCmd;
+            ct.toolsInjectedForLoad = true;
+            ct.webView.evaluateJavascript(fullBundle, null);
             Toast.makeText(this, "Darken Picker active (JS temporarily ON for " + h + ")", Toast.LENGTH_SHORT).show();
             return;
         }
-        ct.webView.evaluateJavascript("if(window.__hudStartDarkPicker){window.__hudStartDarkPicker();}", null);
+        evalWithTools(ct, "if(window.__hudStartDarkPicker){window.__hudStartDarkPicker();}", null);
     }
 
 
@@ -4791,6 +4803,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     // THEME, ADBLOCK & FORCE DARK TOGGLES
     // =========================================================================
     private void applyUiTheme() {
+        invalidateHudConfigCache();
         int desiredNight = isDarkTheme ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO;
         if (AppCompatDelegate.getDefaultNightMode() != desiredNight) {
             AppCompatDelegate.setDefaultNightMode(desiredNight);
@@ -4936,13 +4949,90 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
+    private void invalidateHudConfigCache() {
+        hudConfigCacheEpoch++;
+        hudConfigJsonCache.clear();
+    }
+
+    private String getCachedTabHost(BrowserTab tab) {
+        if (tab == null) return "";
+        String u = tab.url;
+        if (u == null) return "";
+        if (u.equals(tab.cachedHostUrl)) return tab.cachedHost;
+        String h = extractHost(u);
+        tab.cachedHostUrl = u;
+        tab.cachedHost = h;
+        return h;
+    }
+
+    private boolean isNativeDarkAvailable() {
+        return isDarkTheme && WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING);
+    }
+
+    private String getSiteDarkEngineMode(String host) {
+        String h = normHostKey(host);
+        if (TextUtils.isEmpty(h)) return "";
+        String cached = siteDarkEngineCache.get(h);
+        if (cached != null) return cached;
+        String v = prefs.getString("site_dark_engine_" + h, "");
+        siteDarkEngineCache.put(h, v);
+        return v;
+    }
+
+    private void setSiteDarkEngineMode(String host, String mode) {
+        String h = normHostKey(host);
+        if (TextUtils.isEmpty(h)) return;
+        String clean = ("native".equals(mode) || "js".equals(mode)) ? mode : "";
+        siteDarkEngineCache.put(h, clean);
+        if (clean.isEmpty()) {
+            prefs.edit().remove("site_dark_engine_" + h).apply();
+        } else {
+            prefs.edit().putString("site_dark_engine_" + h, clean).apply();
+        }
+        invalidateHudConfigCache();
+    }
+
+    private boolean isSiteUsingNativeDark(String host) {
+        if (!isNativeDarkAvailable()) return false;
+        String h = normHostKey(host);
+        if (TextUtils.isEmpty(h)) return globalForceDark && globalNativeDarkEngine;
+        if (!isSiteForceDark(h)) return false;
+        if (!TextUtils.isEmpty(getActiveStylusCssForHost(h))) return false;
+        String mode = getSiteDarkEngineMode(h);
+        if ("native".equals(mode)) return true;
+        if ("js".equals(mode)) return false;
+        return globalNativeDarkEngine;
+    }
+
+    private void syncDarkModeForTab(BrowserTab t, String host) {
+        if (t == null || t.webView == null || BUILTIN_HOME_URL.equals(t.url)) return;
+        String h = TextUtils.isEmpty(host) ? getEffectiveHostForTab(t) : normHostKey(host);
+        applyPerSiteSettingsBeforeLoad(t, h);
+        boolean hasStylus = !TextUtils.isEmpty(getActiveStylusCssForHost(h));
+        boolean useJsDark = !t.legacyChromiumMode && !hasStylus && isSiteForceDark(h) && !isSiteUsingNativeDark(h);
+        boolean smart = !hasSiteForceDarkOverride(h);
+        t.webView.evaluateJavascript("if(window.__hudSetForceDark){window.__hudSetForceDark(" + useJsDark + ", " + smart + ");}", null);
+    }
+
+    private void evalWithTools(final BrowserTab tab, final String jsCall, final android.webkit.ValueCallback<String> callback) {
+        if (tab == null || tab.webView == null || TextUtils.isEmpty(jsCall)) return;
+        if (!tab.toolsInjectedForLoad && !TextUtils.isEmpty(toolsScriptSource)) {
+            tab.toolsInjectedForLoad = true;
+            tab.webView.evaluateJavascript(toolsScriptSource, v -> {
+                if (tab.webView != null) {
+                    tab.webView.evaluateJavascript(jsCall, callback);
+                }
+            });
+        } else {
+            tab.webView.evaluateJavascript(jsCall, callback);
+        }
+    }
+
     private void applyForceDarkToAllTabs() {
+        invalidateHudConfigCache();
         for (BrowserTab t : tabs) {
             if (t.webView != null && !BUILTIN_HOME_URL.equals(t.url)) {
-                String h = extractHost(t.url);
-                boolean dark = isSiteForceDark(h);
-                boolean smart = !hasSiteForceDarkOverride(h);
-                t.webView.evaluateJavascript("if(window.__hudSetForceDark){window.__hudSetForceDark(" + dark + ", " + smart + ");}", null);
+                syncDarkModeForTab(t, extractHost(t.url));
             }
         }
     }
@@ -5067,7 +5157,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         String host = extractHost(targetUrl);
         String stylerBg = !TextUtils.isEmpty(host) ? getActiveStylusBgForHost(host) : "";
         boolean useStylerCover = !TextUtils.isEmpty(stylerBg);
-        boolean useDarkCover = !useStylerCover && (!TextUtils.isEmpty(host) ? isSiteForceDark(host) : globalForceDark);
+        boolean useNativeFastDark = !useStylerCover && !TextUtils.isEmpty(host) && isSiteUsingNativeDark(host);
+        if (useNativeFastDark) return;
+        boolean useDarkCover = !useStylerCover && (!TextUtils.isEmpty(host) ? isSiteForceDark(host) : (globalForceDark && !globalNativeDarkEngine));
         if (!useStylerCover && !useDarkCover) return;
 
         if (hideCoverRunnable != null) {
@@ -5661,7 +5753,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     if (reqUri != null && reqUri.getHost() != null) {
                         String fullReqUrl = reqUri.toString();
                         String reqHost = reqUri.getHost().toLowerCase(Locale.ROOT);
-                        String pageHost = extractHost(tab.url);
+                        String pageHost = getCachedTabHost(tab);
 
                         String refHost = "";
                         String origHost = "";
@@ -5793,9 +5885,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         }
                         if (request.isForMainFrame()) {
                             applyPerSiteSettingsBeforeLoad(tab, extractHost(target));
-                            if (tab == getCurrentTab()) {
-                                showPageDarkCover(target);
-                            }
                         }
                         return false;
                     }
@@ -5842,6 +5931,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         try { view.destroy(); } catch (Exception ignored) {}
                         tab.webView = null;
                         tab.hudInjectedForLoad = false;
+                        tab.toolsInjectedForLoad = false;
                         tab.hasDocStartScript = false;
                         tab.lastDesktopScaleApplied = null;
                         tab.lastAlgoDarkApplied = null;
@@ -5883,6 +5973,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 tab.detectedVideos.clear();
                 tab.blockedAds = 0;
                 tab.hudInjectedForLoad = false;
+                        tab.toolsInjectedForLoad = false;
                 tab.isTranslated = false;
                 if (tab == getCurrentTab()) {
                     String lowSafe = safeUrl.toLowerCase(Locale.ROOT);
@@ -5963,7 +6054,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
                 if (BUILTIN_HOME_URL.equals(safeUrl)) {
                     if (!TextUtils.isEmpty(injectedScriptSource)) {
-                        view.evaluateJavascript(injectedScriptSource, val -> {
+                        String homeBundle = TextUtils.isEmpty(toolsScriptSource)
+                                ? injectedScriptSource
+                                : (injectedScriptSource + "\n" + toolsScriptSource);
+                        tab.toolsInjectedForLoad = !TextUtils.isEmpty(toolsScriptSource);
+                        view.evaluateJavascript(homeBundle, val -> {
                             view.evaluateJavascript("if(window.__hudSetUiTheme){window.__hudSetUiTheme(" + isDarkTheme + ");}"
                                     + "if(window.__hudSetDarkStyle){window.__hudSetDarkStyle(" + JSONObject.quote(darkBgStyle) + ");}"
                                     + "if(window.__hudSetAdblockBadge){window.__hudSetAdblockBadge(" + globalAdblockEnabled + ");}"
@@ -6727,7 +6822,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             final boolean wasUnknownHit
     ) {
         if (tab == null || tab.webView == null) return;
-        tab.webView.evaluateJavascript(
+        evalWithTools(
+                tab,
                 "(typeof window.__hudInspectPoint==='function')?window.__hudInspectPoint(" + cssX + "," + cssY + "):'{}'",
                 val -> {
                     String linkUrl = fallbackLink;
@@ -7337,7 +7433,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (tab == null || tab.webView == null) return;
         String pageHost = extractHost(tab.url);
         String ua = resolveUaString(getEffectiveUaMode(pageHost));
-        tab.webView.evaluateJavascript("(typeof window.__hudGetAllImages==='function')?window.__hudGetAllImages():'[]'", val -> {
+        evalWithTools(tab, "(typeof window.__hudGetAllImages==='function')?window.__hudGetAllImages():'[]'", val -> {
             try {
                 if (val == null || "null".equals(val)) return;
                 String decoded = new JSONArray("[" + val + "]").getString(0);
@@ -7415,7 +7511,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 }
             }
         }
-        tab.webView.evaluateJavascript("(typeof window.__hudGetAllVideos==='function')?window.__hudGetAllVideos():'[]'", val -> {
+        evalWithTools(tab, "(typeof window.__hudGetAllVideos==='function')?window.__hudGetAllVideos():'[]'", val -> {
             try {
                 if (val != null && !"null".equals(val)) {
                     String decoded = new JSONArray("[" + val + "]").getString(0);
@@ -7738,6 +7834,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             activeDomainCss = cssMap;
             activeGenericCss = genericCss;
             adHostDecisionCache.clear();
+        invalidateHudConfigCache();
         } catch (Exception ignored) {}
     }
 
@@ -7795,6 +7892,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         activeDomainCss = cssMap;
         activeGenericCss = genericCss;
         adHostDecisionCache.clear();
+        invalidateHudConfigCache();
         saveCompiledAdFilterCache(blocked, thirdPartyBlocked, userBlocked, exceptions, cssMap, genericCss);
     }
 
@@ -8082,6 +8180,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
         adblockWhitelistHosts = set;
         adHostDecisionCache.clear();
+        invalidateHudConfigCache();
     }
 
     private boolean isHostWhitelisted(String host) {
@@ -8794,6 +8893,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (!TextUtils.isEmpty(h)) {
             siteForceDarkCache.put(h, enabled);
             prefs.edit().putBoolean("site_dark_" + h, enabled).apply();
+            invalidateHudConfigCache();
         }
     }
 
@@ -8821,7 +8921,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private JSONArray getSiteBlockedSelectors(String host) {
         if (TextUtils.isEmpty(host)) return new JSONArray();
         try {
-            return new JSONArray(prefs.getString("site_blocks_" + host, "[]"));
+            String raw = siteBlockedSelectorsCache.get(host);
+            if (raw == null) {
+                raw = prefs.getString("site_blocks_" + host, "[]");
+                siteBlockedSelectorsCache.put(host, raw);
+            }
+            return new JSONArray(raw);
         } catch (Exception e) {
             return new JSONArray();
         }
@@ -8829,7 +8934,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private void saveSiteBlockedSelectors(String host, JSONArray arr) {
         if (!TextUtils.isEmpty(host)) {
-            prefs.edit().putString("site_blocks_" + host, arr.toString()).apply();
+            String raw = arr.toString();
+            siteBlockedSelectorsCache.put(host, raw);
+            prefs.edit().putString("site_blocks_" + host, raw).apply();
+            invalidateHudConfigCache();
         }
     }
 
@@ -8887,13 +8995,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private static final List<String> DEFAULT_SCC_DETAIL_ORDER = Arrays.asList(
-            "dark", "adblock", "whitelist", "full_img", "auto_fullscreen", "text_zoom", "styler_scheme", "ua_mode",
+            "dark", "dark_engine", "adblock", "whitelist", "full_img", "auto_fullscreen", "text_zoom", "styler_scheme", "ua_mode",
             "embeds", "js", "autoplay", "social", "autotrans", "nevertrans", "legacy",
             "blocked_els", "dark_els", "user_rules", "styler_css", "notes", "open_tab", "reset_site"
     );
 
     private String getSccOptionDisplayName(String optId) {
         if ("dark".equals(optId)) return "Force Dark on domain";
+        if ("dark_engine".equals(optId)) return "Dark engine (Native C++ / Custom JS)";
         if ("adblock".equals(optId)) return "AdBlock on domain";
         if ("whitelist".equals(optId)) return "Whitelist domain (bypass AdBlock)";
         if ("full_img".equals(optId)) return "Full width (article images)";
@@ -9357,6 +9466,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         siteAdblockCache.remove(cleanH);
         siteEmbedsCache.remove(cleanH);
         adHostDecisionCache.clear();
+        invalidateHudConfigCache();
         neverTranslateSites.remove(cleanH);
         saveTranslateListsToPrefs();
 
@@ -9980,12 +10090,49 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     addMinimalSwitchRow(itemHost, "◐", "Force Dark on this domain", isSiteForceDark(cleanH), checked -> {
                         setSiteForceDark(cleanH, checked);
                         if (targetTab != null && targetTab.webView != null) {
-                            targetTab.webView.evaluateJavascript("if(window.__hudSetForceDark){window.__hudSetForceDark(" + checked + ", false);}", null);
+                            syncDarkModeForTab(targetTab, cleanH);
                         }
                         scheduleSyncSiteControlCenter();
                         updateBottomBarUi();
                         maybeAutoReloadTab.run();
                     });
+                } else if ("dark_engine".equals(optId)) {
+                    LinearLayout deBox = new LinearLayout(this);
+                    deBox.setOrientation(LinearLayout.HORIZONTAL);
+                    deBox.setGravity(Gravity.CENTER_VERTICAL);
+                    deBox.setPadding(0, dp(8), 0, dp(8));
+
+                    TextView tvDeLbl = new TextView(this);
+                    tvDeLbl.setText("Dark Engine");
+                    tvDeLbl.setTextColor(cText());
+                    tvDeLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                    deBox.addView(tvDeLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    String curDe = getSiteDarkEngineMode(cleanH);
+                    String[][] deOpts = new String[][] {
+                            {"", "Auto"},
+                            {"native", "Native"},
+                            {"js", "Custom JS"}
+                    };
+                    for (final String[] dOpt : deOpts) {
+                        boolean sel = dOpt[0].equals(curDe);
+                        TextView dBtn = makeBarButton(dOpt[1], 10.5f, sel ? Color.BLACK : cText());
+                        dBtn.setBackground(cardBg(sel ? cMint() : cSurfaceAlt(), sel ? cMint() : cBorder(), 1, 9));
+                        dBtn.setOnClickListener(v -> {
+                            setSiteDarkEngineMode(cleanH, dOpt[0]);
+                            if (targetTab != null && targetTab.webView != null) {
+                                syncDarkModeForTab(targetTab, cleanH);
+                            }
+                            scheduleSyncSiteControlCenter();
+                            maybeAutoReloadTab.run();
+                            renderDetailItems[0].run();
+                        });
+                        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(64), dp(28));
+                        dLp.setMargins(dp(3), 0, 0, 0);
+                        deBox.addView(dBtn, dLp);
+                    }
+                    itemHost.addView(deBox);
+                    addHairlineDivider(itemHost);
                 } else if ("adblock".equals(optId)) {
                     addMinimalSwitchRow(itemHost, "⬡", "AdBlock on this domain", isSiteAdblockEnabled(cleanH), checked -> {
                         setSiteAdblockEnabled(cleanH, checked);
@@ -10448,7 +10595,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private JSONArray getSiteDarkRules(String host) {
         if (TextUtils.isEmpty(host)) return new JSONArray();
         try {
-            return new JSONArray(prefs.getString("site_dark_rules_" + host, "[]"));
+            String raw = siteDarkRulesCache.get(host);
+            if (raw == null) {
+                raw = prefs.getString("site_dark_rules_" + host, "[]");
+                siteDarkRulesCache.put(host, raw);
+            }
+            return new JSONArray(raw);
         } catch (Exception e) {
             return new JSONArray();
         }
@@ -10456,7 +10608,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private void saveSiteDarkRules(String host, JSONArray arr) {
         if (!TextUtils.isEmpty(host)) {
-            prefs.edit().putString("site_dark_rules_" + host, arr.toString()).apply();
+            String raw = arr.toString();
+            siteDarkRulesCache.put(host, raw);
+            prefs.edit().putString("site_dark_rules_" + host, raw).apply();
+            invalidateHudConfigCache();
         }
     }
 
@@ -10777,7 +10932,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
 
             if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-                boolean algoDark = !jsEnabled && isSiteForceDark(host);
+                boolean hasStylusCss = !isInternalHome && !TextUtils.isEmpty(getActiveStylusCssForHost(host));
+                boolean algoDark = !isInternalHome && !hasStylusCss && isSiteForceDark(host)
+                        && (!jsEnabled || isSiteUsingNativeDark(host));
                 if (tab.lastAlgoDarkApplied == null || tab.lastAlgoDarkApplied != algoDark) {
                     tab.lastAlgoDarkApplied = algoDark;
                     WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, algoDark);
@@ -11796,8 +11953,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private void saveHistoryArray(JSONArray arr) {
         cachedHistoryArray = arr;
-        final String json = arr.toString();
-        bgExecutor.execute(() -> prefs.edit().putString("history_v1", json).apply());
+        bgExecutor.execute(() -> {
+            final String json;
+            synchronized (historyLock) {
+                json = arr.toString();
+            }
+            prefs.edit().putString("history_v1", json).apply();
+        });
     }
 
     private void recordHistory(String title, String url) {
@@ -11805,20 +11967,27 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (dismissedAutocompleteUrls.remove(url)) {
             saveDismissedAutocomplete();
         }
-        JSONArray arr = getHistoryArray();
-        if (arr.length() > 0) {
-            JSONObject last = arr.optJSONObject(arr.length() - 1);
-            if (last != null && url.equals(last.optString("url"))) return;
-        }
-        try {
-            JSONObject entry = new JSONObject();
-            entry.put("title", TextUtils.isEmpty(title) ? extractHost(url) : title);
-            entry.put("url", url);
-            entry.put("visitedAt", System.currentTimeMillis());
-            arr.put(entry);
-            while (arr.length() > 500) arr.remove(0);
-            saveHistoryArray(arr);
-        } catch (Exception ignored) {}
+        final String safeTitle = TextUtils.isEmpty(title) ? extractHost(url) : title;
+        final long nowTs = System.currentTimeMillis();
+        bgExecutor.execute(() -> {
+            synchronized (historyLock) {
+                JSONArray arr = getHistoryArray();
+                if (arr.length() > 0) {
+                    JSONObject last = arr.optJSONObject(arr.length() - 1);
+                    if (last != null && url.equals(last.optString("url"))) return;
+                }
+                try {
+                    JSONObject entry = new JSONObject();
+                    entry.put("title", safeTitle);
+                    entry.put("url", url);
+                    entry.put("visitedAt", nowTs);
+                    arr.put(entry);
+                    while (arr.length() > 500) arr.remove(0);
+                    cachedHistoryArray = arr;
+                    prefs.edit().putString("history_v1", arr.toString()).apply();
+                } catch (Exception ignored) {}
+            }
+        });
     }
 
     private void showHistoryDialog() {
@@ -12141,6 +12310,7 @@ JSONArray tbArr = new JSONArray();
             settings.put("hideGoogleAi", globalHideGoogleAi);
             settings.put("pinchZoomEnabled", globalPinchZoom);
             settings.put("darkBgStyle", darkBgStyle);
+            settings.put("globalNativeDarkEngine", globalNativeDarkEngine);
             settings.put("textZoomPercent", textZoomPercent);
             settings.put("gridIconScalePercent", gridIconScalePercent);
             settings.put("globalBlockEmbeds", globalBlockEmbeds);
@@ -12421,6 +12591,7 @@ JSONArray tbArr = new JSONArray();
                 globalPinchZoom = st.optBoolean("pinchZoomEnabled", globalPinchZoom);
                 if (pullDownOpensRefresh) pullDownOpensSettings = false;
                 darkBgStyle = st.optString("darkBgStyle", darkBgStyle);
+                globalNativeDarkEngine = st.optBoolean("globalNativeDarkEngine", globalNativeDarkEngine);
                 textZoomPercent = Math.max(70, Math.min(160, st.optInt("textZoomPercent", textZoomPercent)));
                 gridIconScalePercent = Math.max(70, Math.min(150, st.optInt("gridIconScalePercent", gridIconScalePercent)));
                 globalBlockEmbeds = st.optBoolean("globalBlockEmbeds", globalBlockEmbeds);
@@ -12455,6 +12626,7 @@ JSONArray tbArr = new JSONArray();
                         .putBoolean("global_hide_google_ai", globalHideGoogleAi)
                         .putBoolean("global_pinch_zoom", globalPinchZoom)
                         .putString("dark_bg_style", darkBgStyle)
+                        .putBoolean("global_native_dark_engine", globalNativeDarkEngine)
                         .putInt("text_zoom_percent", textZoomPercent)
                         .putInt("grid_icon_scale_percent", gridIconScalePercent)
                         .putBoolean("global_block_embeds", globalBlockEmbeds)
@@ -14039,6 +14211,13 @@ JSONArray tbArr = new JSONArray();
             }
         }
 
+        int fdIdx = listLoaded.indexOf("force_dark");
+        int deIdx = listLoaded.indexOf("dark_engine");
+        if (fdIdx >= 0 && deIdx > fdIdx + 1 && !prefs.getBoolean("v101_dark_engine_placed", false)) {
+            listLoaded.remove(deIdx);
+            listLoaded.add(fdIdx + 1, "dark_engine");
+            prefs.edit().putBoolean("v101_dark_engine_placed", true).apply();
+        }
         menuTopOrder = topLoaded;
         menuListOrder = listLoaded;
     }
@@ -14130,6 +14309,7 @@ JSONArray tbArr = new JSONArray();
             case "passwords": return "Passwords";
             case "reopen_tab": return "Reopen Tab";
             case "force_dark": return "Force Dark";
+            case "dark_engine": return "Dark Engine";
             case "auto_hide_bar": return "Auto-Hide";
             case "edge_gestures": return "Gestures";
             case "pull_down_gesture": return "Pull-Down";
@@ -14201,6 +14381,7 @@ JSONArray tbArr = new JSONArray();
             case "passwords": return "⌘";
             case "reopen_tab": return "↩\uFE0E";
             case "force_dark": return "◐";
+            case "dark_engine": return "⚡";
             case "auto_hide_bar": return "↕\uFE0E";
             case "edge_gestures": return "⇄";
             case "pull_down_gesture": return "↓";
@@ -14266,6 +14447,7 @@ JSONArray tbArr = new JSONArray();
             case "passwords": return "Passwords";
             case "reopen_tab": return "Reopen closed tab";
             case "force_dark": return "Force Dark for websites";
+            case "dark_engine": return "Dark mode engine";
             case "auto_hide_bar": return "Auto-hide bottom bar";
             case "edge_gestures": return "Edge swipe gestures (Back/Forward)";
             case "pull_down_gesture": return "Pull-down gesture";
@@ -15110,7 +15292,7 @@ JSONArray tbArr = new JSONArray();
                         Toast.makeText(this, "Open a web page first", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    tab.webView.evaluateJavascript("if(window.__hudStartPicker){window.__hudStartPicker();}", null);
+                    evalWithTools(tab, "if(window.__hudStartPicker){window.__hudStartPicker();}", null);
                 });
                 break;
             case "dark_picker":
@@ -15251,6 +15433,15 @@ JSONArray tbArr = new JSONArray();
                 break;
             case "reopen_tab":
                 addMinimalTopAction(parent, icon, label, v -> { dialog.dismiss(); undoCloseLastTab(); });
+                break;
+            case "dark_engine":
+                addMinimalTopToggle(parent, icon, label, globalNativeDarkEngine, v -> {
+                    globalNativeDarkEngine = !globalNativeDarkEngine;
+                    prefs.edit().putBoolean("global_native_dark_engine", globalNativeDarkEngine).apply();
+                    applyForceDarkToAllTabs();
+                    Toast.makeText(this, globalNativeDarkEngine ? "Dark Engine: Native C++ (Fast)" : "Dark Engine: Custom JS", Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                });
                 break;
             case "force_dark":
                 // Global Force Dark toggle for all sites (except sites with active Styler layout)
@@ -15406,7 +15597,7 @@ JSONArray tbArr = new JSONArray();
             case "reader_mode":
                 addMinimalTopAction(parent, icon, label, v -> {
                     dialog.dismiss();
-                    tab.webView.evaluateJavascript("if(window.__hudToggleReader){window.__hudToggleReader();}", null);
+                    evalWithTools(tab, "if(window.__hudToggleReader){window.__hudToggleReader();}", null);
                 });
                 break;
             case "tts_reader":
@@ -15954,6 +16145,19 @@ JSONArray tbArr = new JSONArray();
                     Toast.makeText(this, checked ? "Force Dark ON (All sites)" : "Force Dark OFF (All sites)", Toast.LENGTH_SHORT).show();
                 });
                 break;
+            case "dark_engine": {
+                String engBadge = globalNativeDarkEngine
+                        ? (isNativeDarkAvailable() ? "Native C++" : "Custom JS (N/A)")
+                        : "Custom JS";
+                addMinimalListRow(list, "⚡", lbl, engBadge, v -> {
+                    globalNativeDarkEngine = !globalNativeDarkEngine;
+                    prefs.edit().putBoolean("global_native_dark_engine", globalNativeDarkEngine).apply();
+                    applyForceDarkToAllTabs();
+                    Toast.makeText(this, globalNativeDarkEngine ? "Dark Engine: Native C++ (Fast)" : "Dark Engine: Custom JS", Toast.LENGTH_SHORT).show();
+                    if (onRefreshMenu != null) onRefreshMenu.run();
+                });
+                break;
+            }
             case "auto_hide_bar":
                 addMinimalSwitchRow(list, "↕\uFE0E", lbl, autoHideBottomBar, checked -> {
                     autoHideBottomBar = checked;
@@ -16114,7 +16318,7 @@ JSONArray tbArr = new JSONArray();
             case "reader_mode":
                 addMinimalListRow(list, "≡", lbl, null, v -> {
                     dialog.dismiss();
-                    tab.webView.evaluateJavascript("if(window.__hudToggleReader){window.__hudToggleReader();}", null);
+                    evalWithTools(tab, "if(window.__hudToggleReader){window.__hudToggleReader();}", null);
                 });
                 break;
             case "tts_reader":
@@ -16170,9 +16374,8 @@ JSONArray tbArr = new JSONArray();
                 if (hasHost) {
                     addMinimalSwitchRow(list, "◐", lbl, isSiteForceDark(host), checked -> {
                         setSiteForceDark(host, checked);
-                        applyPerSiteSettingsBeforeLoad(tab, host);
+                        syncDarkModeForTab(tab, host);
                         updateBottomBarUi();
-                        tab.webView.evaluateJavascript("if(window.__hudSetForceDark){window.__hudSetForceDark(" + checked + ", false);}", null);
                     });
                 }
                 break;
@@ -17541,12 +17744,32 @@ JSONArray tbArr = new JSONArray();
         }
 
         @JavascriptInterface
+        public boolean shouldSkipSubframe(String frameHost) {
+            if (tab != null && tab.legacyChromiumMode) return true;
+            String topHost = getCachedTabHost(tab);
+            if (isSiteUsingNativeDark(topHost) || !isSiteForceDark(topHost)) {
+                return true;
+            }
+            return false;
+        }
+
+        @JavascriptInterface
+        public void requestToolsAndStartPicker() {
+            runOnUiThread(() -> {
+                if (tab != null && tab.webView != null) {
+                    evalWithTools(tab, "if(window.__hudStartPicker){window.__hudStartPicker();}", null);
+                }
+            });
+        }
+
+        @JavascriptInterface
         public String getPreDarkBgHex(String host) {
             if (tab != null && tab.legacyChromiumMode) return "";
             String eff = resolveEffectiveHost(host);
             if (TextUtils.isEmpty(eff)) return "";
             String stylerBg = getActiveStylusBgForHost(eff);
             if (!TextUtils.isEmpty(stylerBg)) return stylerBg;
+            if (isSiteUsingNativeDark(eff)) return "";
             if (isSiteForceDark(eff)) return getDarkBgHex();
             return "";
         }
@@ -17564,6 +17787,7 @@ JSONArray tbArr = new JSONArray();
                     leg.put("legacyChromium", true);
                     leg.put("cookieKiller", false);
                     leg.put("forceDark", false);
+                    leg.put("nativeDark", false);
                     leg.put("forceDarkSmart", false);
                     leg.put("darkBgStyle", darkBgStyle);
                     leg.put("desktopMode", false);
@@ -17582,10 +17806,22 @@ JSONArray tbArr = new JSONArray();
                     return leg.toString();
                 }
                 String eff = resolveEffectiveHost(host);
+                String cacheKey = hudConfigCacheEpoch + "|" + (eff == null ? "" : eff)
+                        + "|" + (globalAdblockEnabled ? 1 : 0)
+                        + "|" + (globalForceDark ? 1 : 0)
+                        + "|" + (globalNativeDarkEngine ? 1 : 0)
+                        + "|" + (isDarkTheme ? 1 : 0)
+                        + "|" + darkBgStyle;
+                String cachedJson = hudConfigJsonCache.get(cacheKey);
+                if (cachedJson != null) return cachedJson;
+
                 JSONObject o = new JSONObject();
                 boolean cmForHost = isConsentMaticEnabledForHost(eff);
+                boolean nativeDark = isSiteUsingNativeDark(eff);
+                boolean siteDark = isSiteForceDark(eff);
                 o.put("cookieKiller", globalCookieKiller && !cmForHost);
-                o.put("forceDark", isSiteForceDark(eff));
+                o.put("nativeDark", nativeDark);
+                o.put("forceDark", siteDark && !nativeDark);
                 o.put("forceDarkSmart", !hasSiteForceDarkOverride(eff));
                 o.put("darkBgStyle", darkBgStyle);
                 o.put("desktopMode", UA_MODE_DESKTOP.equals(getEffectiveUaMode(eff)));
@@ -17599,7 +17835,7 @@ JSONArray tbArr = new JSONArray();
                 o.put("embedInstagram", socAllowed);
                 o.put("embedFacebook", socAllowed);
                 o.put("embedTiktok", socAllowed);
-                o.put("darkenSocialEmbeds", true);
+                o.put("darkenSocialEmbeds", !nativeDark);
                 o.put("targetLang", translateTargetLang);
                 o.put("targetLangName", getShortLanguageName(translateTargetLang));
                 o.put("offerToTranslate", offerToTranslate);
@@ -17622,7 +17858,10 @@ JSONArray tbArr = new JSONArray();
                 o.put("youtubeAdSkipEnabled", globalAdblockEnabled);
                 o.put("hideGoogleAi", globalHideGoogleAi);
                 o.put("pinchZoomEnabled", globalPinchZoom);
-                return o.toString();
+                String out = o.toString();
+                if (hudConfigJsonCache.size() > 64) hudConfigJsonCache.clear();
+                hudConfigJsonCache.put(cacheKey, out);
+                return out;
             } catch (Exception e) {
                 return "{}";
             }
@@ -18214,7 +18453,7 @@ JSONArray tbArr = new JSONArray();
             return;
         }
         ensureTimerTtsInitialized();
-        tab.webView.evaluateJavascript("if(window.__hudToggleTtsReader){window.__hudToggleTtsReader();}", null);
+        evalWithTools(tab, "if(window.__hudToggleTtsReader){window.__hudToggleTtsReader();}", null);
     }
 
     private JSONArray getRssSourcesArray() {
@@ -18233,7 +18472,7 @@ JSONArray tbArr = new JSONArray();
         runOnUiThread(() -> {
             for (BrowserTab t : tabs) {
                 if (t != null && t.webView != null && BUILTIN_HOME_URL.equals(t.url)) {
-                    t.webView.evaluateJavascript("if(window.__hudRenderHomeNews){window.__hudRenderHomeNews();}", null);
+                    evalWithTools(t, "if(window.__hudRenderHomeNews){window.__hudRenderHomeNews();}", null);
                 }
             }
         });
@@ -19760,6 +19999,7 @@ JSONArray tbArr = new JSONArray();
     private void saveStylusStylesArray(JSONArray arr) {
         prefs.edit().putString("stylus_styles_v1", arr.toString()).apply();
         stylusCacheDirty = true;
+        invalidateHudConfigCache();
         activeStylusCssCache.clear();
         activeStylusBgCache.clear();
     }
@@ -19983,9 +20223,7 @@ JSONArray tbArr = new JSONArray();
                 applyStylusCssToTab(t, css);
                 // Re-sync Force Dark: if Styler is active on this domain, Force Dark is ignored (false);
                 // if Styler was disabled/removed, Force Dark obeys global/site Force Dark switch!
-                boolean dark = isSiteForceDark(h);
-                boolean smart = !hasSiteForceDarkOverride(h);
-                t.webView.evaluateJavascript("if(window.__hudSetForceDark){window.__hudSetForceDark(" + dark + ", " + smart + ");}", null);
+                syncDarkModeForTab(t, h);
             }
         }
     }
