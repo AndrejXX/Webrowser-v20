@@ -847,6 +847,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams wlp = getWindow().getAttributes();
+            wlp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(wlp);
+        }
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         isDarkTheme = prefs.getBoolean("ui_dark_theme", true);
@@ -2208,6 +2216,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         ViewCompat.setOnApplyWindowInsetsListener(outerRoot, (v, windowInsets) -> {
             Insets sysBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
             Insets navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
+            Insets cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout());
             Insets imeBars = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
             if (isFullScreenMode) {
                 int bottomPad = fullScreenBarsRevealed
@@ -2215,8 +2224,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         : Math.max(0, imeBars.bottom);
                 rootLayout.setPadding(0, 0, 0, bottomPad);
             } else {
+                int leftPad = Math.max(sysBars.left, cutout.left);
+                int topPad = Math.max(sysBars.top, cutout.top);
+                int rightPad = Math.max(sysBars.right, cutout.right);
                 int bottomPad = Math.max(sysBars.bottom, imeBars.bottom);
-                rootLayout.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomPad);
+                rootLayout.setPadding(leftPad, topPad, rightPad, bottomPad);
             }
             return windowInsets;
         });
@@ -3443,11 +3455,21 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private void applyFullScreenState() {
         Window window = getWindow();
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams wlp = window.getAttributes();
+            wlp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            window.setAttributes(wlp);
+        }
         WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(window, window.getDecorView());
         uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
         fullScreenBarsRevealed = false;
         if (isFullScreenMode) {
             systemNavBarAutoHidden = true;
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
             if (wic != null) {
                 wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                 wic.hide(WindowInsetsCompat.Type.systemBars());
@@ -3456,6 +3478,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             closeFindBar();
         } else {
             systemNavBarAutoHidden = false;
+            window.setStatusBarColor(cBg());
+            window.setNavigationBarColor(cSurface());
             if (wic != null) {
                 wic.show(WindowInsetsCompat.Type.systemBars());
             }
@@ -3464,6 +3488,27 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             ViewCompat.requestApplyInsets(outerRoot);
         }
         syncBottomBarVisibility();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && isFullScreenMode && customVideoView == null) {
+            try {
+                WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                if (wic != null) {
+                    wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    if (fullScreenBarsRevealed) {
+                        wic.hide(WindowInsetsCompat.Type.statusBars());
+                    } else {
+                        wic.hide(WindowInsetsCompat.Type.systemBars());
+                    }
+                }
+                if (outerRoot != null) {
+                    ViewCompat.requestApplyInsets(outerRoot);
+                }
+            } catch (Exception ignored) {}
+        }
     }
 
     private void toggleOneHandMode() {
@@ -5133,8 +5178,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
         Window window = getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        window.setStatusBarColor(cBg());
-        window.setNavigationBarColor(cSurface());
+        window.setStatusBarColor(isFullScreenMode ? Color.TRANSPARENT : cBg());
+        window.setNavigationBarColor(isFullScreenMode ? Color.TRANSPARENT : cSurface());
         WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(window, window.getDecorView());
         if (wic != null) {
             wic.setAppearanceLightStatusBars(!isDarkTheme);
