@@ -316,6 +316,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private TextView floatingMenuBtn;
     private TextView topRightMenuBtn;
     private boolean topRightMenuAlways = false;
+    private boolean topRightHiddenByScroll = false;
     private boolean bottomRightAlways = false;
     private LinearLayout undoBanner;
     private TextView undoBannerText;
@@ -1799,7 +1800,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         FrameLayout.LayoutParams trLp = new FrameLayout.LayoutParams(dp(34), dp(34));
         trLp.gravity = Gravity.TOP | Gravity.END;
         trLp.topMargin = dp(8);
-        trLp.rightMargin = dp(10);
+        trLp.rightMargin = dp(topRightMenuAlways ? 54 : 10);
         swipeWrapper.addView(topRightMenuBtn, trLp);
 
         // Soul-style Quick Dial + Copied Text + Autocomplete Overlay Panel (shown when URL bar is tapped)
@@ -3610,7 +3611,19 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             floatingMenuBtn.setVisibility(showFloat ? View.VISIBLE : View.GONE);
         }
         if (topRightMenuBtn != null) {
-            boolean showTopRight = topRightMenuAlways || (isFullScreenMode && !fullScreenBarsRevealed);
+            boolean barOrFsContext = (isFullScreenMode && !fullScreenBarsRevealed) || (!isFullScreenMode && bottomBarAutoHidden);
+            boolean showTopRight = topRightMenuAlways
+                    ? !(isFullScreenMode && !fullScreenBarsRevealed && topRightHiddenByScroll)
+                    : (barOrFsContext && !topRightHiddenByScroll);
+            ViewGroup.LayoutParams rawLp = topRightMenuBtn.getLayoutParams();
+            if (rawLp instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams fLp = (FrameLayout.LayoutParams) rawLp;
+                int targetRight = dp(topRightMenuAlways ? 54 : 10);
+                if (fLp.rightMargin != targetRight) {
+                    fLp.rightMargin = targetRight;
+                    topRightMenuBtn.setLayoutParams(fLp);
+                }
+            }
             topRightMenuBtn.setVisibility(showTopRight ? View.VISIBLE : View.GONE);
             if (showTopRight) topRightMenuBtn.bringToFront();
         }
@@ -3733,10 +3746,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (urlInput != null && urlInput.hasFocus()) return;
         if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return;
         if (BUILTIN_HOME_URL.equals(tab.url)) {
+            topRightHiddenByScroll = false;
             if (bottomBarAutoHidden || tabStripAutoHidden || systemNavBarAutoHidden) {
                 tabStripAutoHidden = false;
                 setBottomBarAutoHidden(false);
                 if (!isFullScreenMode) showSystemNavBarBriefly(0L);
+            } else {
+                syncBottomBarVisibility();
             }
             return;
         }
@@ -3758,9 +3774,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         boolean recentTouch = (now - lastWebTouchMoveMs) < 350L;
 
-        // 1. Scrolling UP -> reveal system navigation bar AND bottom bar / tab strip for 3s (including inside Full Screen mode)
+        // 1. Scrolling UP -> reveal system navigation bar AND bottom bar / tab strip (including inside Full Screen mode)
         boolean scrolledUp = (scrollAccumY < -dp(14)) || (dy < -dp(6) && scrollY <= dp(8));
         if (scrolledUp && (!recentTouch || lastWebTouchDir != 1)) {
+            topRightHiddenByScroll = false;
             scrollAccumY = 0;
             if (isFullScreenMode) {
                 if (!fullScreenBarsRevealed) {
@@ -3782,6 +3799,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
 
         // 2. Scrolling DOWN -> hide bottom bar, tab strip & system navigation bar cleanly in sync
+        if (scrollAccumY > dp(24) && scrollY > dp(24) && (!recentTouch || lastWebTouchDir != -1)) {
+            if (!topRightHiddenByScroll) {
+                topRightHiddenByScroll = true;
+                syncBottomBarVisibility();
+            }
+        }
         if (isFullScreenMode) {
             if ((fullScreenBarsRevealed || !systemNavBarAutoHidden)
                     && scrollAccumY > dp(24) && scrollY > dp(24)
@@ -10853,7 +10876,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     String[][] deOpts = new String[][] {
                             {"", "Auto"},
                             {"native", "Native"},
-                            {"js", "Custom JS"}
+                            {"js", "JS Dark"}
                     };
                     for (final String[] dOpt : deOpts) {
                         boolean sel = dOpt[0].equals(curDe);
