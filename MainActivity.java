@@ -5080,7 +5080,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         long maxWaitMs = customMaxWaitMs > 0L
                 ? customMaxWaitMs
-                : ((TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 2800L : 360L);
+                : ((TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 2800L : 1500L);
         hideCoverRunnable = () -> {
             if (pageCoverView != null) pageCoverView.setVisibility(View.GONE);
             hideCoverRunnable = null;
@@ -5921,10 +5921,20 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 } else {
                     String host = extractHost(safeUrl);
                     if (!isSiteJsEnabled(host)) {
-                        if (!tab.pickerTempJsEnabled) {
-                            injectCssRulesWhenJsDisabled(tab, view, host);
+                        if (tab == getCurrentTab()) {
+                            if (pageCoverView != null && pageCoverView.getVisibility() == View.VISIBLE) {
+                                extendPageDarkCover(1200L);
+                            } else {
+                                showPageDarkCover(safeUrl, 1200L);
+                            }
                         }
-                        if (tab == getCurrentTab()) hidePageDarkCover(60L);
+                        if (!tab.pickerTempJsEnabled) {
+                            injectCssRulesWhenJsDisabled(tab, view, host, () -> {
+                                if (tab == getCurrentTab()) hidePageDarkCover(0L);
+                            });
+                        } else if (tab == getCurrentTab()) {
+                            hidePageDarkCover(60L);
+                        }
                     } else {
                         if (tab == getCurrentTab()) {
                             if (pageCoverView != null && pageCoverView.getVisibility() == View.VISIBLE) {
@@ -5970,34 +5980,36 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     }
                 } else {
                     String finHost = extractHost(safeUrl);
-                    if (!isSiteJsEnabled(finHost) && !tab.pickerTempJsEnabled) {
-                        injectCssRulesWhenJsDisabled(tab, view, finHost);
-                    }
-                    if (isSiteJsEnabled(finHost) && !tab.hudInjectedForLoad) {
-                        tab.hudInjectedForLoad = true;
-                        if (tab.hasDocStartScript) {
-                            view.evaluateJavascript("if(window.__hudOnCommitVisible){window.__hudOnCommitVisible();}", null);
-                        } else {
-                            injectHudScript(tab);
-                        }
-                    }
+                    boolean finJsOn = isSiteJsEnabled(finHost);
                     String activeCss = getActiveStylusCssForHost(finHost);
                     tab.isReloading = false;
-                    if (!TextUtils.isEmpty(activeCss)) {
-                        applyStylusCssToTab(tab, activeCss);
-                        if (tab == getCurrentTab()) {
-                            hidePageDarkCover(30L);
-                        }
-                    } else if (isSiteJsEnabled(finHost)) {
-                        if (tab == getCurrentTab() && pageCoverView != null && pageCoverView.getVisibility() == View.VISIBLE) {
-                            extendPageDarkCover(420L);
-                        }
-                        view.evaluateJavascript(
-                                "if(window.__hudFinishDarkAndReveal){window.__hudFinishDarkAndReveal();}else if(window.__hudRefreshDark){window.__hudRefreshDark();}",
-                                null
-                        );
+                    if (!finJsOn && !tab.pickerTempJsEnabled) {
+                        injectCssRulesWhenJsDisabled(tab, view, finHost, () -> {
+                            if (tab == getCurrentTab()) hidePageDarkCover(0L);
+                        });
                     } else {
-                        if (tab == getCurrentTab()) {
+                        if (finJsOn && !tab.hudInjectedForLoad) {
+                            tab.hudInjectedForLoad = true;
+                            if (tab.hasDocStartScript) {
+                                view.evaluateJavascript("if(window.__hudOnCommitVisible){window.__hudOnCommitVisible();}", null);
+                            } else {
+                                injectHudScript(tab);
+                            }
+                        }
+                        if (!TextUtils.isEmpty(activeCss)) {
+                            if (tab == getCurrentTab() && pageCoverView != null && pageCoverView.getVisibility() == View.VISIBLE) {
+                                extendPageDarkCover(360L);
+                            }
+                            applyStylusCssToTab(tab, activeCss);
+                        } else if (finJsOn) {
+                            if (tab == getCurrentTab() && pageCoverView != null && pageCoverView.getVisibility() == View.VISIBLE) {
+                                extendPageDarkCover(420L);
+                            }
+                            view.evaluateJavascript(
+                                    "if(window.__hudFinishDarkAndReveal){window.__hudFinishDarkAndReveal();}else if(window.__hudRefreshDark){window.__hudRefreshDark();}",
+                                    null
+                            );
+                        } else if (tab == getCurrentTab()) {
                             hidePageDarkCover(0L);
                         }
                     }
@@ -6562,7 +6574,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private void injectCssRulesWhenJsDisabled(final BrowserTab tab, final WebView view, final String host) {
-        if (tab == null || view == null || TextUtils.isEmpty(host) || isSiteJsEnabled(host)) return;
+        injectCssRulesWhenJsDisabled(tab, view, host, null);
+    }
+
+    private void injectCssRulesWhenJsDisabled(final BrowserTab tab, final WebView view, final String host, final Runnable onCssPainted) {
+        if (tab == null || view == null || TextUtils.isEmpty(host) || isSiteJsEnabled(host)) {
+            if (onCssPainted != null) onCssPainted.run();
+            return;
+        }
         try {
             StringBuilder sb = new StringBuilder();
             JSONArray sels = getSiteBlockedSelectors(host);
@@ -6595,14 +6614,34 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             if (!TextUtils.isEmpty(darkCss)) {
                 sb.append(darkCss);
             }
-            if (sb.length() == 0) return;
-            final String cssPayload = JSONObject.quote(sb.toString());
+            String stylusCss = getActiveStylusCssForHost(host);
+            String noJsBaseDark = "";
+            if (TextUtils.isEmpty(stylusCss) && isSiteForceDark(host)) {
+                String bgHex = isDarkGrayBg() ? "#16181c" : "#000000";
+                noJsBaseDark = "html, body { background-color: " + bgHex + " !important; color-scheme: dark !important; }\n";
+            }
+            if (sb.length() == 0 && TextUtils.isEmpty(stylusCss) && TextUtils.isEmpty(noJsBaseDark)) {
+                if (onCssPainted != null) onCssPainted.run();
+                return;
+            }
+            final String blockPayload = JSONObject.quote(noJsBaseDark + sb.toString());
+            final String stylusPayload = JSONObject.quote(stylusCss == null ? "" : stylusCss);
             final String jsSnippet =
                     "(function(){" +
                     "try{" +
+                    "var root=document.documentElement||document.head;" +
+                    "var bCss=" + blockPayload + ";" +
+                    "if(bCss&&bCss.trim()){" +
                     "var st=document.getElementById('__hud_nojs_block_css');" +
-                    "if(!st){st=document.createElement('style');st.id='__hud_nojs_block_css';(document.head||document.documentElement).appendChild(st);}" +
-                    "st.textContent=" + cssPayload + ";" +
+                    "if(!st){st=document.createElement('style');st.id='__hud_nojs_block_css';}" +
+                    "st.textContent=bCss;if(root)root.appendChild(st);" +
+                    "}" +
+                    "var sCss=" + stylusPayload + ";" +
+                    "var sst=document.getElementById('__hud_stylus_css');" +
+                    "if(sCss&&sCss.trim()){" +
+                    "if(!sst){sst=document.createElement('style');sst.id='__hud_stylus_css';}" +
+                    "sst.textContent=sCss;if(root)root.appendChild(sst);" +
+                    "}else if(sst){sst.remove();}" +
                     "}catch(e){}" +
                     "})();";
             view.getSettings().setJavaScriptEnabled(true);
@@ -6612,8 +6651,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         tab.webView.getSettings().setJavaScriptEnabled(false);
                     }
                 } catch (Exception ignored) {}
+                if (onCssPainted != null) {
+                    view.postOnAnimation(() -> view.postOnAnimation(onCssPainted));
+                }
             });
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            if (onCssPainted != null) onCssPainted.run();
+        }
     }
 
     private void injectHudScript(BrowserTab tab) {
@@ -19894,18 +19938,38 @@ JSONArray tbArr = new JSONArray();
 
     private void applyStylusCssToTab(BrowserTab tab, String css) {
         if (tab == null || tab.webView == null || BUILTIN_HOME_URL.equals(tab.url)) return;
+        final String host = getEffectiveHostForTab(tab);
+        final boolean needTempJs = !TextUtils.isEmpty(host) && !isSiteJsEnabled(host) && !tab.pickerTempJsEnabled;
         String safeCss = css == null ? "" : css;
         String js = "(function(){" +
                 "var c=" + JSONObject.quote(safeCss) + ";" +
-                "if(typeof window.__hudApplyStylusCss==='function'){window.__hudApplyStylusCss(c);}" +
+                "if(typeof window.__hudApplyStylusCss==='function'){window.__hudApplyStylusCss(c, true);}" +
                 "else{" +
+                "var root=document.documentElement||document.head;" +
                 "var st=document.getElementById('__hud_stylus_css');" +
                 "if(!c||!c.trim()){if(st)st.remove();return;}" +
-                "if(!st){st=document.createElement('style');st.id='__hud_stylus_css';(document.head||document.documentElement).appendChild(st);}" +
-                "st.textContent=c;" +
+                "if(!st){st=document.createElement('style');st.id='__hud_stylus_css';}" +
+                "st.textContent=c;if(root)root.appendChild(st);" +
+                "var pre=document.getElementById('__hud_pre_dark');if(pre)pre.remove();" +
                 "}" +
                 "})();";
-        tab.webView.evaluateJavascript(js, null);
+        try {
+            if (needTempJs) {
+                tab.webView.getSettings().setJavaScriptEnabled(true);
+            }
+            tab.webView.evaluateJavascript(js, val -> {
+                if (needTempJs) {
+                    try {
+                        if (tab.webView != null && !tab.pickerTempJsEnabled && !isSiteJsEnabled(host)) {
+                            tab.webView.getSettings().setJavaScriptEnabled(false);
+                        }
+                    } catch (Exception ignored) {}
+                    if (tab == getCurrentTab()) {
+                        tab.webView.postOnAnimation(() -> tab.webView.postOnAnimation(() -> hidePageDarkCover(0L)));
+                    }
+                }
+            });
+        } catch (Exception ignored) {}
     }
 
     private void refreshStylusOnMatchingTabs(String targetHost) {

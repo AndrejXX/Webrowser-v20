@@ -573,28 +573,71 @@
       setTimeout(function() { collapseLateAdSlots(document.body); }, 2400);
     }, { once: true });
   }
-  function applyStylusCss(cssText) {
+  let hudHasActiveStylus = false;
+  function ensureStylusAtEndOfDom() {
+    const st = document.getElementById('__hud_stylus_css');
+    const root = document.documentElement || document.head;
+    if (st && root && st.parentNode !== root) {
+      root.appendChild(st);
+    } else if (st && root && root.lastElementChild !== st) {
+      root.appendChild(st);
+    }
+  }
+  function applyStylusCss(cssText, allowRevealNow) {
     let st = document.getElementById('__hud_stylus_css');
     if (!cssText || typeof cssText !== 'string' || !cssText.trim()) {
+      hudHasActiveStylus = false;
       if (st) st.remove();
       return;
     }
+    hudHasActiveStylus = true;
+    const root = document.documentElement || document.head;
     if (!st) {
       st = document.createElement('style');
       st.id = '__hud_stylus_css';
-      (document.head || document.documentElement).appendChild(st);
     }
     st.textContent = cssText;
-    const pre = document.getElementById('__hud_pre_dark');
-    if (pre) pre.remove();
-    try {
-      if (window.HudBridge && typeof window.HudBridge.onDarkReady === 'function') {
-        window.HudBridge.onDarkReady();
-      }
-    } catch (e) {}
+    if (root) root.appendChild(st);
+    // Only reveal when DOM is ready (or explicitly forced from Styler UI / onPageFinished),
+    // NEVER prematurely at document_start before page stylesheets finish parsing!
+    if (allowRevealNow || (document.readyState !== 'loading' && document.body)) {
+      const pre = document.getElementById('__hud_pre_dark');
+      if (pre) pre.remove();
+      requestAnimationFrame(function() {
+        ensureStylusAtEndOfDom();
+        requestAnimationFrame(function() {
+          try {
+            if (window.HudBridge && typeof window.HudBridge.onDarkReady === 'function') {
+              window.HudBridge.onDarkReady();
+            }
+          } catch (e) {}
+        });
+      });
+    }
   }
   if (!isInternal && !isSubFrame && cfg.stylusCss) {
-    applyStylusCss(cfg.stylusCss);
+    applyStylusCss(cfg.stylusCss, false);
+    document.addEventListener('DOMContentLoaded', function() {
+      if (!hudHasActiveStylus) return;
+      ensureStylusAtEndOfDom();
+      const pre = document.getElementById('__hud_pre_dark');
+      if (pre) pre.remove();
+      requestAnimationFrame(function() {
+        ensureStylusAtEndOfDom();
+        requestAnimationFrame(function() {
+          try {
+            if (window.HudBridge && typeof window.HudBridge.onDarkReady === 'function') {
+              window.HudBridge.onDarkReady();
+            }
+          } catch (e) {}
+        });
+      });
+    }, { once: true });
+    window.addEventListener('load', function() {
+      if (hudHasActiveStylus) {
+        ensureStylusAtEndOfDom();
+      }
+    }, { once: true });
   }
   function rgbStringToHex(str, fallback) {
     if (!str || str === 'transparent') return fallback;
@@ -2662,6 +2705,9 @@
     if (!isInternal && activeHudDarkRules.length > 0) {
       applyDarkRules(activeHudDarkRules);
     }
+    if (hudHasActiveStylus) {
+      ensureStylusAtEndOfDom();
+    }
     if (!hudDarkDesired || isInternal || !document.body) {
       removePreDarkShield();
       removeEarlyTextStyle(document);
@@ -2718,14 +2764,19 @@
     if (!isInternal && activeHudDarkRules.length > 0) {
       applyDarkRules(activeHudDarkRules);
     }
+    if (hudHasActiveStylus) {
+      ensureStylusAtEndOfDom();
+    }
     if (hudBlockEmbeds && document.body) {
       sweepBlockedEmbeds(document.body);
       startEmbedObserver();
     }
     if (!hudDarkDesired || isInternal) {
-      removePreDarkShield();
-      removeEarlyTextStyle(document);
-      notifyNativeDarkReady();
+      if (!hudHasActiveStylus || document.readyState !== 'loading') {
+        removePreDarkShield();
+        removeEarlyTextStyle(document);
+        notifyNativeDarkReady(false);
+      }
       return;
     }
     if (document.body && document.body.children.length > 0) {
@@ -2747,7 +2798,7 @@
   const isVideoHost = /(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be|vimeo\.com|dailymotion\.com|twitch\.tv|brid\.tv|jwplayer\.com|jwpcdn\.com|cloudflarestream\.com|videodelivery\.net)$/i.test(host);
   const isSocialOrPollHost = /(^|\.)(twitter\.com|x\.com|twimg\.com|instagram\.com|cdninstagram\.com|strawpoll\.com|apester\.com|datawrapper\.dwcdn\.net|flourish\.studio|typeform\.com|riddle\.com|opinionstage\.com|anketa|poll)$/i.test(host)
     || /anketa|poll|widget|embed/i.test(location.pathname || '');
-  const shouldForceDarkHere = (cfg.forceDark || (isSubFrame && !isVideoHost && cfg.darkenSocialEmbeds !== false)) && !isInternal;
+  const shouldForceDarkHere = ((!hudHasActiveStylus && cfg.forceDark) || (isSubFrame && !isVideoHost && cfg.darkenSocialEmbeds !== false)) && !isInternal;
 
   const allowTwEmbed = Boolean(cfg.embedTwitter);
   const allowIgEmbed = Boolean(cfg.embedInstagram);
@@ -3125,9 +3176,9 @@
         if (hudDarkApplied && document.body) bumpDarkGenAndRescan(35, true);
       }, 1500);
     }, { once: true });
-  } else {
+  } else if (!hudHasActiveStylus) {
     removePreDarkShield();
-    notifyNativeDarkReady();
+    notifyNativeDarkReady(false);
   }
 
   // Stop here inside sub-frames (iframes only run Force Dark!)
