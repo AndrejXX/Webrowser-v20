@@ -517,7 +517,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean bottomBarAutoHidden = false;
     private boolean systemNavBarAutoHidden = false;
     private long lastNavBarToggleMs = 0L;
-    private float lastWebTouchY = 0f;
+    private float autoHideTouchY = 0f;
     private int lastWebTouchDir = 0; // +1 = scrolling page down, -1 = scrolling page up
     private long lastWebTouchMoveMs = 0L;
     private final Runnable autoHideBarIdleRunnable = () -> {
@@ -3674,14 +3674,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
             // Track actual finger drag direction to prevent layout-resize scroll clamping from fighting auto-hide
             if (act == MotionEvent.ACTION_DOWN) {
-                lastWebTouchY = rawY;
+                autoHideTouchY = rawY;
                 lastWebTouchDir = 0;
             } else if (act == MotionEvent.ACTION_MOVE) {
-                float deltaTouchY = rawY - lastWebTouchY;
+                float deltaTouchY = rawY - autoHideTouchY;
                 if (Math.abs(deltaTouchY) > dp(4)) {
                     // Finger moving up (deltaTouchY < 0) scrolls page DOWN (+1); finger moving down scrolls page UP (-1)
                     lastWebTouchDir = (deltaTouchY < 0f) ? 1 : -1;
-                    lastWebTouchY = rawY;
+                    autoHideTouchY = rawY;
                     lastWebTouchMoveMs = System.currentTimeMillis();
                 }
             }
