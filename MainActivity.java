@@ -1800,7 +1800,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         FrameLayout.LayoutParams trLp = new FrameLayout.LayoutParams(dp(34), dp(34));
         trLp.gravity = Gravity.TOP | Gravity.END;
         trLp.topMargin = dp(8);
-        trLp.rightMargin = dp(topRightMenuAlways ? 54 : 10);
+        trLp.rightMargin = dp(10);
         swipeWrapper.addView(topRightMenuBtn, trLp);
 
         // Soul-style Quick Dial + Copied Text + Autocomplete Overlay Panel (shown when URL bar is tapped)
@@ -3611,16 +3611,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             floatingMenuBtn.setVisibility(showFloat ? View.VISIBLE : View.GONE);
         }
         if (topRightMenuBtn != null) {
-            boolean barOrFsContext = (isFullScreenMode && !fullScreenBarsRevealed) || (!isFullScreenMode && bottomBarAutoHidden);
-            boolean showTopRight = topRightMenuAlways
-                    ? !(isFullScreenMode && !fullScreenBarsRevealed && topRightHiddenByScroll)
-                    : (barOrFsContext && !topRightHiddenByScroll);
+            boolean showTopRight = (topRightMenuAlways || (isFullScreenMode && !fullScreenBarsRevealed)) && !topRightHiddenByScroll;
             ViewGroup.LayoutParams rawLp = topRightMenuBtn.getLayoutParams();
             if (rawLp instanceof FrameLayout.LayoutParams) {
                 FrameLayout.LayoutParams fLp = (FrameLayout.LayoutParams) rawLp;
-                int targetRight = dp(topRightMenuAlways ? 54 : 10);
-                if (fLp.rightMargin != targetRight) {
-                    fLp.rightMargin = targetRight;
+                if (fLp.rightMargin != dp(10)) {
+                    fLp.rightMargin = dp(10);
                     topRightMenuBtn.setLayoutParams(fLp);
                 }
             }
@@ -16498,6 +16494,7 @@ JSONArray tbArr = new JSONArray();
                 });
                 addMinimalTopToggle(parent, "⋮", "Top-right icon: " + (topRightMenuAlways ? "Always" : "Auto-hide"), topRightMenuAlways, v -> {
                     topRightMenuAlways = !topRightMenuAlways;
+                    if (topRightMenuAlways) topRightHiddenByScroll = false;
                     prefs.edit().putBoolean("top_right_menu_always", topRightMenuAlways).apply();
                     syncBottomBarVisibility();
                     dialog.dismiss();
@@ -17291,6 +17288,7 @@ JSONArray tbArr = new JSONArray();
                 });
                 addMinimalSwitchRow(list, "⋮", "Top-right icon Always (else Auto-hide)", topRightMenuAlways, checked -> {
                     topRightMenuAlways = checked;
+                    if (topRightMenuAlways) topRightHiddenByScroll = false;
                     prefs.edit().putBoolean("top_right_menu_always", topRightMenuAlways).apply();
                     syncBottomBarVisibility();
                 });
