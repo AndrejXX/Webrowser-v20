@@ -513,14 +513,36 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean timerTtsReady = false;
     private int textZoomPercent = 100;
     private int gridIconScalePercent = 100;
+    private static final long NAV_BAR_REVEAL_MS = 3000L;
     private boolean bottomBarAutoHidden = false;
+    private boolean systemNavBarAutoHidden = false;
+    private long lastNavBarToggleMs = 0L;
+    private float lastWebTouchY = 0f;
+    private int lastWebTouchDir = 0; // +1 = scrolling page down, -1 = scrolling page up
+    private long lastWebTouchMoveMs = 0L;
     private final Runnable autoHideBarIdleRunnable = () -> {
         if (autoHideBottomBar && !isFullScreenMode && !bottomBarAutoHidden) {
             if (urlInput != null && urlInput.hasFocus()) return;
             if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return;
+            if (urlOverlayPanel != null && urlOverlayPanel.getVisibility() == View.VISIBLE) return;
             BrowserTab cur = getCurrentTab();
             if (cur != null && BUILTIN_HOME_URL.equals(cur.url)) return;
             setBottomBarAutoHidden(true);
+        }
+    };
+    private final Runnable autoHideSystemNavBarRunnable = () -> {
+        if (customVideoView != null) return;
+        if (isFullScreenMode) {
+            hideSystemNavBarOnly();
+            return;
+        }
+        if (autoHideBottomBar) {
+            if (urlInput != null && urlInput.hasFocus()) return;
+            if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return;
+            if (urlOverlayPanel != null && urlOverlayPanel.getVisibility() == View.VISIBLE) return;
+            BrowserTab cur = getCurrentTab();
+            if (cur != null && BUILTIN_HOME_URL.equals(cur.url)) return;
+            hideSystemNavBarOnly();
         }
     };
     private int scrollAccumY = 0;
@@ -1159,7 +1181,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         TimerForegroundService.sAppInForeground = true;
         TimerForegroundService.setUiListener(this);
         pushTimerStateToTabs(TimerForegroundService.buildStateJson(false));
-        if (isFullScreenMode) applyFullScreenState();
+        if (isFullScreenMode) {
+            applyFullScreenState();
+        } else if (autoHideBottomBar && bottomBarAutoHidden) {
+            hideSystemNavBarOnly();
+        }
         BrowserTab t = getCurrentTab();
         if (t != null && t.webView != null) t.webView.onResume();
     }
@@ -1302,6 +1328,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     @Override
     protected void onDestroy() {
         uiHandler.removeCallbacks(downloadProgressPollRunnable);
+        uiHandler.removeCallbacks(autoHideBarIdleRunnable);
+        uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
         if (hideDownloadBannerRunnable != null) uiHandler.removeCallbacks(hideDownloadBannerRunnable);
         if (downloadCompleteReceiver != null) {
             try { unregisterReceiver(downloadCompleteReceiver); } catch (Exception ignored) {}
@@ -3390,19 +3418,29 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     // =========================================================================
     private void toggleFullScreenMode() {
         isFullScreenMode = !isFullScreenMode;
+        uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
+        uiHandler.removeCallbacks(autoHideBarIdleRunnable);
         bottomBarAutoHidden = false;
         tabStripAutoHidden = false;
+        systemNavBarAutoHidden = isFullScreenMode;
         scrollAccumY = 0;
-        lastAutoHideToggleMs = 0L;
+        lastAutoHideToggleMs = System.currentTimeMillis();
+        lastNavBarToggleMs = lastAutoHideToggleMs;
         applyFullScreenState();
         updateBottomBarUi();
+        if (!isFullScreenMode && autoHideBottomBar) {
+            scheduleAutoHideBarIdleTimer();
+            scheduleSystemNavBarAutoHide(NAV_BAR_REVEAL_MS);
+        }
         Toast.makeText(this, isFullScreenMode ? "Full Screen ON" : "Full Screen OFF", Toast.LENGTH_SHORT).show();
     }
 
     private void applyFullScreenState() {
         Window window = getWindow();
         WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(window, window.getDecorView());
+        uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
         if (isFullScreenMode) {
+            systemNavBarAutoHidden = true;
             if (wic != null) {
                 wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                 wic.hide(WindowInsetsCompat.Type.systemBars());
@@ -3410,6 +3448,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             hideAutocomplete();
             closeFindBar();
         } else {
+            systemNavBarAutoHidden = false;
             if (wic != null) {
                 wic.show(WindowInsetsCompat.Type.systemBars());
             }
@@ -3465,17 +3504,77 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
+    private void scheduleSystemNavBarAutoHide(long delayMs) {
+        uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
+        if (delayMs > 0L && (autoHideBottomBar || isFullScreenMode)) {
+            uiHandler.postDelayed(autoHideSystemNavBarRunnable, delayMs);
+        }
+    }
+
+    private void showSystemNavBarBriefly(long durationMs) {
+        if (customVideoView != null) return;
+        try {
+            WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+            if (wic != null) {
+                wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                wic.show(WindowInsetsCompat.Type.navigationBars());
+            }
+        } catch (Exception ignored) {}
+        if (systemNavBarAutoHidden) {
+            systemNavBarAutoHidden = false;
+            lastNavBarToggleMs = System.currentTimeMillis();
+            lastAutoHideToggleMs = lastNavBarToggleMs;
+        }
+        if (durationMs > 0L && (autoHideBottomBar || isFullScreenMode)) {
+            scheduleSystemNavBarAutoHide(durationMs);
+        } else {
+            uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
+        }
+    }
+
+    private void hideSystemNavBarOnly() {
+        if (customVideoView != null) return;
+        if (!isFullScreenMode) {
+            if (!autoHideBottomBar) return;
+            if (urlInput != null && urlInput.hasFocus()) return;
+            if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return;
+            if (urlOverlayPanel != null && urlOverlayPanel.getVisibility() == View.VISIBLE) return;
+            BrowserTab cur = getCurrentTab();
+            if (cur != null && BUILTIN_HOME_URL.equals(cur.url)) return;
+        }
+        uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
+        try {
+            WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+            if (wic != null) {
+                wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                wic.hide(WindowInsetsCompat.Type.navigationBars());
+            }
+        } catch (Exception ignored) {}
+        if (!systemNavBarAutoHidden) {
+            systemNavBarAutoHidden = true;
+            lastNavBarToggleMs = System.currentTimeMillis();
+            lastAutoHideToggleMs = lastNavBarToggleMs;
+        }
+    }
+
     private void scheduleAutoHideBarIdleTimer() {
         uiHandler.removeCallbacks(autoHideBarIdleRunnable);
         if (autoHideBottomBar && !isFullScreenMode && !bottomBarAutoHidden) {
-            uiHandler.postDelayed(autoHideBarIdleRunnable, 3000L);
+            uiHandler.postDelayed(autoHideBarIdleRunnable, NAV_BAR_REVEAL_MS);
         }
     }
 
     private void setBottomBarAutoHidden(boolean hidden) {
         if (bottomBarAutoHidden == hidden) {
             syncBottomBarVisibility();
-            if (!hidden) scheduleAutoHideBarIdleTimer();
+            if (!hidden) {
+                scheduleAutoHideBarIdleTimer();
+                if (autoHideBottomBar && !isFullScreenMode) {
+                    showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
+                }
+            } else if (autoHideBottomBar && !isFullScreenMode) {
+                hideSystemNavBarOnly();
+            }
             return;
         }
         bottomBarAutoHidden = hidden;
@@ -3485,26 +3584,34 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         syncBottomBarVisibility();
         if (hidden) {
             uiHandler.removeCallbacks(autoHideBarIdleRunnable);
+            if (autoHideBottomBar && !isFullScreenMode) {
+                hideSystemNavBarOnly();
+            }
         } else {
             scheduleAutoHideBarIdleTimer();
+            if (autoHideBottomBar && !isFullScreenMode) {
+                showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
+            }
         }
     }
 
     private void handleWebViewScroll(BrowserTab tab, int scrollY, int dy) {
-        boolean wantAutoHide = autoHideBottomBar || tabStripAutoHide;
-        if (!wantAutoHide || isFullScreenMode) return;
         if (tab != getCurrentTab()) return;
         if (urlInput != null && urlInput.hasFocus()) return;
         if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return;
         if (BUILTIN_HOME_URL.equals(tab.url)) {
-            if (bottomBarAutoHidden || tabStripAutoHidden) {
+            if (bottomBarAutoHidden || tabStripAutoHidden || systemNavBarAutoHidden) {
                 tabStripAutoHidden = false;
                 setBottomBarAutoHidden(false);
+                if (!isFullScreenMode) showSystemNavBarBriefly(0L);
             }
             return;
         }
+
         long now = System.currentTimeMillis();
-        if (now - lastAutoHideToggleMs < 140L) return;
+        // Guard against layout-resize scroll spikes caused by hiding/showing bottomBar or system navigationBars
+        long lastToggle = Math.max(lastAutoHideToggleMs, lastNavBarToggleMs);
+        if (now - lastToggle < 360L) return;
 
         // Clear any stray input focus when scrolling down so bottom bar is not held open
         if (dy > 4 && urlInput != null && urlInput.isFocused() && !urlInput.hasWindowFocus()) {
@@ -3516,21 +3623,43 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
         scrollAccumY += dy;
 
-        boolean barHidden = !autoHideBottomBar || bottomBarAutoHidden;
+        boolean recentTouch = (now - lastWebTouchMoveMs) < 350L;
+
+        // 1. Scrolling UP -> always briefly reveal system navigation bar for 3s (and restore bottom bar / tab strip)
+        boolean scrolledUp = (scrollAccumY < -dp(14)) || (dy < -dp(6) && scrollY <= dp(8));
+        if (scrolledUp && (!recentTouch || lastWebTouchDir != 1)) {
+            scrollAccumY = 0;
+            showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
+            if (!isFullScreenMode) {
+                if (tabStripAutoHidden) tabStripAutoHidden = false;
+                if (bottomBarAutoHidden) {
+                    setBottomBarAutoHidden(false);
+                } else {
+                    syncTabStripVisibility();
+                    if (autoHideBottomBar) scheduleAutoHideBarIdleTimer();
+                }
+            }
+            return;
+        }
+
+        // 2. Scrolling DOWN -> hide bottom bar, tab strip & system navigation bar cleanly in sync
+        boolean wantAutoHide = autoHideBottomBar || tabStripAutoHide;
+        if (!wantAutoHide || isFullScreenMode) return;
+
+        boolean barHidden = !autoHideBottomBar || (bottomBarAutoHidden && systemNavBarAutoHidden);
         boolean stripHidden = !tabStripAutoHide || tabStripAutoHidden;
         boolean allWantedHidden = barHidden && stripHidden;
 
-        if (!allWantedHidden && scrollAccumY > dp(24) && scrollY > dp(24)) {
-            if (autoHideBottomBar && !bottomBarAutoHidden) setBottomBarAutoHidden(true);
+        if (!allWantedHidden && scrollAccumY > dp(24) && scrollY > dp(24) && (!recentTouch || lastWebTouchDir != -1)) {
+            if (autoHideBottomBar) {
+                if (!bottomBarAutoHidden) {
+                    setBottomBarAutoHidden(true);
+                } else if (!systemNavBarAutoHidden) {
+                    hideSystemNavBarOnly();
+                }
+            }
             if (tabStripAutoHide && !tabStripAutoHidden) {
                 tabStripAutoHidden = true;
-                syncTabStripVisibility();
-            }
-        } else if ((bottomBarAutoHidden || tabStripAutoHidden) && (scrollAccumY < -dp(16) || scrollY <= dp(6))) {
-            if (tabStripAutoHidden) tabStripAutoHidden = false;
-            if (bottomBarAutoHidden) {
-                setBottomBarAutoHidden(false);
-            } else {
                 syncTabStripVisibility();
             }
         }
@@ -3538,17 +3667,34 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (ev != null && autoHideBottomBar && !isFullScreenMode && !bottomBarAutoHidden
-                && bottomBar != null && bottomBar.getVisibility() == View.VISIBLE) {
+        if (ev != null) {
             int act = ev.getActionMasked();
-            if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
+            float rawX = ev.getRawX();
+            float rawY = ev.getRawY();
+
+            // Track actual finger drag direction to prevent layout-resize scroll clamping from fighting auto-hide
+            if (act == MotionEvent.ACTION_DOWN) {
+                lastWebTouchY = rawY;
+                lastWebTouchDir = 0;
+            } else if (act == MotionEvent.ACTION_MOVE) {
+                float deltaTouchY = rawY - lastWebTouchY;
+                if (Math.abs(deltaTouchY) > dp(4)) {
+                    // Finger moving up (deltaTouchY < 0) scrolls page DOWN (+1); finger moving down scrolls page UP (-1)
+                    lastWebTouchDir = (deltaTouchY < 0f) ? 1 : -1;
+                    lastWebTouchY = rawY;
+                    lastWebTouchMoveMs = System.currentTimeMillis();
+                }
+            }
+
+            if (autoHideBottomBar && !isFullScreenMode && !bottomBarAutoHidden
+                    && bottomBar != null && bottomBar.getVisibility() == View.VISIBLE
+                    && (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE)) {
                 int[] loc = new int[2];
                 bottomBar.getLocationOnScreen(loc);
-                float rawX = ev.getRawX();
-                float rawY = ev.getRawY();
                 if (rawX >= loc[0] && rawX <= loc[0] + bottomBar.getWidth()
                         && rawY >= loc[1] && rawY <= loc[1] + bottomBar.getHeight()) {
                     scheduleAutoHideBarIdleTimer();
+                    scheduleSystemNavBarAutoHide(NAV_BAR_REVEAL_MS);
                 }
             }
         }
@@ -16098,10 +16244,13 @@ JSONArray tbArr = new JSONArray();
                     prefs.edit().putBoolean("auto_hide_bottom_bar", autoHideBottomBar).apply();
                     if (!autoHideBottomBar) {
                         uiHandler.removeCallbacks(autoHideBarIdleRunnable);
+                        uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
                         setBottomBarAutoHidden(false);
+                        if (!isFullScreenMode) showSystemNavBarBriefly(0L);
                     } else {
                         syncBottomBarVisibility();
                         scheduleAutoHideBarIdleTimer();
+                        scheduleSystemNavBarAutoHide(NAV_BAR_REVEAL_MS);
                     }
                     dialog.dismiss();
                     Toast.makeText(this, autoHideBottomBar ? "Auto-hide bottom bar ON" : "Auto-hide bottom bar OFF", Toast.LENGTH_SHORT).show();
@@ -16875,10 +17024,13 @@ JSONArray tbArr = new JSONArray();
                     prefs.edit().putBoolean("auto_hide_bottom_bar", checked).apply();
                     if (!checked) {
                         uiHandler.removeCallbacks(autoHideBarIdleRunnable);
+                        uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
                         setBottomBarAutoHidden(false);
+                        if (!isFullScreenMode) showSystemNavBarBriefly(0L);
                     } else {
                         syncBottomBarVisibility();
                         scheduleAutoHideBarIdleTimer();
+                        scheduleSystemNavBarAutoHide(NAV_BAR_REVEAL_MS);
                     }
                     Toast.makeText(this, checked ? "Auto-hide bottom bar ON" : "Auto-hide bottom bar OFF", Toast.LENGTH_SHORT).show();
                 });
