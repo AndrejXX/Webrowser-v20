@@ -5688,13 +5688,34 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             tv.setSingleLine(true);
             chip.addView(tv);
 
-            if (!t.pinned && tabs.size() > 1) {
+            if (!t.pinned) {
                 TextView xBtn = new TextView(this);
                 xBtn.setText("×");
                 xBtn.setTextColor(isAct ? cText() : cMuted());
                 xBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
                 xBtn.setPadding(dp(5), 0, dp(2), 0);
-                xBtn.setOnClickListener(v -> closeTab(idx));
+                xBtn.setOnClickListener(v -> {
+                    int curTabPos = tabs.indexOf(t);
+                    if (curTabPos < 0) return;
+                    if (tabs.size() > 1) {
+                        closeTab(curTabPos);
+                    } else {
+                        if (t.incognito) {
+                            t.title = "Incognito";
+                            t.url = BUILTIN_HOME_URL;
+                        } else {
+                            t.title = "Home";
+                            t.url = getEffectiveHomeUrl();
+                        }
+                        if (t.webView != null) {
+                            applyPerSiteSettingsBeforeLoad(t, extractHost(t.url));
+                            t.webView.loadUrl(t.url);
+                        }
+                        refreshTabStripUi();
+                        updateBottomBarUi();
+                        saveSessionState();
+                    }
+                });
                 chip.addView(xBtn);
             }
 
