@@ -163,7 +163,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "s.id='__hud_pre_dark';" +
             "s.textContent='html{background-color:'+bg+'!important;color-scheme:dark!important;}body{background-color:'+bg+'!important;opacity:0!important;visibility:hidden!important;}';" +
             "(document.head||document.documentElement).appendChild(s);" +
-            "setTimeout(function(){try{if(window.__hudRevealDark){window.__hudRevealDark();}else{var e=document.getElementById('__hud_pre_dark');if(e)e.remove();}}catch(ex){}},1500);" +
+            "setTimeout(function(){try{if(window.__hudRevealDark){window.__hudRevealDark();}else{var e=document.getElementById('__hud_pre_dark');if(e)e.remove();}}catch(ex){}},650);" +
             "}" +
             "}catch(e){}" +
             "})();";
@@ -4532,7 +4532,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     if (prevItem != null) prevUrl = prevItem.getUrl();
                 }
             } catch (Exception ignored) {}
-            showPageDarkCover(!TextUtils.isEmpty(prevUrl) ? prevUrl : getEffectiveHomeUrl());
+            showPageDarkCover(!TextUtils.isEmpty(prevUrl) ? prevUrl : getEffectiveHomeUrl(), 550L);
             t.webView.goBack();
         } else if (t != null && !TextUtils.isEmpty(t.openerTabId) && tabs.size() > 1) {
             closeTab(currentTabIndex);
@@ -5080,7 +5080,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         long maxWaitMs = customMaxWaitMs > 0L
                 ? customMaxWaitMs
-                : ((TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 2800L : 1500L);
+                : ((TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 1250L : 850L);
         hideCoverRunnable = () -> {
             if (pageCoverView != null) pageCoverView.setVisibility(View.GONE);
             hideCoverRunnable = null;
@@ -5923,9 +5923,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     if (!isSiteJsEnabled(host)) {
                         if (tab == getCurrentTab()) {
                             if (pageCoverView != null && pageCoverView.getVisibility() == View.VISIBLE) {
-                                extendPageDarkCover(1200L);
+                                extendPageDarkCover(650L);
                             } else {
-                                showPageDarkCover(safeUrl, 1200L);
+                                showPageDarkCover(safeUrl, 650L);
                             }
                         }
                         if (!tab.pickerTempJsEnabled) {
@@ -5938,9 +5938,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     } else {
                         if (tab == getCurrentTab()) {
                             if (pageCoverView != null && pageCoverView.getVisibility() == View.VISIBLE) {
-                                extendPageDarkCover(1400L);
+                                extendPageDarkCover(700L);
                             } else {
-                                showPageDarkCover(safeUrl, 1400L);
+                                showPageDarkCover(safeUrl, 700L);
                             }
                         }
                         tab.hudInjectedForLoad = true;
