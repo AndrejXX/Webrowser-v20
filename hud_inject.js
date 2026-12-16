@@ -1860,8 +1860,14 @@
       'main:not([data-hud-obg]):not([data-hud-cbg]), section:not([data-hud-obg]):not([data-hud-cbg]), ' +
       'article:not([data-hud-obg]):not([data-hud-cbg]), aside:not([data-hud-obg]):not([data-hud-cbg]), ' +
       'footer:not([data-hud-obg]):not([data-hud-cbg]), nav:not([data-hud-obg]):not([data-hud-cbg]), ' +
-      'header:not([data-hud-obg]):not([data-hud-cbg]), ' +
+      'header:not([data-hud-obg]):not([data-hud-cbg]), form:not([data-hud-obg]):not([data-hud-cbg]), ' +
+      'fieldset:not([data-hud-obg]):not([data-hud-cbg]), ' +
+      'table:not([data-hud-obg]):not([data-hud-cbg]), tbody:not([data-hud-obg]):not([data-hud-cbg]), ' +
+      'thead:not([data-hud-obg]):not([data-hud-cbg]), tfoot:not([data-hud-obg]):not([data-hud-cbg]), ' +
+      'tr:not([data-hud-obg]):not([data-hud-cbg]), td:not([data-hud-obg]):not([data-hud-cbg]), ' +
+      'th:not([data-hud-obg]):not([data-hud-cbg]), ' +
       '[class*="card" i]:not([data-hud-obg]):not([data-hud-cbg]):not(img):not(picture), ' +
+      '[class*="hero" i]:not([data-hud-obg]):not([data-hud-cbg]):not(img):not(picture), ' +
       '[class*="article" i]:not([data-hud-obg]):not([data-hud-cbg]):not(img):not(picture), ' +
       '[class*="box" i]:not([data-hud-obg]):not([data-hud-cbg]):not(img):not(picture), ' +
       '[class*="content" i]:not([data-hud-obg]):not([data-hud-cbg]):not(img):not(picture), ' +
@@ -1888,7 +1894,7 @@
       st.textContent = getBaseDarkCss();
       (doc.head || doc.documentElement).appendChild(st);
     }
-    if (doc === document && (doc.readyState === 'loading' || hasPendingStylesheets())) {
+    if (doc === document && (doc.readyState !== 'complete' || hasPendingStylesheets())) {
       ensureEarlyTextStyle(doc);
     }
   }
@@ -2075,13 +2081,13 @@
       pushElementChildren(el, isColored, darkQueue);
 
       if ((darkQueueIdx & 31) === 0 && (performance.now() - t0) >= budgetMs) {
-        if (wasEtEnabled && (document.readyState === 'loading' || hasPendingStylesheets())) et.disabled = false;
+        if (wasEtEnabled && (document.readyState !== 'complete' || hasPendingStylesheets())) et.disabled = false;
         darkQueueRaf = requestAnimationFrame(processDarkQueue);
         return;
       }
     }
     if (et) {
-      if (document.readyState === 'loading' || hasPendingStylesheets()) et.disabled = false;
+      if (document.readyState !== 'complete' || hasPendingStylesheets()) et.disabled = false;
       else et.remove();
     }
     darkQueue = [];
@@ -2089,21 +2095,21 @@
   }
 
   function darkenViewportFirst(maxMs) {
-    if (!hudDarkApplied || !document.body) return;
+    if (!hudDarkApplied || !document.body) return true;
     const gen = currentDarkGen;
     const vh = (window.innerHeight || 820) + 320;
     const t0 = performance.now();
-    const budget = maxMs || 65;
+    const budget = maxMs || 95;
 
     // Disable temporary early-dark fallback CSS synchronously while measuring true original colors
     const et = document.getElementById('__hud_early_text');
-    let keepEtAfter = (document.readyState === 'loading' || hasPendingStylesheets());
+    let keepEtAfter = (document.readyState !== 'complete' || hasPendingStylesheets());
     if (et) {
       et.disabled = true;
     }
 
-    // PHASE 1: Partition visible viewport containers vs offscreen/hidden subtrees so hidden mega-menus
-    // and below-the-fold sections NEVER starve the visible hero/above-the-fold content!
+    // PHASE 1: Recursively partition tall wrappers (including TABLE -> TBODY -> TR and deep SPA shells)
+    // into viewport-visible vs offscreen/hidden subtrees so visible top cards & tables ALWAYS darken first!
     const vpQueue = [];
     darkenNode(document.body, false);
     darkGenMap.set(document.body, gen);
@@ -2129,9 +2135,10 @@
           darkQueue.push([el, false]);
           return;
         }
-        // If this is a tall page wrapper (e.g. .page / main) containing both viewport and offscreen sections,
-        // darken the wrapper itself and recursively partition its children!
-        if (depth < 4 && r.height > vh * 1.4 && el.children && el.children.length > 1) {
+        // Descend through tall wrappers (including single-child TABLE -> TBODY or #root -> .page)
+        const kids = el.children;
+        const isContainerWrapper = kids && kids.length >= 1 && (r.height > vh * 1.1 || el.tagName === 'TABLE' || el.tagName === 'TBODY');
+        if (depth < 9 && isContainerWrapper) {
           let isCol = false;
           if (darkGenMap.get(el) !== gen) {
             isCol = darkenNode(el, false);
@@ -2143,7 +2150,6 @@
             vpQueue.push([el, true]);
             return;
           }
-          const kids = el.children;
           for (let k = 0; k < kids.length; k++) {
             partitionForViewport(kids[k], depth + 1);
           }
@@ -2158,7 +2164,7 @@
       partitionForViewport(bodyChildren[i], 0);
     }
 
-    // PHASE 2 (DARKEN VISIBLE VIEWPORT): Zero getBoundingClientRect() calls -> fast single-frame paint
+    // PHASE 2 (DARKEN VISIBLE VIEWPORT): Fast single-frame paint of every visible node
     let qi = 0;
     let vpSpilled = false;
     while (qi < vpQueue.length) {
@@ -2200,6 +2206,7 @@
     if (darkQueue.length > darkQueueIdx && !darkQueueRaf) {
       darkQueueRaf = requestAnimationFrame(processDarkQueue);
     }
+    return !vpSpilled;
   }
 
   let hudScrollPauseUntil = 0;
@@ -2310,34 +2317,48 @@
   let fullRescanTimer = null;
   let styleRescanCount = 0;
   let darkReadyNotified = false;
+  const darkInitTimestamp = performance.now();
   const hookedStylesheets = new WeakSet();
 
   function hookStylesheetLink(linkEl) {
     if (!linkEl || linkEl.tagName !== 'LINK' || hookedStylesheets.has(linkEl)) return;
     const rel = (linkEl.rel || '').toLowerCase();
-    if (rel !== 'stylesheet' && !(rel === 'preload' && (linkEl.as || '').toLowerCase() === 'style')) return;
+    const asAttr = (linkEl.getAttribute('as') || '').toLowerCase();
+    if (rel !== 'stylesheet' && !(rel === 'preload' && asAttr === 'style')) return;
     hookedStylesheets.add(linkEl);
     const onCssDone = function() {
       if (!hudDarkDesired || isInternal) return;
-      if (hudDarkApplied && document.body) {
-        bumpDarkGenAndRescan(60, document.readyState !== 'loading' && !hasPendingStylesheets());
-      } else if (document.body) {
-        window.__hudRefreshDark();
-      }
+      const doRescan = function() {
+        if (!hudDarkDesired || isInternal || !document.body) return;
+        if (hudDarkApplied) {
+          bumpDarkGenAndRescan(110, document.readyState !== 'loading' && !hasPendingStylesheets());
+        } else {
+          window.__hudRefreshDark();
+        }
+      };
+      doRescan();
+      setTimeout(doRescan, 0);
     };
     linkEl.addEventListener('load', onCssDone, { once: true });
     linkEl.addEventListener('error', onCssDone, { once: true });
   }
 
   function hasPendingStylesheets() {
+    if ((performance.now() - darkInitTimestamp) > 1150) return false;
     try {
-      const links = document.querySelectorAll('link[rel="stylesheet"]');
+      const links = document.querySelectorAll('link[rel="stylesheet"], link[rel="preload"][as="style"]');
       let pending = false;
       for (let i = 0; i < links.length; i++) {
         const lk = links[i];
         if (!lk || !lk.href || lk.disabled) continue;
         hookStylesheetLink(lk);
-        if (!lk.sheet) {
+        const rel = (lk.rel || '').toLowerCase();
+        const media = (lk.getAttribute('media') || '').toLowerCase().trim();
+        if (rel === 'preload') {
+          pending = true;
+        } else if (media === 'print' && lk.hasAttribute('onload')) {
+          pending = true;
+        } else if (!lk.sheet) {
           pending = true;
         }
       }
@@ -2352,16 +2373,19 @@
     if (pre) pre.remove();
   }
 
-  function notifyNativeDarkReady() {
-    if (isSubFrame || darkReadyNotified) return;
+  function notifyNativeDarkReady(forceNotify) {
+    if (isSubFrame) return;
+    if (darkReadyNotified && !forceNotify) return;
     darkReadyNotified = true;
-    // Wait 1 frame so Chromium composites the darkened pixels before native cover hides
+    // Wait 2 rAFs so Chromium rasterizes & swaps the darkened GPU frame before native pageCoverView hides!
     requestAnimationFrame(function() {
-      try {
-        if (window.HudBridge && typeof window.HudBridge.onDarkReady === 'function') {
-          window.HudBridge.onDarkReady();
-        }
-      } catch (e) {}
+      requestAnimationFrame(function() {
+        try {
+          if (window.HudBridge && typeof window.HudBridge.onDarkReady === 'function') {
+            window.HudBridge.onDarkReady();
+          }
+        } catch (e) {}
+      });
     });
   }
 
@@ -2370,24 +2394,32 @@
     currentDarkGen++;
     cancelDarkQueue();
     ensureBaseDarkStyleInDoc(document);
-    darkenViewportFirst(viewportBudgetMs || 16);
+    const vpDone = darkenViewportFirst(viewportBudgetMs || (allowReveal ? 120 : 45));
     startDarkObserver();
-    if (allowReveal) {
+    if (allowReveal && vpDone) {
       removePreDarkShield();
-      notifyNativeDarkReady();
+      notifyNativeDarkReady(false);
     }
   }
 
-  function scheduleStyleRescan() {
+  function scheduleStyleRescan(immediate) {
     if (!hudDarkDesired || isInternal) return;
-    if (styleRescanCount >= 20 || fullRescanTimer) return;
+    if (styleRescanCount >= 35) return;
+    if (immediate && hudDarkApplied && document.body) {
+      styleRescanCount++;
+      const domReady = document.readyState !== 'loading';
+      const cssReady = !hasPendingStylesheets();
+      bumpDarkGenAndRescan(95, domReady && cssReady);
+      return;
+    }
+    if (fullRescanTimer) return;
     styleRescanCount++;
     fullRescanTimer = setTimeout(function() {
       fullRescanTimer = null;
       const domReady = document.readyState !== 'loading';
       const cssReady = !hasPendingStylesheets();
       if (hudDarkApplied && document.body) {
-        bumpDarkGenAndRescan(55, domReady && cssReady);
+        bumpDarkGenAndRescan(95, domReady && cssReady);
       } else if (hudDarkDesired && document.body && domReady) {
         window.__hudRefreshDark();
       }
@@ -2406,11 +2438,11 @@
     for (let i = 0; i < batch.length; i++) {
       const node = batch[i];
       if (!node || !node.isConnected) continue;
-      if (node.tagName === 'STYLE' || (node.tagName === 'LINK' && (node.rel || '').toLowerCase() === 'stylesheet')) {
+      if (node.tagName === 'STYLE' || (node.tagName === 'LINK' && ((node.rel || '').toLowerCase() === 'stylesheet' || (node.rel || '').toLowerCase() === 'preload'))) {
         if (node.tagName === 'LINK') {
-          node.addEventListener('load', scheduleStyleRescan, { once: true });
+          hookStylesheetLink(node);
         }
-        scheduleStyleRescan();
+        scheduleStyleRescan(true);
         continue;
       }
       if (node.tagName !== 'IFRAME' && darkGenMap.get(node) === gen) continue;
@@ -2424,8 +2456,16 @@
       darkObserver = new MutationObserver(function(mutations) {
         if (!hudDarkApplied) return;
         const gen = currentDarkGen;
+        let rootClassChanged = false;
         for (let i = 0; i < mutations.length; i++) {
-          const added = mutations[i].addedNodes;
+          const m = mutations[i];
+          if (m.type === 'attributes') {
+            if (m.target === document.body) {
+              rootClassChanged = true;
+            }
+            continue;
+          }
+          const added = m.addedNodes;
           for (let j = 0; j < added.length; j++) {
             const n = added[j];
             if (n.nodeType === 1 && !SKIP_TAGS.has(n.tagName) && (n.tagName === 'IFRAME' || darkGenMap.get(n) !== gen)) {
@@ -2433,38 +2473,55 @@
             }
           }
         }
+        if (rootClassChanged) {
+          scheduleStyleRescan(false);
+        }
         if (darkPendingNodes.size > 0 && !darkRafScheduled) {
           darkRafScheduled = true;
           requestAnimationFrame(flushDarkPending);
         }
       });
-      darkObserver.observe(document.body, { childList: true, subtree: true });
+      darkObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     }
-    if (document.head) {
-      try {
-        const existingLinks = document.head.querySelectorAll('link[rel="stylesheet"]');
-        for (let li = 0; li < existingLinks.length; li++) {
-          hookStylesheetLink(existingLinks[li]);
-        }
-      } catch (e) {}
-    }
-    if (!headObserver && document.head) {
+    try {
+      const existingLinks = document.querySelectorAll('link[rel="stylesheet"], link[rel="preload"][as="style"]');
+      for (let li = 0; li < existingLinks.length; li++) {
+        hookStylesheetLink(existingLinks[li]);
+      }
+    } catch (e) {}
+    if (!headObserver && document.documentElement) {
       headObserver = new MutationObserver(function(mutations) {
-        if (!hudDarkDesired || styleRescanCount >= 20) return;
+        if (!hudDarkDesired || styleRescanCount >= 35) return;
+        let triggerNow = false;
         for (let i = 0; i < mutations.length; i++) {
-          const added = mutations[i].addedNodes;
+          const m = mutations[i];
+          if (m.type === 'attributes') {
+            const t = m.target;
+            if (t && !isHudOwnEl(t) && (t.tagName === 'LINK' || t.tagName === 'STYLE' || t === document.documentElement)) {
+              if (t.tagName === 'LINK') hookStylesheetLink(t);
+              triggerNow = true;
+            }
+            continue;
+          }
+          const added = m.addedNodes;
           for (let j = 0; j < added.length; j++) {
             const n = added[j];
             if (n.nodeType === 1 && !isHudOwnEl(n) && (n.tagName === 'STYLE' || n.tagName === 'LINK')) {
-              if (n.tagName === 'LINK') {
-                hookStylesheetLink(n);
-              }
-              scheduleStyleRescan();
+              if (n.tagName === 'LINK') hookStylesheetLink(n);
+              triggerNow = true;
             }
           }
         }
+        if (triggerNow) {
+          scheduleStyleRescan(true);
+        }
       });
-      headObserver.observe(document.head, { childList: true });
+      headObserver.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['rel', 'media', 'disabled', 'href', 'class']
+      });
     }
   }
 
@@ -2566,16 +2623,17 @@
     hudDarkApplied = true;
     currentDarkGen++;
 
+    startDarkObserver();
     const cssReady = !hasPendingStylesheets();
     if (domReady && cssReady && document.body && document.body.children.length > 0) {
-      darkenViewportFirst(65);
-      removePreDarkShield();
-      startDarkObserver();
-      notifyNativeDarkReady();
+      const vpDone = darkenViewportFirst(120);
+      if (vpDone) {
+        removePreDarkShield();
+        notifyNativeDarkReady(false);
+      }
     } else if (document.body) {
       // Still loading HTML or external stylesheets: darken visible nodes silently while keeping shield up!
-      darkenViewportFirst(30);
-      startDarkObserver();
+      darkenViewportFirst(40);
     }
     return 'darkened';
   };
@@ -2590,14 +2648,43 @@
     if (domReady && cssReady && hudDarkSmart && !hudDarkApplied && isPageAlreadyDark()) {
       removePreDarkShield();
       removeEarlyTextStyle(document);
-      notifyNativeDarkReady();
+      notifyNativeDarkReady(false);
       return;
     }
     if (hudDarkApplied) {
-      bumpDarkGenAndRescan(domReady ? 65 : 28, domReady && cssReady && document.body.children.length > 0);
+      bumpDarkGenAndRescan(domReady ? 120 : 40, domReady && cssReady && document.body.children.length > 0);
     } else {
       window.__hudSetForceDark(true, hudDarkSmart);
     }
+  };
+
+  window.__hudFinishDarkAndReveal = function() {
+    if (!isInternal && activeHudDarkRules.length > 0) {
+      applyDarkRules(activeHudDarkRules);
+    }
+    if (!hudDarkDesired || isInternal || !document.body) {
+      removePreDarkShield();
+      removeEarlyTextStyle(document);
+      notifyNativeDarkReady(true);
+      return;
+    }
+    if (hudDarkSmart && !hudDarkApplied && isPageAlreadyDark()) {
+      removePreDarkShield();
+      removeEarlyTextStyle(document);
+      notifyNativeDarkReady(true);
+      return;
+    }
+    if (!hudDarkApplied) {
+      ensureBaseDarkStyleInDoc(document);
+      hudDarkApplied = true;
+    }
+    currentDarkGen++;
+    cancelDarkQueue();
+    ensureBaseDarkStyleInDoc(document);
+    darkenViewportFirst(160);
+    startDarkObserver();
+    removePreDarkShield();
+    notifyNativeDarkReady(true);
   };
 
   // Failsafe called by DOC_START_DARK_JS timer if a slow streaming page hasn't finished CSS yet
@@ -2606,18 +2693,24 @@
       if (hudDarkSmart && !hudDarkApplied && isPageAlreadyDark()) {
         removePreDarkShield();
         removeEarlyTextStyle(document);
-        notifyNativeDarkReady();
+        notifyNativeDarkReady(true);
         return;
       }
       if (!hudDarkApplied) {
         ensureBaseDarkStyleInDoc(document);
         hudDarkApplied = true;
       }
-      bumpDarkGenAndRescan(65, true);
+      currentDarkGen++;
+      cancelDarkQueue();
+      ensureBaseDarkStyleInDoc(document);
+      darkenViewportFirst(140);
+      startDarkObserver();
+      removePreDarkShield();
+      notifyNativeDarkReady(true);
     } else {
       removePreDarkShield();
       removeEarlyTextStyle(document);
-      notifyNativeDarkReady();
+      notifyNativeDarkReady(true);
     }
   };
 
@@ -3017,17 +3110,20 @@
     }
     window.addEventListener('load', function() {
       if (hudBlockEmbeds && document.body) sweepBlockedEmbeds(document.body);
-      window.__hudRefreshDark();
+      window.__hudFinishDarkAndReveal();
+      setTimeout(function() {
+        if (hudDarkApplied && document.body) bumpDarkGenAndRescan(60, true);
+      }, 50);
       setTimeout(function() {
         if (hudBlockEmbeds && document.body) sweepBlockedEmbeds(document.body);
-        if (hudDarkApplied && document.body) bumpDarkGenAndRescan(16, true);
-      }, 650);
+        if (hudDarkApplied && document.body) bumpDarkGenAndRescan(55, true);
+      }, 180);
       setTimeout(function() {
-        if (hudDarkApplied && document.body) bumpDarkGenAndRescan(18, true);
-      }, 1800);
+        if (hudDarkApplied && document.body) bumpDarkGenAndRescan(45, true);
+      }, 500);
       setTimeout(function() {
-        if (hudDarkApplied && document.body) bumpDarkGenAndRescan(18, true);
-      }, 4200);
+        if (hudDarkApplied && document.body) bumpDarkGenAndRescan(35, true);
+      }, 1500);
     }, { once: true });
   } else {
     removePreDarkShield();

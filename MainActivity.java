@@ -163,7 +163,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "s.id='__hud_pre_dark';" +
             "s.textContent='html{background-color:'+bg+'!important;color-scheme:dark!important;}body{background-color:'+bg+'!important;opacity:0!important;visibility:hidden!important;}';" +
             "(document.head||document.documentElement).appendChild(s);" +
-            "setTimeout(function(){try{if(window.__hudRevealDark){window.__hudRevealDark();}else{var e=document.getElementById('__hud_pre_dark');if(e)e.remove();}}catch(ex){}},900);" +
+            "setTimeout(function(){try{if(window.__hudRevealDark){window.__hudRevealDark();}else{var e=document.getElementById('__hud_pre_dark');if(e)e.remove();}}catch(ex){}},1500);" +
             "}" +
             "}catch(e){}" +
             "})();";
@@ -5080,7 +5080,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         long maxWaitMs = customMaxWaitMs > 0L
                 ? customMaxWaitMs
-                : ((TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 1150L : 320L);
+                : ((TextUtils.isEmpty(host) || isSiteJsEnabled(host)) ? 2800L : 360L);
         hideCoverRunnable = () -> {
             if (pageCoverView != null) pageCoverView.setVisibility(View.GONE);
             hideCoverRunnable = null;
@@ -5928,9 +5928,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     } else {
                         if (tab == getCurrentTab()) {
                             if (pageCoverView != null && pageCoverView.getVisibility() == View.VISIBLE) {
-                                extendPageDarkCover(650L);
+                                extendPageDarkCover(1400L);
                             } else {
-                                showPageDarkCover(safeUrl, 650L);
+                                showPageDarkCover(safeUrl, 1400L);
                             }
                         }
                         tab.hudInjectedForLoad = true;
@@ -5989,11 +5989,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                             hidePageDarkCover(30L);
                         }
                     } else if (isSiteJsEnabled(finHost)) {
-                        view.evaluateJavascript("if(window.__hudRefreshDark){window.__hudRefreshDark();}", val -> {
-                            if (tab == getCurrentTab()) {
-                                hidePageDarkCover(16L);
-                            }
-                        });
+                        if (tab == getCurrentTab() && pageCoverView != null && pageCoverView.getVisibility() == View.VISIBLE) {
+                            extendPageDarkCover(420L);
+                        }
+                        view.evaluateJavascript(
+                                "if(window.__hudFinishDarkAndReveal){window.__hudFinishDarkAndReveal();}else if(window.__hudRefreshDark){window.__hudRefreshDark();}",
+                                null
+                        );
                     } else {
                         if (tab == getCurrentTab()) {
                             hidePageDarkCover(0L);
@@ -17586,7 +17588,7 @@ JSONArray tbArr = new JSONArray();
         public void onDarkReady() {
             runOnUiThread(() -> {
                 if (tab == getCurrentTab()) {
-                    hidePageDarkCover(20L);
+                    hidePageDarkCover(0L);
                 }
             });
         }
