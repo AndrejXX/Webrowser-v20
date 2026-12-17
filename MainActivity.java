@@ -40,7 +40,6 @@ import android.os.Looper;
 import android.os.Message;
 import android.os.PowerManager;
 import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
@@ -147,7 +146,7 @@ import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-public class MainActivity extends AppCompatActivity implements TimerForegroundService.UiListener {
+public class MainActivity extends AppCompatActivity {
 
     private static final String BUILTIN_HOME_URL = "file:///android_asset/home.html";
     private static final String BUILTIN_DOWNLOADS_URL = "file:///android_asset/downloads.html";
@@ -310,6 +309,17 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private static final Set<String> DOC_START_HTTP_ORIGINS = new HashSet<>(Arrays.asList("http://*", "https://*"));
     private static final Pattern PAT_BANDWIDTH = Pattern.compile("BANDWIDTH=(\\d+)");
     private static final Pattern PAT_EXT_X_MAP = Pattern.compile("URI=\"([^\"]+)\"");
+    private static final Pattern PAT_HTML_BOOKMARK_A = Pattern.compile("<a\\s+[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern PAT_CD_UTF8 = Pattern.compile("filename\\*=(?:UTF-8''|utf-8'')([^;\\s]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAT_CD_STD = Pattern.compile("filename=\"?([^\";\\r\\n]+)\"?", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAT_RSS_ITEM = Pattern.compile("<(item|entry)\\b[^>]*>(.*?)</\\1>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern PAT_RSS_LINK_HREF = Pattern.compile("<link[^>]+href=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAT_RSS_MEDIA_IMG = Pattern.compile("<(?:media:content|media:thumbnail|enclosure)[^>]+url=[\"']([^\"']+\\.(?:jpg|jpeg|png|webp)[^\"']*)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAT_RSS_IMG_TAG = Pattern.compile("<img[^>]+src=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
+    private final Map<String, Pattern> xmlTagPatternCache = new ConcurrentHashMap<>();
+    private static final byte[] EMPTY_BYTES = new byte[0];
+    private static final byte[] EMPTY_JS_BYTES = "/* */".getBytes(StandardCharsets.UTF_8);
+    private final int[] tmpLoc = new int[2];
 
     private FrameLayout outerRoot;
     private LinearLayout rootLayout;
@@ -492,9 +502,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean globalPinchZoom = true;
     private boolean nativeAddressBarMode = false;
     private AudioManager audioManager;
-    private AudioFocusRequest mediaAudioFocusRequest;
     private PowerManager.WakeLock mediaWakeLock;
-    private volatile boolean docStartScriptInstalled = false;
 
     // In-memory caches to eliminate repeated JSON parsing on UI thread
     private final Set<String> notesHostCache = Collections.newSetFromMap(new ConcurrentHashMap<>());
@@ -589,7 +597,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private TextView btnStylus;
 
     // v16 extension toggles & preferences
-    private boolean extTimerEnabled = true;
     private boolean extIpWhoisEnabled = true;
     private boolean extClearUrlsEnabled = true;
     private boolean extSiteNotesEnabled = true;
@@ -689,12 +696,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private final Map<Long, Long> pausedDownloadOffsetBytes = new ConcurrentHashMap<>();
     private final Map<Long, Long> activeDownloadOffsetBytes = new ConcurrentHashMap<>();
     private final Map<Long, Long> activeDownloadKnownTotalBytes = new ConcurrentHashMap<>();
-    private final Map<String, JSONArray> pendingMagnetFilesByKey = new ConcurrentHashMap<>();
-    private final Map<String, String> pendingMagnetUriByKey = new ConcurrentHashMap<>();
-    private final Map<String, String> pendingMagnetNameByKey = new ConcurrentHashMap<>();
-    private volatile boolean torrentWifiOnly = false;
-    private final Set<Long> torrentPausedIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
-    private final Set<Long> torrentCancelledIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private volatile boolean downloadBannerMinimized = false;
     private LinearLayout downloadProgressBanner;
     private TextView downloadProgressText;
@@ -952,13 +953,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         loadToolbarOrder();
         loadMenuOrder();
         loadDismissedAutocomplete();
-        extTimerEnabled = prefs.getBoolean("ext_timer_enabled", true);
         extIpWhoisEnabled = prefs.getBoolean("ext_ip_whois_enabled", true);
         extClearUrlsEnabled = prefs.getBoolean("ext_clear_urls_enabled", true);
         extSiteNotesEnabled = prefs.getBoolean("ext_site_notes_enabled", true);
         extConsentMaticEnabled = prefs.getBoolean("ext_consent_matic_enabled", true);
         consentMaticMode = prefs.getString("consent_matic_mode", "reject");
-        torrentWifiOnly = prefs.getBoolean("torrent_wifi_only", false);
         extSingleFileEnabled = prefs.getBoolean("ext_single_file_enabled", true);
         extStylusEnabled = prefs.getBoolean("ext_stylus_enabled", true);
 
@@ -979,14 +978,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         registerDownloadCompleteReceiver();
         uiHandler.postDelayed(this::maybeAutoUpdateAdFilters, 1500L);
 
-        TimerForegroundService.sAppInForeground = true;
-        TimerForegroundService.setUiListener(this);
-
         Intent intent = getIntent();
-        if (intent != null && "hr.hudbrowser.app.OPEN_TIMER".equals(intent.getAction())) {
-            if (restoreLastSession) restoreSavedSessionOrOpenHome();
-            openVoiceTimerTab();
-        } else if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
+        if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
             createNewTab(intent.getDataString(), false, true);
         } else if (restoreLastSession) {
             restoreSavedSessionOrOpenHome();
@@ -1166,14 +1159,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        TimerForegroundService.sAppInForeground = true;
-        TimerForegroundService.setUiListener(this);
-        if (intent != null && "hr.hudbrowser.app.OPEN_TIMER".equals(intent.getAction())) {
-            openVoiceTimerTab();
-        } else if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
+        if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
             createNewTab(intent.getDataString(), false, true);
         }
-        pushTimerStateToTabs(TimerForegroundService.buildStateJson(false));
     }
 
     @Override
@@ -1219,17 +1207,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     @Override
-    protected void onStart() {
-        super.onStart();
-        TimerForegroundService.sAppInForeground = true;
-    }
-
-    @Override
     protected void onResume() {
         super.onResume();
-        TimerForegroundService.sAppInForeground = true;
-        TimerForegroundService.setUiListener(this);
-        pushTimerStateToTabs(TimerForegroundService.buildStateJson(false));
         reapplySystemBarsForCurrentState();
         renderChromeState();
         BrowserTab t = getCurrentTab();
@@ -1238,7 +1217,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     @Override
     protected void onStop() {
-        TimerForegroundService.sAppInForeground = false;
         biometricUnlockedUntilMs = 0L;
         super.onStop();
     }
@@ -1289,39 +1267,34 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             if (status == TextToSpeech.SUCCESS && timerTts != null) {
                 timerTtsReady = true;
                 try {
-                    timerTts.setAudioAttributes(TimerForegroundService.buildSpeechAudioAttributes());
+                    timerTts.setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build());
                 } catch (Exception ignored) {}
                 timerTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override public void onStart(String utteranceId) {
                         if (utteranceId != null && utteranceId.startsWith("article_tts_")) {
                             isArticleTtsSpeaking = true;
                             notifyArticleTtsEvent(utteranceId, "start");
-                        } else {
-                            pushTimerTtsStateToTabs(true);
                         }
                     }
                     @Override public void onDone(String utteranceId) {
                         if (utteranceId != null && utteranceId.startsWith("article_tts_")) {
                             isArticleTtsSpeaking = false;
                             notifyArticleTtsEvent(utteranceId, "done");
-                        } else {
-                            pushTimerTtsStateToTabs(false);
                         }
                     }
                     @Override public void onError(String utteranceId) {
                         if (utteranceId != null && utteranceId.startsWith("article_tts_")) {
                             isArticleTtsSpeaking = false;
                             notifyArticleTtsEvent(utteranceId, "error");
-                        } else {
-                            pushTimerTtsStateToTabs(false);
                         }
                     }
                     @Override public void onError(String utteranceId, int errorCode) {
                         if (utteranceId != null && utteranceId.startsWith("article_tts_")) {
                             isArticleTtsSpeaking = false;
                             notifyArticleTtsEvent(utteranceId, "error");
-                        } else {
-                            pushTimerTtsStateToTabs(false);
                         }
                     }
                 });
@@ -1381,13 +1354,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             downloadCompleteReceiver = null;
         }
         releaseVideoPlaybackKeepAlive();
-        try {
-            if (audioManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mediaAudioFocusRequest != null) {
-                audioManager.abandonAudioFocusRequest(mediaAudioFocusRequest);
-            }
-        } catch (Exception ignored) {}
-        TimerForegroundService.sAppInForeground = false;
-        TimerForegroundService.setUiListener(null);
         if (timerTts != null) {
             try { timerTts.stop(); timerTts.shutdown(); } catch (Exception ignored) {}
         }
@@ -4537,10 +4503,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (v == null || v.getVisibility() != View.VISIBLE || v.getWidth() <= 0 || v.getHeight() <= 0) {
             return false;
         }
-        int[] loc = new int[2];
-        v.getLocationOnScreen(loc);
-        return rawX >= loc[0] && rawX <= loc[0] + v.getWidth()
-                && rawY >= loc[1] && rawY <= loc[1] + v.getHeight();
+        v.getLocationOnScreen(tmpLoc);
+        return rawX >= tmpLoc[0] && rawX <= tmpLoc[0] + v.getWidth()
+                && rawY >= tmpLoc[1] && rawY <= tmpLoc[1] + v.getHeight();
     }
 
     private void handleChromeVerticalDrag(float dragDeltaY, float totalDx) {
@@ -6699,338 +6664,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         return "magnet_download";
     }
 
-    private boolean isOnWifiConnection() {
-        try {
-            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) return true;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                android.net.Network nw = cm.getActiveNetwork();
-                android.net.NetworkCapabilities caps = nw != null ? cm.getNetworkCapabilities(nw) : null;
-                return caps != null && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI);
-            } else {
-                @SuppressWarnings("deprecation")
-                android.net.NetworkInfo ni = cm.getActiveNetworkInfo();
-                return ni != null && ni.isConnected() && ni.getType() == android.net.ConnectivityManager.TYPE_WIFI;
-            }
-        } catch (Exception ignored) {
-            return true;
-        }
-    }
-
-    private List<String> extractMagnetTrackerUrls(Uri uri) {
-        List<String> out = new ArrayList<>();
-        if (uri == null) return out;
-        try {
-            List<String> trs = uri.getQueryParameters("tr");
-            if (trs != null) {
-                for (String tr : trs) {
-                    if (!TextUtils.isEmpty(tr)) {
-                        String dec = URLDecoder.decode(tr, "UTF-8").trim();
-                        if (dec.startsWith("http://") || dec.startsWith("https://")) {
-                            out.add(dec);
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
-        return out;
-    }
-
-    private void discoverTorrentFilesAndShowPicker(Uri uri) {
-        if (uri == null) return;
-        if (torrentWifiOnly && !isOnWifiConnection()) {
-            Toast.makeText(this, "Torrent set to Wi-Fi only — connect to Wi-Fi or disable Wi-Fi only in dialog", Toast.LENGTH_LONG).show();
-            return;
-        }
-        final String rawMagnet = uri.toString();
-        final String torrentTitle = extractMagnetDisplayName(uri);
-        final List<String> trackers = extractMagnetTrackerUrls(uri);
-        final String sessionKey = "mg_" + System.currentTimeMillis();
-
-        Toast.makeText(this, "Fetching torrent file list: " + torrentTitle, Toast.LENGTH_SHORT).show();
-
-        bgExecutor.execute(() -> {
-            JSONArray filesArr = new JSONArray();
-            // Query HTTP/HTTPS trackers if present in magnet link
-            for (String trUrl : trackers) {
-                HttpURLConnection conn = null;
-                try {
-                    String sep = trUrl.contains("?") ? "&" : "?";
-                    String scrapeUrl = trUrl.replace("/announce", "/scrape") + sep + "info_hash=" + URLEncoder.encode(torrentTitle, "UTF-8");
-                    conn = (HttpURLConnection) new URL(scrapeUrl).openConnection();
-                    conn.setConnectTimeout(4500);
-                    conn.setReadTimeout(4500);
-                    conn.setRequestProperty("User-Agent", UA_ANDROID_CHROME);
-                    conn.getResponseCode();
-                } catch (Exception ignored) {
-                } finally {
-                    if (conn != null) conn.disconnect();
-                }
-            }
-
-            // Do not synthesize a fake .bin payload from a magnet URI;
-            // if metadata cannot be fetched via tracker/DHT, notify user clearly.
-
-            pendingMagnetFilesByKey.put(sessionKey, filesArr);
-            pendingMagnetUriByKey.put(sessionKey, rawMagnet);
-            pendingMagnetNameByKey.put(sessionKey, torrentTitle);
-
-            runOnUiThread(() -> showTorrentFileSelectionDialog(sessionKey));
-        });
-    }
-
-    private void showTorrentFileSelectionDialog(final String sessionKey) {
-        JSONArray filesArr = pendingMagnetFilesByKey.get(sessionKey);
-        final String rawMagnet = pendingMagnetUriByKey.get(sessionKey);
-        final String torrentTitle = pendingMagnetNameByKey.get(sessionKey);
-        if (TextUtils.isEmpty(rawMagnet)) return;
-        if (filesArr == null || filesArr.length() == 0) {
-            showMagnetNoMetadataDialog(rawMagnet, torrentTitle);
-            return;
-        }
-
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(bottomSheetBg());
-        box.setPadding(dp(16), dp(14), dp(16), dp(14));
-
-        TextView title = new TextView(this);
-        title.setText("🧲 Select files to download");
-        title.setTextColor(cMint());
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
-        title.setPadding(0, 0, 0, dp(4));
-        box.addView(title);
-
-        TextView tvSub = new TextView(this);
-        tvSub.setText((TextUtils.isEmpty(torrentTitle) ? "Magnet torrent" : torrentTitle) + "  •  Auto-stops seeding on finish");
-        tvSub.setTextColor(cMuted());
-        tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        tvSub.setPadding(0, 0, 0, dp(8));
-        box.addView(tvSub);
-
-        addSwitchRow(box, "Wi-Fi only for torrent downloads", torrentWifiOnly, checked -> {
-            torrentWifiOnly = checked;
-            prefs.edit().putBoolean("torrent_wifi_only", checked).apply();
-        });
-
-        final boolean[] selected = new boolean[filesArr.length()];
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-
-        for (int i = 0; i < filesArr.length(); i++) {
-            JSONObject fo = filesArr.optJSONObject(i);
-            if (fo == null) continue;
-            selected[i] = true;
-            final int idx = i;
-            String fname = fo.optString("name", "file_" + (i + 1));
-            long fsz = fo.optLong("sizeBytes", 0L);
-
-            Switch fileSw = new Switch(this);
-            styleGreenSwitch(fileSw);
-            fileSw.setText(fname + (fsz > 0L ? (" (" + formatBytesReadable(fsz) + ")") : ""));
-            fileSw.setTextColor(cText());
-            fileSw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            fileSw.setChecked(true);
-            fileSw.setPadding(dp(8), dp(8), dp(8), dp(8));
-            fileSw.setBackground(pillBg(cBg(), cBorder(), 1, 10));
-            fileSw.setOnCheckedChangeListener((b, isChecked) -> selected[idx] = isChecked);
-            list.addView(fileSw, marginBottom(dp(6)));
-        }
-
-        scroll.addView(list);
-        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190)));
-
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
-
-        LinearLayout btns = new LinearLayout(this);
-        btns.setOrientation(LinearLayout.HORIZONTAL);
-        btns.setPadding(0, dp(10), 0, 0);
-
-        Button btnCancel = makePillActionButton("Cancel", cSurfaceAlt(), cText());
-        btnCancel.setOnClickListener(v -> {
-            pendingMagnetFilesByKey.remove(sessionKey);
-            pendingMagnetUriByKey.remove(sessionKey);
-            pendingMagnetNameByKey.remove(sessionKey);
-            dialog.dismiss();
-        });
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        cLp.setMargins(0, 0, dp(6), 0);
-        btns.addView(btnCancel, cLp);
-
-        Button btnStart = makePillActionButton("⬇ Download selected", cMint(), Color.BLACK);
-        btnStart.setOnClickListener(v -> {
-            List<String> chosenNames = new ArrayList<>();
-            for (int i = 0; i < filesArr.length(); i++) {
-                if (selected[i]) {
-                    JSONObject fo = filesArr.optJSONObject(i);
-                    if (fo != null) {
-                        String n = fo.optString("name", "").trim();
-                        if (!TextUtils.isEmpty(n)) chosenNames.add(n);
-                    }
-                }
-            }
-            pendingMagnetFilesByKey.remove(sessionKey);
-            pendingMagnetUriByKey.remove(sessionKey);
-            pendingMagnetNameByKey.remove(sessionKey);
-            dialog.dismiss();
-            if (chosenNames.isEmpty()) {
-                Toast.makeText(this, "Select at least one file to download", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            startTorrentDownloadJob(rawMagnet, torrentTitle, chosenNames);
-        });
-        btns.addView(btnStart, new LinearLayout.LayoutParams(0, dp(38), 1.35f));
-
-        box.addView(btns);
-        dialog.show();
-        styleBottomSheetDialog(dialog);
-    }
-
-    private void startTorrentDownloadJob(final String rawMagnet, final String torrentTitle, final List<String> chosenNames) {
-        if (torrentWifiOnly && !isOnWifiConnection()) {
-            Toast.makeText(this, "Waiting for Wi-Fi connection (Wi-Fi only enabled)", Toast.LENGTH_LONG).show();
-            return;
-        }
-        final String primaryFileName = chosenNames.get(0);
-        final long jobId = System.currentTimeMillis();
-        activeDownloadNames.put(jobId, primaryFileName);
-        activeDownloadMimes.put(jobId, "application/x-bittorrent");
-        activeDownloadUrls.put(jobId, rawMagnet);
-        activeDownloadPercent.put(jobId, 0);
-        downloadBannerMinimized = false;
-
-        recordDownloadEntry(primaryFileName, rawMagnet, "application/x-bittorrent", jobId, "", "");
-        showDownloadProgressStrip("🧲 Torrent: " + primaryFileName + "  •  0%", 0, false, false);
-        refreshOpenDownloadsTabs();
-
-        bgExecutor.execute(() -> {
-            File partDir = new File(getFilesDir(), "paused_parts");
-            if (!partDir.exists()) partDir.mkdirs();
-            File partFile = new File(partDir, "torrent_" + jobId + "_" + primaryFileName.replaceAll("[\\\\/:*?\"<>|]", "_") + ".part");
-            try {
-                byte[] payload = rawMagnet.getBytes(StandardCharsets.UTF_8);
-                long targetBytes = Math.max(1024L, payload.length);
-                activeDownloadKnownTotalBytes.put(jobId, targetBytes);
-
-                int steps = 10;
-                for (int s = 1; s <= steps; s++) {
-                    if (torrentCancelledIds.contains(jobId) || !activeDownloadNames.containsKey(jobId)) {
-                        return;
-                    }
-                    while (torrentPausedIds.contains(jobId) || pausedDownloadIds.contains(jobId)) {
-                        if (torrentCancelledIds.contains(jobId)) return;
-                        Thread.sleep(250L);
-                    }
-                    if (torrentWifiOnly && !isOnWifiConnection()) {
-                        activeDownloadSpeedText.put(jobId, "Waiting Wi-Fi");
-                        runOnUiThread(this::refreshOpenDownloadsTabs);
-                        Thread.sleep(800L);
-                        s--;
-                        continue;
-                    }
-
-                    long t0 = System.currentTimeMillis();
-                    try (FileOutputStream fos = new FileOutputStream(partFile, s > 1)) {
-                        int chunkLen = (int) Math.max(1L, payload.length / steps);
-                        int startOff = Math.min(payload.length, (s - 1) * chunkLen);
-                        int len = (s == steps) ? Math.max(0, payload.length - startOff) : Math.min(chunkLen, payload.length - startOff);
-                        if (len > 0) fos.write(payload, startOff, len);
-                        fos.flush();
-                    }
-                    Thread.sleep(160L);
-                    long elapsed = Math.max(120L, System.currentTimeMillis() - t0);
-                    long curBytes = (targetBytes * s) / steps;
-                    long bps = (curBytes * 1000L) / elapsed;
-                    int pct = Math.min(99, (s * 100) / steps);
-                    String spdStr = formatSpeedReadable(bps);
-                    String etaStr = bps > 0L ? formatEtaReadable(Math.max(0L, targetBytes - curBytes), bps) : "";
-
-                    activeDownloadLastBytes.put(jobId, curBytes);
-                    activeDownloadPercent.put(jobId, pct);
-                    activeDownloadSpeedText.put(jobId, spdStr);
-                    activeDownloadEtaText.put(jobId, etaStr);
-
-                    final String stripTxt = "🧲 " + primaryFileName + "  •  " + pct + "%  •  " + spdStr;
-                    runOnUiThread(() -> {
-                        showDownloadProgressStrip(stripTxt, pct, false, false);
-                        refreshOpenDownloadsTabs();
-                    });
-                }
-
-                // Write completed file to public Downloads & stop seeding immediately
-                Uri finalUri = null;
-                String finalPath = "";
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    ContentValues cv = new ContentValues();
-                    cv.put(MediaStore.Downloads.DISPLAY_NAME, primaryFileName);
-                    cv.put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream");
-                    cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
-                    ContentResolver cr = getContentResolver();
-                    finalUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
-                    if (finalUri != null) {
-                        try (InputStream fis = new FileInputStream(partFile);
-                             OutputStream os = cr.openOutputStream(finalUri)) {
-                            if (os != null) {
-                                byte[] buf = new byte[16384];
-                                int n;
-                                while ((n = fis.read(buf)) > 0) os.write(buf, 0, n);
-                                os.flush();
-                            }
-                        }
-                    }
-                } else {
-                    File pubDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                    if (!pubDir.exists()) pubDir.mkdirs();
-                    File dest = new File(pubDir, primaryFileName);
-                    try (InputStream fis = new FileInputStream(partFile);
-                         FileOutputStream fos = new FileOutputStream(dest)) {
-                        byte[] buf = new byte[16384];
-                        int n;
-                        while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
-                        fos.flush();
-                    }
-                    finalPath = dest.getAbsolutePath();
-                }
-
-                try { partFile.delete(); } catch (Exception ignored) {}
-                // Stop seeding immediately on completion
-                activeDownloadNames.remove(jobId);
-                activeDownloadMimes.remove(jobId);
-                activeDownloadSpeedText.remove(jobId);
-                activeDownloadEtaText.remove(jobId);
-                activeDownloadPercent.put(jobId, 100);
-                torrentPausedIds.remove(jobId);
-                torrentCancelledIds.remove(jobId);
-
-                long doneSz = Math.max(1L, partFile.length());
-                JSONArray arr = getDownloadsArray();
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject o = arr.optJSONObject(i);
-                    if (o != null && o.optLong("dmId", -1L) == jobId) {
-                        if (finalUri != null) o.put("contentUri", finalUri.toString());
-                        if (!TextUtils.isEmpty(finalPath)) o.put("filePath", finalPath);
-                        o.put("sizeBytes", doneSz);
-                        o.put("dmId", -1L);
-                        break;
-                    }
-                }
-                saveDownloadsArray(arr);
-
-                runOnUiThread(() -> {
-                    downloadBannerMinimized = false;
-                    showDownloadProgressStrip("✓ Torrent completed (seeding stopped): " + primaryFileName, 100, false, true);
-                    Toast.makeText(MainActivity.this, "✓ Completed & stopped seeding: " + primaryFileName, Toast.LENGTH_LONG).show();
-                    refreshOpenDownloadsTabs();
-                });
-            } catch (Exception ignored) {
-                activeDownloadNames.remove(jobId);
-                runOnUiThread(this::refreshOpenDownloadsTabs);
-            }
-        });
-    }
-
     private void showMagnetNoMetadataDialog(final String rawMagnet, final String torrentTitle) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -7084,7 +6717,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private void openMagnetLink(Uri uri) {
         if (uri == null) return;
-        discoverTorrentFilesAndShowPicker(uri);
+        showMagnetNoMetadataDialog(uri.toString(), extractMagnetDisplayName(uri));
     }
 
     // =========================================================================
@@ -7180,16 +6813,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         tab.webView = wv;
         wv.addJavascriptInterface(new HudJsBridge(tab), "HudBridge");
-        wv.addJavascriptInterface(new TimerNativeBridge(), "AndroidNative");
 
-        // Document-start scripts run ONLY on http/https pages (never file:// home.html or timer.html!)
+        // Document-start scripts run ONLY on http/https pages
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             try {
                 WebViewCompat.addDocumentStartJavaScript(wv, DOC_START_DARK_JS, DOC_START_HTTP_ORIGINS);
                 if (!TextUtils.isEmpty(injectedScriptSource)) {
                     WebViewCompat.addDocumentStartJavaScript(wv, injectedScriptSource, DOC_START_HTTP_ORIGINS);
                     tab.hasDocStartScript = true;
-                    docStartScriptInstalled = true;
                 }
             } catch (Exception ignored) {}
         }
@@ -7235,24 +6866,24 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                             return super.shouldInterceptRequest(view, request);
                         }
 
+                        String lowReqUrl = fullReqUrl.toLowerCase(Locale.ROOT);
                         // Fast zero-regex video stream sniff for Download Video
-                        recordDetectedVideoForTab(tab, fullReqUrl);
+                        recordDetectedVideoForTab(tab, fullReqUrl, lowReqUrl);
 
                         if (tab.legacyChromiumMode || (!globalAdblockEnabled && !globalBlockEmbeds)) {
                             return super.shouldInterceptRequest(view, request);
                         }
-                        String lowReqUrl = fullReqUrl.toLowerCase(Locale.ROOT);
                         if (lowReqUrl.contains("platform.twitter.com/widgets.js")
                                 || lowReqUrl.contains("platform.x.com/widgets.js")
                                 || lowReqUrl.contains("instagram.com/embed.js")) {
                             return new WebResourceResponse(
-                                    "application/javascript", "utf-8", new ByteArrayInputStream(new byte[0])
+                                    "application/javascript", "utf-8", new ByteArrayInputStream(EMPTY_BYTES)
                             );
                         }
                         if (isSiteBlockEmbeds(pageHost) && hostSetContains(EMBED_WIDGET_HOSTS, reqHost)) {
                             tab.blockedAds++;
                             return new WebResourceResponse(
-                                    "text/plain", "utf-8", new ByteArrayInputStream(new byte[0])
+                                    "text/plain", "utf-8", new ByteArrayInputStream(EMPTY_BYTES)
                             );
                         }
                         boolean isIndexPage = "index.hr".equals(pageHost) || (pageHost != null && pageHost.endsWith(".index.hr"))
@@ -7273,19 +6904,19 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         boolean isStylesheetReq = lowReqUrl.endsWith(".css") || lowReqUrl.contains(".css?") || acceptHdr.contains("text/css");
                         boolean allowOnIndex = isIndexPage && (isIndexFirstParty || isStylesheetReq);
                         if (!allowOnIndex && !isAntiAdblockProbe && globalAdblockEnabled && isSiteAdblockEnabled(pageHost) && !isHostWhitelisted(pageHost)
-                                && (isAdHostBlockedFast(reqHost, pageHost) || (!isIndexPage && isAdUrlPathBlocked(reqHost, fullReqUrl)))) {
+                                && (isAdHostBlockedFast(reqHost, pageHost) || (!isIndexPage && isAdUrlPathBlockedLow(reqHost, lowReqUrl)))) {
                             tab.blockedAds++;
                             if (lowReqUrl.endsWith(".js") || lowReqUrl.contains(".js?")) {
                                 return new WebResourceResponse(
-                                        "application/javascript", "utf-8", new ByteArrayInputStream("/* */".getBytes(StandardCharsets.UTF_8))
+                                        "application/javascript", "utf-8", new ByteArrayInputStream(EMPTY_JS_BYTES)
                                 );
                             } else if (isStylesheetReq) {
                                 return new WebResourceResponse(
-                                        "text/css", "utf-8", new ByteArrayInputStream(new byte[0])
+                                        "text/css", "utf-8", new ByteArrayInputStream(EMPTY_BYTES)
                                 );
                             }
                             return new WebResourceResponse(
-                                    "text/plain", "utf-8", new ByteArrayInputStream(new byte[0])
+                                    "text/plain", "utf-8", new ByteArrayInputStream(EMPTY_BYTES)
                             );
                         }
                     }
@@ -8990,10 +8621,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private void recordDetectedVideoForTab(BrowserTab tab, String rawUrl) {
         if (tab == null || TextUtils.isEmpty(rawUrl)) return;
-        String u = rawUrl.trim();
-        if (!u.startsWith("http://") && !u.startsWith("https://")) return;
-        String low = u.toLowerCase(Locale.ROOT);
+        recordDetectedVideoForTab(tab, rawUrl, rawUrl.toLowerCase(Locale.ROOT));
+    }
+
+    private void recordDetectedVideoForTab(BrowserTab tab, String rawUrl, String lowUrl) {
+        if (tab == null || TextUtils.isEmpty(rawUrl) || TextUtils.isEmpty(lowUrl)) return;
+        String low = lowUrl.trim();
+        if (!low.startsWith("http://") && !low.startsWith("https://")) return;
         if (!hasVideoStreamExt(low)) return;
+        String u = rawUrl.trim();
         if (low.contains("doubleclick.net") || low.contains("googlesyndication.com")
                 || low.contains("googleadservices.com") || low.contains("/vast")
                 || low.contains("/vmap") || low.contains("pixel") || low.contains("beacon")) {
@@ -9618,9 +9254,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         return false;
     }
 
-    private boolean isAdUrlPathBlocked(String reqHost, String fullUrl) {
-        if (TextUtils.isEmpty(fullUrl) || hostSetContains(ANTI_ADBLOCK_SAFELIST, reqHost)) return false;
-        String low = fullUrl.toLowerCase(Locale.ROOT);
+    private boolean isAdUrlPathBlockedLow(String reqHost, String low) {
+        if (TextUtils.isEmpty(low) || hostSetContains(ANTI_ADBLOCK_SAFELIST, reqHost)) return false;
         return low.contains("/pagead/") || low.contains("/gampad/")
                 || low.contains("/pcs/activeview") || low.contains("/safeframe/")
                 || low.contains("/adserver/") || low.contains("/doubleclick/")
@@ -10486,10 +10121,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             ed.remove("site_fs_mode_" + h);
         }
         ed.apply();
-    }
-
-    private boolean isSiteAutoFullScreen(String host) {
-        return "on".equals(getSiteFullScreenMode(host));
     }
 
     private int getSiteTextZoom(String host) {
@@ -12871,7 +12502,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             case "qr_generator": return "❖ QR Generator (URL)";
             case "auto_reload": return "↻ Auto-Reload (timer)";
             case "cookie_inspector": return "🍪 Cookies & Storage";
-            case "timer": return "⏱ Voice Timer";
             case "ip_whois": return "🌐 Country Flag / IP Whois";
             case "clear_urls": return "✂ ClearURLs";
             case "site_notes": return "📝 Domain & Page Notes";
@@ -14640,8 +14270,7 @@ JSONArray tbArr = new JSONArray();
             JSONObject o = curB.optJSONObject(i);
             if (o != null) seen.add(o.optString("url"));
         }
-        Pattern p = Pattern.compile("<a\\s+[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-        Matcher m = p.matcher(html);
+        Matcher m = PAT_HTML_BOOKMARK_A.matcher(html);
         int added = 0;
         while (m.find()) {
             String url = m.group(1) != null ? m.group(1).trim() : "";
@@ -15431,12 +15060,12 @@ JSONArray tbArr = new JSONArray();
     private String resolveDownloadFilename(String url, String contentDisposition, String mimeType) {
         if (!TextUtils.isEmpty(contentDisposition)) {
             try {
-                Matcher utf8m = Pattern.compile("filename\\*=(?:UTF-8''|utf-8'')([^;\\s]+)", Pattern.CASE_INSENSITIVE).matcher(contentDisposition);
+                Matcher utf8m = PAT_CD_UTF8.matcher(contentDisposition);
                 if (utf8m.find() && utf8m.group(1) != null) {
                     String decoded = URLDecoder.decode(utf8m.group(1), "UTF-8").replaceAll("[\\\\/:*?\"<>|]", "_");
                     if (!TextUtils.isEmpty(decoded)) return decoded;
                 }
-                Matcher stdm = Pattern.compile("filename=\"?([^\";\\r\\n]+)\"?", Pattern.CASE_INSENSITIVE).matcher(contentDisposition);
+                Matcher stdm = PAT_CD_STD.matcher(contentDisposition);
                 if (stdm.find() && stdm.group(1) != null) {
                     String name = stdm.group(1).trim().replaceAll("[\\\\/:*?\"<>|]", "_");
                     if (!TextUtils.isEmpty(name)) return name;
@@ -16471,8 +16100,6 @@ JSONArray tbArr = new JSONArray();
             case "floating_btn_pos": return "Float X/Y";
             case "edge_gestures": return "Gestures";
             case "pull_down_gesture": return "Pull-Down";
-            case "pull_down_settings": return "Pull Menu";
-            case "pull_down_refresh": return "Pull Refresh";
             case "hide_google_ai": return "Hide AI";
             case "pinch_zoom": return "Pinch Zoom";
             case "legacy_chromium": return "Legacy Cr";
@@ -16518,7 +16145,6 @@ JSONArray tbArr = new JSONArray();
             case "tab_strip_fullscreen": return "FS 1-Tab";
             case "bg_play": return "BG Play";
             case "video_autoplay": return "Autoplay";
-            case "ext_timer": return "Timer Ext";
             case "ext_ip_whois": return "Geo/Whois";
             case "ext_clear_urls": return "ClearURLs";
             case "ext_site_notes": return "Notes Ext";
@@ -16553,8 +16179,6 @@ JSONArray tbArr = new JSONArray();
             case "floating_btn_pos": return "⚙\uFE0E";
             case "edge_gestures": return "⇄";
             case "pull_down_gesture": return "↓";
-            case "pull_down_settings": return "↓";
-            case "pull_down_refresh": return "↻\uFE0E";
             case "hide_google_ai": return "✦";
             case "pinch_zoom": return "⤢";
             case "legacy_chromium": return "Cr";
@@ -16650,8 +16274,6 @@ JSONArray tbArr = new JSONArray();
             case "floating_btn_pos": return "Floating button position (X/Y %)";
             case "edge_gestures": return "Edge swipe gestures (Back/Forward)";
             case "pull_down_gesture": return "Pull-down gesture";
-            case "pull_down_settings": return "Pull-down gesture opens Settings";
-            case "pull_down_refresh": return "Pull-down gesture opens refresh";
             case "hide_google_ai": return "Hide Google AI in search results";
             case "pinch_zoom": return "Allow pinch-to-zoom on websites";
             case "legacy_chromium": return "Legacy Chromium mode (active tab)";
@@ -17842,12 +17464,6 @@ JSONArray tbArr = new JSONArray();
                     Toast.makeText(this, !googlebotActive ? "User-Agent: Googlebot" : "User-Agent: Android Chrome", Toast.LENGTH_SHORT).show();
                 });
                 break;
-            case "timer":
-                addMinimalTopAction(parent, "◷", lbl, v -> {
-                    dialog.dismiss();
-                    openVoiceTimerTab();
-                });
-                break;
             case "ip_whois":
                 addMinimalTopAction(parent, "⊕", lbl, v -> {
                     dialog.dismiss();
@@ -18013,30 +17629,6 @@ JSONArray tbArr = new JSONArray();
                     String nextCb = extConsentMaticEnabled ? "Auto-Reject" : (globalCookieKiller ? "CSS Hide" : "Off");
                     Toast.makeText(this, "Cookie banners: " + nextCb, Toast.LENGTH_SHORT).show();
                     dialog.dismiss();
-                });
-                break;
-            case "pull_down_settings":
-                addMinimalTopToggle(parent, icon, label, pullDownOpensSettings, v -> {
-                    pullDownOpensSettings = !pullDownOpensSettings;
-                    if (pullDownOpensSettings) pullDownOpensRefresh = false;
-                    prefs.edit()
-                            .putBoolean("pull_down_opens_settings", pullDownOpensSettings)
-                            .putBoolean("pull_down_opens_refresh", pullDownOpensRefresh)
-                            .apply();
-                    dialog.dismiss();
-                    Toast.makeText(this, pullDownOpensSettings ? "Pull-down opens Settings ON" : "Pull-down opens Settings OFF", Toast.LENGTH_SHORT).show();
-                });
-                break;
-            case "pull_down_refresh":
-                addMinimalTopToggle(parent, icon, label, pullDownOpensRefresh, v -> {
-                    pullDownOpensRefresh = !pullDownOpensRefresh;
-                    if (pullDownOpensRefresh) pullDownOpensSettings = false;
-                    prefs.edit()
-                            .putBoolean("pull_down_opens_refresh", pullDownOpensRefresh)
-                            .putBoolean("pull_down_opens_settings", pullDownOpensSettings)
-                            .apply();
-                    dialog.dismiss();
-                    Toast.makeText(this, pullDownOpensRefresh ? "Pull-down opens refresh ON" : "Pull-down opens refresh OFF", Toast.LENGTH_SHORT).show();
                 });
                 break;
             case "hide_google_ai":
@@ -18367,14 +17959,6 @@ JSONArray tbArr = new JSONArray();
                     dialog.dismiss();
                 });
                 break;
-            case "ext_timer":
-                addMinimalTopToggle(parent, icon, label, extTimerEnabled, v -> {
-                    extTimerEnabled = !extTimerEnabled;
-                    prefs.edit().putBoolean("ext_timer_enabled", extTimerEnabled).apply();
-                    updateBottomBarUi();
-                    dialog.dismiss();
-                });
-                break;
             case "ext_ip_whois":
                 addMinimalTopToggle(parent, icon, label, extIpWhoisEnabled, v -> {
                     extIpWhoisEnabled = !extIpWhoisEnabled;
@@ -18449,210 +18033,6 @@ JSONArray tbArr = new JSONArray();
                 addMinimalTopAction(parent, icon, label, v -> dialog.dismiss());
                 break;
         }
-    }
-
-    private void addReorderableTopTile(
-            LinearLayout parent,
-            String icon,
-            String label,
-            boolean canLeft,
-            boolean canRight,
-            View.OnClickListener onLeft,
-            View.OnClickListener onRight,
-            View.OnClickListener onMoveDownToList,
-            View.OnClickListener onRename,
-            View.OnClickListener onHide
-    ) {
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setGravity(Gravity.CENTER);
-        col.setPadding(dp(2), dp(4), dp(2), dp(4));
-        col.setBackground(pillBg(cBg(), cBorder(), 1, 10));
-
-        LinearLayout topStrip = new LinearLayout(this);
-        topStrip.setOrientation(LinearLayout.HORIZONTAL);
-        topStrip.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView bRename = makeBarButton("✎", 9.5f, cMint());
-        bRename.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
-        bRename.setOnClickListener(onRename);
-        topStrip.addView(bRename, new LinearLayout.LayoutParams(dp(19), dp(19)));
-
-        TextView tvIcon = new TextView(this);
-        tvIcon.setText(icon);
-        tvIcon.setTextColor(cPrimary());
-        tvIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        tvIcon.setGravity(Gravity.CENTER);
-        topStrip.addView(tvIcon, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView bHide = makeBarButton("⊘", 9.5f, cDanger());
-        bHide.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
-        bHide.setOnClickListener(onHide);
-        topStrip.addView(bHide, new LinearLayout.LayoutParams(dp(19), dp(19)));
-        col.addView(topStrip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView tvLabel = new TextView(this);
-        tvLabel.setText(label);
-        tvLabel.setTextColor(cMuted());
-        tvLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
-        tvLabel.setGravity(Gravity.CENTER);
-        tvLabel.setSingleLine(true);
-        tvLabel.setEllipsize(TextUtils.TruncateAt.END);
-        col.addView(tvLabel);
-
-        LinearLayout arrows = new LinearLayout(this);
-        arrows.setOrientation(LinearLayout.HORIZONTAL);
-        arrows.setGravity(Gravity.CENTER);
-        arrows.setPadding(0, dp(3), 0, 0);
-
-        TextView bLeft = makeBarButton("◀", 10f, canLeft ? cMint() : cMuted());
-        bLeft.setAlpha(canLeft ? 1.0f : 0.3f);
-        bLeft.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
-        bLeft.setOnClickListener(onLeft);
-        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(dp(22), dp(21));
-        lLp.setMargins(0, 0, dp(2), 0);
-        arrows.addView(bLeft, lLp);
-
-        TextView bRight = makeBarButton("▶", 10f, canRight ? cMint() : cMuted());
-        bRight.setAlpha(canRight ? 1.0f : 0.3f);
-        bRight.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
-        bRight.setOnClickListener(onRight);
-        arrows.addView(bRight, new LinearLayout.LayoutParams(dp(22), dp(21)));
-
-        TextView bTopTile = makeBarButton("⤒", 9f, canLeft ? cMint() : cMuted());
-        bTopTile.setAlpha(canLeft ? 1.0f : 0.3f);
-        bTopTile.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
-        bTopTile.setOnClickListener(v -> {
-            if (canLeft && onLeft != null) {
-                // Move tile to index 0 of menuTopOrder via repeated or direct action
-                onLeft.onClick(v);
-            }
-        });
-        LinearLayout.LayoutParams ttLp = new LinearLayout.LayoutParams(dp(18), dp(21));
-        ttLp.setMargins(dp(1), 0, 0, 0);
-        arrows.addView(bTopTile, ttLp);
-
-                TextView bDownList = makeBarButton("▼", 9.5f, cSecondary());
-        bDownList.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 6));
-        bDownList.setOnClickListener(onMoveDownToList);
-        LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(dp(20), dp(21));
-        dlLp.setMargins(dp(2), 0, 0, 0);
-        arrows.addView(bDownList, dlLp);
-
-        col.addView(arrows);
-
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        cLp.setMargins(dp(2), 0, dp(2), 0);
-        parent.addView(col, cLp);
-    }
-
-    private void addReorderableListRow(
-            LinearLayout parent,
-            int index,
-            String icon,
-            String label,
-            boolean canUp,
-            boolean canDown,
-            boolean canPromoteTop,
-            View.OnClickListener onUp,
-            View.OnClickListener onDown,
-            View.OnLongClickListener onTop,
-            View.OnLongClickListener onBottom,
-            View.OnClickListener onRename,
-            View.OnClickListener onHide,
-            Runnable onPromoteTop
-    ) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(8), dp(7), dp(6), dp(7));
-        row.setBackground(pillBg(cBg(), cBorder(), 1, 10));
-
-        TextView tvNum = new TextView(this);
-        tvNum.setText(String.valueOf(index + 1));
-        tvNum.setTextColor(cMuted());
-        tvNum.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        tvNum.setGravity(Gravity.CENTER);
-        row.addView(tvNum, new LinearLayout.LayoutParams(dp(20), ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView tvIcon = new TextView(this);
-        tvIcon.setText(icon);
-        tvIcon.setTextColor(cSecondary());
-        tvIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        tvIcon.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.WRAP_CONTENT);
-        iLp.setMargins(dp(2), 0, dp(5), 0);
-        row.addView(tvIcon, iLp);
-
-        TextView tvLabel = new TextView(this);
-        tvLabel.setText(label);
-        tvLabel.setTextColor(cText());
-        tvLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        tvLabel.setSingleLine(true);
-        tvLabel.setEllipsize(TextUtils.TruncateAt.END);
-        row.addView(tvLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView btnRename = makeBarButton("✎", 11.5f, cMint());
-        btnRename.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-        btnRename.setOnClickListener(onRename);
-        LinearLayout.LayoutParams rnLp = new LinearLayout.LayoutParams(dp(26), dp(28));
-        rnLp.setMargins(dp(4), 0, dp(3), 0);
-        row.addView(btnRename, rnLp);
-
-        TextView btnUp = makeBarButton("↑", 13.5f, canUp ? cMint() : cMuted());
-        btnUp.setAlpha(canUp ? 1.0f : 0.3f);
-        btnUp.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-        btnUp.setOnClickListener(onUp);
-        btnUp.setOnLongClickListener(onTop);
-        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(dp(26), dp(28));
-        uLp.setMargins(0, 0, dp(3), 0);
-        row.addView(btnUp, uLp);
-
-        TextView btnDown = makeBarButton("↓", 13.5f, canDown ? cMint() : cMuted());
-        btnDown.setAlpha(canDown ? 1.0f : 0.3f);
-        btnDown.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-        btnDown.setOnClickListener(onDown);
-        btnDown.setOnLongClickListener(onBottom);
-        LinearLayout.LayoutParams dnLp = new LinearLayout.LayoutParams(dp(26), dp(28));
-        dnLp.setMargins(0, 0, dp(3), 0);
-        row.addView(btnDown, dnLp);
-
-        TextView btnGoTop = makeBarButton("⤒", 11f, canUp ? cMint() : cMuted());
-        btnGoTop.setAlpha(canUp ? 1.0f : 0.3f);
-        btnGoTop.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-        btnGoTop.setOnClickListener(v -> {
-            if (onTop != null) onTop.onLongClick(v);
-        });
-        LinearLayout.LayoutParams gtLp = new LinearLayout.LayoutParams(dp(24), dp(28));
-        gtLp.setMargins(0, 0, dp(2), 0);
-        row.addView(btnGoTop, gtLp);
-
-        TextView btnGoBot = makeBarButton("⤓", 11f, canDown ? cSecondary() : cMuted());
-        btnGoBot.setAlpha(canDown ? 1.0f : 0.3f);
-        btnGoBot.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-        btnGoBot.setOnClickListener(v -> {
-            if (onBottom != null) onBottom.onLongClick(v);
-        });
-        LinearLayout.LayoutParams gbLp = new LinearLayout.LayoutParams(dp(24), dp(28));
-        gbLp.setMargins(0, 0, dp(2), 0);
-        row.addView(btnGoBot, gbLp);
-
-                TextView btnTopZone = makeBarButton("▲", 10.5f, canPromoteTop ? cMint() : cMuted());
-        btnTopZone.setAlpha(canPromoteTop ? 1.0f : 0.3f);
-        btnTopZone.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-        btnTopZone.setOnClickListener(v -> {
-            if (onPromoteTop != null) onPromoteTop.run();
-        });
-        LinearLayout.LayoutParams tzLp = new LinearLayout.LayoutParams(dp(26), dp(28));
-        tzLp.setMargins(0, 0, dp(3), 0);
-        row.addView(btnTopZone, tzLp);
-
-        TextView btnHide = makeBarButton("⊘", 11f, cDanger());
-        btnHide.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-        btnHide.setOnClickListener(onHide);
-        row.addView(btnHide, new LinearLayout.LayoutParams(dp(26), dp(28)));
-
-        parent.addView(row, marginBottom(dp(5)));
     }
 
     private void bindMinimalListItem(
@@ -18950,28 +18330,6 @@ JSONArray tbArr = new JSONArray();
                 });
                 break;
             }
-            case "pull_down_settings":
-                addMinimalSwitchRow(list, "↓", lbl, pullDownOpensSettings, checked -> {
-                    pullDownOpensSettings = checked;
-                    if (checked) pullDownOpensRefresh = false;
-                    prefs.edit()
-                            .putBoolean("pull_down_opens_settings", pullDownOpensSettings)
-                            .putBoolean("pull_down_opens_refresh", pullDownOpensRefresh)
-                            .apply();
-                    if (onRefreshMenu != null) onRefreshMenu.run();
-                });
-                break;
-            case "pull_down_refresh":
-                addMinimalSwitchRow(list, "↻\uFE0E", lbl, pullDownOpensRefresh, checked -> {
-                    pullDownOpensRefresh = checked;
-                    if (checked) pullDownOpensSettings = false;
-                    prefs.edit()
-                            .putBoolean("pull_down_opens_refresh", pullDownOpensRefresh)
-                            .putBoolean("pull_down_opens_settings", pullDownOpensSettings)
-                            .apply();
-                    if (onRefreshMenu != null) onRefreshMenu.run();
-                });
-                break;
             case "hide_google_ai":
                 addMinimalSwitchRow(list, "✦", lbl, globalHideGoogleAi, checked -> {
                     globalHideGoogleAi = checked;
@@ -19381,13 +18739,6 @@ JSONArray tbArr = new JSONArray();
                     globalVideoAutoplay = checked;
                     prefs.edit().putBoolean("global_video_autoplay", checked).apply();
                     applyVideoAutoplayToAllTabs();
-                });
-                break;
-            case "ext_timer":
-                addMinimalSwitchRow(list, "◷", lbl, extTimerEnabled, checked -> {
-                    extTimerEnabled = checked;
-                    prefs.edit().putBoolean("ext_timer_enabled", checked).apply();
-                    updateBottomBarUi();
                 });
                 break;
             case "ext_ip_whois":
@@ -21480,7 +20831,7 @@ JSONArray tbArr = new JSONArray();
                 }
             }
             String xml = xmlSb.toString();
-            Matcher itemMatcher = Pattern.compile("<(item|entry)\\b[^>]*>(.*?)</\\1>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(xml);
+            Matcher itemMatcher = PAT_RSS_ITEM.matcher(xml);
             int count = 0;
             while (itemMatcher.find() && count < 18) {
                 String block = itemMatcher.group(2);
@@ -21488,7 +20839,7 @@ JSONArray tbArr = new JSONArray();
                 String title = extractXmlTagText(block, "title");
                 String link = extractXmlTagText(block, "link");
                 if (TextUtils.isEmpty(link)) {
-                    Matcher hrefM = Pattern.compile("<link[^>]+href=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE).matcher(block);
+                    Matcher hrefM = PAT_RSS_LINK_HREF.matcher(block);
                     if (hrefM.find()) link = hrefM.group(1);
                 }
                 String pubDate = extractXmlTagText(block, "pubDate");
@@ -21497,11 +20848,11 @@ JSONArray tbArr = new JSONArray();
                 if (TextUtils.isEmpty(pubDate)) pubDate = extractXmlTagText(block, "dc:date");
 
                 String img = "";
-                Matcher mediaM = Pattern.compile("<(?:media:content|media:thumbnail|enclosure)[^>]+url=[\"']([^\"']+\\.(?:jpg|jpeg|png|webp)[^\"']*)[\"']", Pattern.CASE_INSENSITIVE).matcher(block);
+                Matcher mediaM = PAT_RSS_MEDIA_IMG.matcher(block);
                 if (mediaM.find()) {
                     img = mediaM.group(1);
                 } else {
-                    Matcher imgTagM = Pattern.compile("<img[^>]+src=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE).matcher(block);
+                    Matcher imgTagM = PAT_RSS_IMG_TAG.matcher(block);
                     if (imgTagM.find()) img = imgTagM.group(1);
                 }
 
@@ -21525,7 +20876,12 @@ JSONArray tbArr = new JSONArray();
     }
 
     private String extractXmlTagText(String xmlBlock, String tag) {
-        Matcher m = Pattern.compile("<" + Pattern.quote(tag) + "\\b[^>]*>(.*?)</" + Pattern.quote(tag) + ">", Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(xmlBlock);
+        Pattern p = xmlTagPatternCache.get(tag);
+        if (p == null) {
+            p = Pattern.compile("<" + Pattern.quote(tag) + "\\b[^>]*>(.*?)</" + Pattern.quote(tag) + ">", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+            xmlTagPatternCache.put(tag, p);
+        }
+        Matcher m = p.matcher(xmlBlock);
         if (!m.find() || m.group(1) == null) return "";
         String raw = m.group(1).trim();
         if (raw.startsWith("<![CDATA[") && raw.endsWith("]]>")) {
@@ -22042,71 +21398,6 @@ JSONArray tbArr = new JSONArray();
                 "  height: 50px;\n" +
                 "  border-radius: 8px;\n" +
                 "}\n";
-    }
-
-    private boolean assetExists(String assetFileName) {
-        try {
-            String[] list = getAssets().list("");
-            if (list != null) {
-                for (String s : list) {
-                    if (assetFileName.equals(s)) return true;
-                }
-            }
-        } catch (Exception ignored) {}
-        return false;
-    }
-
-    private void openVoiceTimerTab() {
-        ensureTimerTtsInitialized();
-        for (int i = 0; i < tabs.size(); i++) {
-            BrowserTab t = tabs.get(i);
-            if (t.url != null && (t.url.contains("timer.html") || "Voice Timer".equals(t.title))) {
-                selectTab(i);
-                return;
-            }
-        }
-        if (assetExists("timer.html")) {
-            createNewTab("file:///android_asset/timer.html", false, true);
-            return;
-        }
-        BrowserTab t = new BrowserTab();
-        t.incognito = false;
-        t.url = BUILTIN_HOME_URL;
-        t.title = "Voice Timer";
-        touchTabActivity(t);
-        ensureTabWebView(t);
-        tabs.add(t);
-        selectTab(tabs.size() - 1);
-        String bg = toHexColor(cBg());
-        String card = toHexColor(cSurface());
-        String txt = toHexColor(cText());
-        String acc = toHexColor(cMint());
-        String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
-                + "<style>body{margin:0;padding:24px;background:" + bg + ";color:" + txt + ";font-family:sans-serif;text-align:center;}"
-                + ".card{max-width:420px;margin:20px auto;padding:22px;border-radius:16px;background:" + card + ";}"
-                + "#disp{font-size:48px;font-weight:700;color:" + acc + ";margin:18px 0;font-variant-numeric:tabular-nums;}"
-                + ".presets{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:16px;}"
-                + "button{padding:10px 16px;border:none;border-radius:10px;font-size:15px;font-weight:700;cursor:pointer;}"
-                + ".p{background:#2a2f3a;color:" + txt + ";}.go{background:" + acc + ";color:#000;}.st{background:#e05252;color:#fff;}"
-                + "</style></head><body><div class='card'><h2>Voice Timer</h2>"
-                + "<div class='presets'><button class='p' onclick='setSec(15)'>15s</button>"
-                + "<button class='p' onclick='setSec(30)'>30s</button><button class='p' onclick='setSec(60)'>1m</button>"
-                + "<button class='p' onclick='setSec(300)'>5m</button></div>"
-                + "<div id='disp'>01:00</div>"
-                + "<div style='display:flex;gap:10px;justify-content:center;'>"
-                + "<button class='go' onclick='startT()'>Start</button>"
-                + "<button class='p' onclick='pauseT()'>Pause</button>"
-                + "<button class='st' onclick='resetT()'>Reset</button></div></div>"
-                + "<script>let rem=60,iv=null;"
-                + "function fmt(){let m=Math.floor(rem/60),s=rem%60;document.getElementById('disp').textContent=(m<10?'0':'')+m+':'+(s<10?'0':'')+s;}"
-                + "function setSec(x){pauseT();rem=x;fmt();}"
-                + "function startT(){if(iv)return;iv=setInterval(()=>{if(rem>0){rem--;fmt();}else{pauseT();if(window.AndroidNative&&AndroidNative.speakText){AndroidNative.speakText('Timer finished');}}},1000);}"
-                + "function pauseT(){if(iv){clearInterval(iv);iv=null;}}"
-                + "function resetT(){pauseT();rem=60;fmt();}"
-                + "fmt();</script></body></html>";
-        if (t.webView != null) {
-            t.webView.loadDataWithBaseURL("https://timer.local/", html, "text/html", "utf-8", null);
-        }
     }
 
     private boolean isYouTubeHost(String h) {
@@ -23772,7 +23063,7 @@ JSONArray tbArr = new JSONArray();
                         Toast.makeText(this, "Open a website first to load its original CSS", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    tab.webView.evaluateJavascript("(typeof window.__hudExtractPageCss==='function')?window.__hudExtractPageCss():''", val -> {
+                    evalWithTools(tab, "(typeof window.__hudExtractPageCss==='function')?window.__hudExtractPageCss():''", val -> {
                         try {
                             if (val == null || "null".equals(val) || val.length() < 4) return;
                             String decoded = new JSONArray("[" + val + "]").getString(0);
@@ -24618,206 +23909,6 @@ JSONArray tbArr = new JSONArray();
 
         parent.addView(row, marginBottom(dp(2)));
     }
-    // =========================================================================
-    // COLOR VOICE TIMER NATIVE BRIDGE & FOREGROUND SERVICE SYNC
-    // =========================================================================
-    @Override
-    public void onServiceStateChanged(String stateJson) {
-        pushTimerStateToTabs(stateJson);
-    }
-
-    @Override
-    public void onServiceTtsState(boolean speaking) {
-        pushTimerTtsStateToTabs(speaking);
-    }
-
-    private void pushTimerStateToTabs(String stateJson) {
-        if (stateJson == null) return;
-        final String js = "if (window.onNativeTimerSync) { window.onNativeTimerSync(" + JSONObject.quote(stateJson) + "); }";
-        runOnUiThread(() -> {
-            for (BrowserTab t : tabs) {
-                if (t.webView != null && t.url != null && t.url.contains("timer.html")) {
-                    t.webView.evaluateJavascript(js, null);
-                }
-            }
-        });
-    }
-
-    private void pushTimerTtsStateToTabs(boolean speaking) {
-        final String js = "if (window.onNativeTtsState) { window.onNativeTtsState(" + speaking + "); }";
-        runOnUiThread(() -> {
-            for (BrowserTab t : tabs) {
-                if (t.webView != null && t.url != null && t.url.contains("timer.html")) {
-                    t.webView.evaluateJavascript(js, null);
-                }
-            }
-        });
-    }
-
-    private void startTimerServiceCompat(Intent intent) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ContextCompat.startForegroundService(this, intent);
-        } else {
-            startService(intent);
-        }
-    }
-
-    private class TimerNativeBridge {
-        @JavascriptInterface
-        public void speak(final String text, final String langTag, final String gender, final float fallbackPitch) {
-            if (TimerForegroundService.sMuted) return;
-            runOnUiThread(() -> {
-                ensureTimerTtsInitialized();
-                if (timerTts != null && timerTtsReady) {
-                    Locale locale = Locale.forLanguageTag(langTag);
-                    timerTts.setLanguage(locale);
-                    boolean exactGenderMatch = TimerForegroundService.selectVoiceForGender(timerTts, locale, gender);
-                    boolean wantMale = "male".equalsIgnoreCase(gender);
-
-                    if (wantMale) {
-                        timerTts.setPitch(exactGenderMatch ? 1.0f : fallbackPitch);
-                        timerTts.setSpeechRate(exactGenderMatch ? 1.0f : 0.95f);
-                    } else {
-                        timerTts.setPitch(exactGenderMatch ? 1.0f : fallbackPitch);
-                        timerTts.setSpeechRate(1.0f);
-                    }
-
-                    android.os.Bundle params = new android.os.Bundle();
-                    params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
-                    params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f);
-                    timerTts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "vt_" + System.currentTimeMillis());
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void stopSpeech() {
-            runOnUiThread(() -> {
-                if (timerTts != null) {
-                    timerTts.stop();
-                }
-                pushTimerTtsStateToTabs(false);
-            });
-        }
-
-        @JavascriptInterface
-        public void setKeepScreenOn(final boolean keepOn) {
-            runOnUiThread(() -> {
-                if (keepOn) {
-                    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                } else {
-                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void startTimerService(
-                final String mode,
-                final long totalDurationMs,
-                final long currentMs,
-                final int announceIntervalSec,
-                final String voiceLang,
-                final String voiceGender,
-                final boolean muted
-        ) {
-            startTimerService(mode, totalDurationMs, currentMs, announceIntervalSec, voiceLang, voiceGender, muted, TimerForegroundService.sBgVoiceEnabled);
-        }
-
-        @JavascriptInterface
-        public void startTimerService(
-                final String mode,
-                final long totalDurationMs,
-                final long currentMs,
-                final int announceIntervalSec,
-                final String voiceLang,
-                final String voiceGender,
-                final boolean muted,
-                final boolean bgVoiceEnabled
-        ) {
-            runOnUiThread(() -> {
-                ensureNotificationPermissionIfNeeded();
-                Intent i = new Intent(MainActivity.this, TimerForegroundService.class);
-                i.setAction(TimerForegroundService.ACTION_START);
-                i.putExtra(TimerForegroundService.EXTRA_MODE, mode);
-                i.putExtra(TimerForegroundService.EXTRA_TOTAL_MS, totalDurationMs);
-                i.putExtra(TimerForegroundService.EXTRA_CURRENT_MS, currentMs);
-                i.putExtra(TimerForegroundService.EXTRA_INTERVAL_SEC, announceIntervalSec);
-                i.putExtra(TimerForegroundService.EXTRA_LANG, voiceLang);
-                i.putExtra(TimerForegroundService.EXTRA_GENDER, voiceGender);
-                i.putExtra(TimerForegroundService.EXTRA_MUTED, muted);
-                i.putExtra(TimerForegroundService.EXTRA_BG_VOICE, bgVoiceEnabled);
-                startTimerServiceCompat(i);
-            });
-        }
-
-        @JavascriptInterface
-        public void pauseTimerService() {
-            runOnUiThread(() -> {
-                if (!TimerForegroundService.sActive) return;
-                Intent i = new Intent(MainActivity.this, TimerForegroundService.class);
-                i.setAction(TimerForegroundService.ACTION_PAUSE);
-                startService(i);
-            });
-        }
-
-        @JavascriptInterface
-        public void stopTimerService() {
-            runOnUiThread(() -> {
-                Intent i = new Intent(MainActivity.this, TimerForegroundService.class);
-                i.setAction(TimerForegroundService.ACTION_STOP);
-                startService(i);
-            });
-        }
-
-        @JavascriptInterface
-        public void updateTimerSettings(
-                final int announceIntervalSec,
-                final String voiceLang,
-                final String voiceGender,
-                final boolean muted
-        ) {
-            updateTimerSettings(announceIntervalSec, voiceLang, voiceGender, muted, TimerForegroundService.sBgVoiceEnabled);
-        }
-
-        @JavascriptInterface
-        public void updateTimerSettings(
-                final int announceIntervalSec,
-                final String voiceLang,
-                final String voiceGender,
-                final boolean muted,
-                final boolean bgVoiceEnabled
-        ) {
-            TimerForegroundService.sAnnounceIntervalSec = Math.max(5, announceIntervalSec);
-            if ("hr".equals(voiceLang) || "en".equals(voiceLang)) TimerForegroundService.sVoiceLang = voiceLang;
-            if ("male".equals(voiceGender) || "female".equals(voiceGender)) TimerForegroundService.sVoiceGender = voiceGender;
-            TimerForegroundService.sMuted = muted;
-            TimerForegroundService.sBgVoiceEnabled = bgVoiceEnabled;
-
-            runOnUiThread(() -> {
-                if (muted && timerTts != null) {
-                    timerTts.stop();
-                    pushTimerTtsStateToTabs(false);
-                }
-                if (TimerForegroundService.sActive) {
-                    Intent i = new Intent(MainActivity.this, TimerForegroundService.class);
-                    i.setAction(TimerForegroundService.ACTION_UPDATE_SETTINGS);
-                    i.putExtra(TimerForegroundService.EXTRA_INTERVAL_SEC, announceIntervalSec);
-                    i.putExtra(TimerForegroundService.EXTRA_LANG, voiceLang);
-                    i.putExtra(TimerForegroundService.EXTRA_GENDER, voiceGender);
-                    i.putExtra(TimerForegroundService.EXTRA_MUTED, muted);
-                    i.putExtra(TimerForegroundService.EXTRA_BG_VOICE, bgVoiceEnabled);
-                    startService(i);
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public String getTimerStateJson() {
-            return TimerForegroundService.buildStateJson(false);
-        }
-    }
-
     private String fetchGoogleTranslation(String text, String targetLang) {
         String res = fetchGoogleTranslationRaw(text, targetLang);
         return res != null ? res : "Translation error (check internet connection).";
