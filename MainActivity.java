@@ -239,7 +239,6 @@ public class MainActivity extends AppCompatActivity {
     };
 
     private static final Set<String> ANTI_ADBLOCK_SAFELIST = new HashSet<>(Arrays.asList(
-            "html-load.com", "content-loader.com", "error-report.com", "ad-shield.io", "ad-shield.team", "adshield.io", "adshield.team", "btloader.com", "bubblyrabbit.pro", "fb-cdn.com",
             "youtube.com", "m.youtube.com", "youtu.be", "googlevideo.com", "ytimg.com",
             "ggpht.com", "gstatic.com", "googleapis.com",
             "brid.tv", "services.brid.tv", "cdn.brid.tv", "cdn-eu.brid.tv",
@@ -6900,15 +6899,29 @@ public class MainActivity extends AppCompatActivity {
                                     "text/plain", "utf-8", new ByteArrayInputStream(EMPTY_BYTES)
                             );
                         }
+                        boolean isAdShieldReq = isAdShieldHostOrUrl(reqHost, lowReqUrl);
+                        if (isAdShieldReq && globalAdblockEnabled && isSiteAdblockEnabled(pageHost) && !isHostWhitelisted(pageHost)) {
+                            tab.blockedAds++;
+                            if (lowReqUrl.endsWith(".js") || lowReqUrl.contains(".js?")) {
+                                return new WebResourceResponse(
+                                        "application/javascript", "utf-8", new ByteArrayInputStream(EMPTY_JS_BYTES)
+                                );
+                            } else if (lowReqUrl.endsWith(".css") || lowReqUrl.contains(".css?")) {
+                                return new WebResourceResponse(
+                                        "text/css", "utf-8", new ByteArrayInputStream(EMPTY_BYTES)
+                                );
+                            } else if (reqHost.contains("error-report") || lowReqUrl.contains("/modal")) {
+                                return new WebResourceResponse(
+                                        "text/html", "utf-8", new ByteArrayInputStream(EMPTY_BYTES)
+                                );
+                            }
+                            return new WebResourceResponse(
+                                    "text/plain", "utf-8", new ByteArrayInputStream(EMPTY_BYTES)
+                            );
+                        }
                         boolean isIndexPage = "index.hr".equals(pageHost) || (pageHost != null && pageHost.endsWith(".index.hr"))
                                 || "index.hr".equals(refHost) || (refHost != null && refHost.endsWith(".index.hr"));
                         boolean isIndexFirstParty = isIndexPage && ("index.hr".equals(reqHost) || reqHost.endsWith(".index.hr"));
-                        boolean isAntiAdblockProbe = reqHost.contains("html-load") || reqHost.contains("content-loader")
-                                || reqHost.contains("error-report") || reqHost.contains("ad-shield")
-                                || reqHost.contains("adshield") || reqHost.contains("bubblyrabbit")
-                                || reqHost.contains("btloader") || lowReqUrl.contains("ad-shield")
-                                || lowReqUrl.contains("html-load") || lowReqUrl.contains("content-loader")
-                                || lowReqUrl.contains("_as_bfa_retry");
                         String acceptHdr = "";
                         if (hdrs != null) {
                             String acc = hdrs.get("Accept");
@@ -6917,7 +6930,7 @@ public class MainActivity extends AppCompatActivity {
                         }
                         boolean isStylesheetReq = lowReqUrl.endsWith(".css") || lowReqUrl.contains(".css?") || acceptHdr.contains("text/css");
                         boolean allowOnIndex = isIndexPage && (isIndexFirstParty || isStylesheetReq);
-                        if (!allowOnIndex && !isAntiAdblockProbe && globalAdblockEnabled && isSiteAdblockEnabled(pageHost) && !isHostWhitelisted(pageHost)
+                        if (!allowOnIndex && globalAdblockEnabled && isSiteAdblockEnabled(pageHost) && !isHostWhitelisted(pageHost)
                                 && (isAdHostBlockedFast(reqHost, pageHost) || (!isIndexPage && isAdUrlPathBlockedLow(reqHost, lowReqUrl)))) {
                             tab.blockedAds++;
                             if (lowReqUrl.endsWith(".js") || lowReqUrl.contains(".js?")) {
@@ -6959,13 +6972,7 @@ public class MainActivity extends AppCompatActivity {
                     if ("http".equals(scheme) || "https".equals(scheme) || "file".equals(scheme)) {
                         String target = uri.toString();
                         String targetHostLow = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
-                        if (!tab.legacyChromiumMode && request.isForMainFrame()
-                                && (targetHostLow.equals("error-report.com") || targetHostLow.endsWith(".error-report.com")
-                                || targetHostLow.contains("html-load") || targetHostLow.contains("content-loader"))) {
-                            tab.blockedAds++;
-                            return true;
-                        }
-                        if (!tab.legacyChromiumMode && request.isForMainFrame() && target.contains("_as_bfa_retry")) {
+                        if (!tab.legacyChromiumMode && isAdShieldHostOrUrl(targetHostLow, target.toLowerCase(Locale.ROOT))) {
                             tab.blockedAds++;
                             return true;
                         }
@@ -9266,6 +9273,16 @@ public class MainActivity extends AppCompatActivity {
             }
         }
         return false;
+    }
+
+    private boolean isAdShieldHostOrUrl(String reqHost, String lowUrl) {
+        String h = reqHost == null ? "" : reqHost;
+        String u = lowUrl == null ? "" : lowUrl;
+        return h.contains("error-report") || h.contains("html-load")
+                || h.contains("content-loader") || h.contains("ad-shield")
+                || h.contains("adshield") || h.equals("dciwm24sqj8d3.cloudfront.net")
+                || u.contains("error-report.com") || u.contains("html-load.com")
+                || u.contains("content-loader.com") || u.contains("_as_bfa_retry");
     }
 
     private boolean isAdUrlPathBlockedLow(String reqHost, String low) {
