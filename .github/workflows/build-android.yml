@@ -41,23 +41,20 @@ jobs:
 
           find app/src/main/res -type f -name "dummy*" -delete
 
+          # 1. Optional flat files directly in root (fallback)
           if [ -f "MainActivity.java" ]; then
             cp -f "MainActivity.java" "app/src/main/java/hr/hudbrowser/app/MainActivity.java"
           fi
-          if [ -f "hud_inject.js" ]; then
-            cp -f "hud_inject.js" "app/src/main/assets/hud_inject.js"
-          fi
-          if [ -f "hud_tools.js" ]; then
-            cp -f "hud_tools.js" "app/src/main/assets/hud_tools.js"
-          fi
-          if [ -f "hud_dark.js" ]; then
-            cp -f "hud_dark.js" "app/src/main/assets/hud_dark.js"
-          fi
-          if [ -f "hud_translate.js" ]; then
-            cp -f "hud_translate.js" "app/src/main/assets/hud_translate.js"
-          fi
+          for jsf in hud_*.js; do
+            if [ -f "$jsf" ]; then
+              cp -f "$jsf" "app/src/main/assets/$jsf"
+            fi
+          done
           if [ -f "proguard-rules.pro" ]; then
             cp -f "proguard-rules.pro" "app/proguard-rules.pro"
+          fi
+          if [ -f "app_build.gradle" ]; then
+            cp -f "app_build.gradle" "app/build.gradle"
           fi
           if [ -f "home.html" ]; then
             cp -f "home.html" "app/src/main/assets/home.html"
@@ -65,6 +62,59 @@ jobs:
           if [ -f "downloads.html" ]; then
             cp -f "downloads.html" "app/src/main/assets/downloads.html"
           fi
+
+          # 2. Option B: Auto-unpack update.zip from repo root (takes highest priority)
+          if [ -f "update.zip" ]; then
+            echo "Found update.zip in root — unpacking and applying files..."
+            rm -rf _update_tmp
+            mkdir -p _update_tmp
+            unzip -o -q "update.zip" -d _update_tmp
+
+            find _update_tmp -type f -name "MainActivity.java" -exec cp -f {} "app/src/main/java/hr/hudbrowser/app/MainActivity.java" \;
+            find _update_tmp -type f -name "hud_*.js" -exec cp -f {} "app/src/main/assets/" \;
+            find _update_tmp -type f -name "home.html" -exec cp -f {} "app/src/main/assets/home.html" \;
+            find _update_tmp -type f -name "downloads.html" -exec cp -f {} "app/src/main/assets/downloads.html" \;
+            find _update_tmp -type f -name "proguard-rules.pro" -exec cp -f {} "app/proguard-rules.pro" \;
+
+            if [ -f "_update_tmp/app/build.gradle" ]; then
+              cp -f "_update_tmp/app/build.gradle" "app/build.gradle"
+            elif [ -f "_update_tmp/app_build.gradle" ]; then
+              cp -f "_update_tmp/app_build.gradle" "app/build.gradle"
+            fi
+
+            rm -rf _update_tmp
+          fi
+
+          # 3. Root build.gradle safeguard (prevents accidental overwrite or missing repositories)
+          if [ ! -f "build.gradle" ] || ! grep -q "com.android.tools.build:gradle" "build.gradle" || ! grep -q "allprojects" "build.gradle"; then
+            echo "Restoring valid root build.gradle via safeguard..."
+            cat > build.gradle << 'EOF'
+          buildscript {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+              dependencies {
+                  classpath 'com.android.tools.build:gradle:8.6.0'
+              }
+          }
+
+          allprojects {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          EOF
+          fi
+
+          # 4. Extract versionName dynamically for APK artifact name
+          APP_VER=$(grep -m1 'versionName ' app/build.gradle | sed -E 's/.*versionName[[:space:]]+"([^"]+)".*/\1/')
+          if [ -z "$APP_VER" ]; then
+            APP_VER="release"
+          fi
+          echo "APP_VER=$APP_VER" >> "$GITHUB_ENV"
+          echo "Building WebBrowser v${APP_VER}..."
 
           if [ -f "apply_root_icons.sh" ]; then
             bash apply_root_icons.sh
@@ -105,6 +155,6 @@ jobs:
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: WebBrowser-v103.9-release
+          name: WebBrowser-v${{ env.APP_VER }}-release
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: warn
