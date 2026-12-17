@@ -921,6 +921,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         autoClearHistoryOnExit = prefs.getBoolean("auto_clear_history_on_exit", false);
         customHomeUrl = prefs.getString("custom_home_url", BUILTIN_HOME_URL);
         globalFullScreen = prefs.getBoolean("global_full_screen", false);
+        if (!prefs.getBoolean("v103_3_legacy_site_fs_cleared", false)) {
+            SharedPreferences.Editor fsEd = prefs.edit();
+            for (String k : prefs.getAll().keySet()) {
+                if (k != null && k.startsWith("site_auto_fullscreen_")) {
+                    fsEd.remove(k);
+                }
+            }
+            fsEd.putBoolean("v103_3_legacy_site_fs_cleared", true).apply();
+        }
         autoHideBottomBar = prefs.getBoolean("auto_hide_bottom_bar", false);
         bottomRightAlways = prefs.getBoolean("bottom_right_always", false);
         bottomBtnXPct = clampPct(prefs.getFloat("bottom_btn_x_pct", 100f));
@@ -3698,6 +3707,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (hasFocus && customVideoView == null) {
             // Re-assert immersive system bars cleanly after dialogs close without changing fsState
             reapplySystemBarsForCurrentState();
+            if (isFullScreenMode && fsState == FS_STATE_REVEALED) {
+                scheduleAutoHideIdleTimer();
+            }
             renderChromeState();
         }
     }
@@ -3839,16 +3851,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         if (isFullScreenMode) {
             boolean fsRevealed = (fsState == FS_STATE_REVEALED || fsState == FS_STATE_INTERACT);
+            boolean fsStripRevealed = (fsState == FS_STATE_REVEALED);
             showBottomBar = fsRevealed && !emptyBar && !findOpen;
 
-            if (!tabStripEnabled || findOpen) {
+            // In Full Screen mode: tab strip ALWAYS auto-hides with timeout (FS_STATE_HIDDEN)
+            // and appears ONLY on downward scroll or floating ▲ tap (FS_STATE_REVEALED).
+            if (!tabStripEnabled || findOpen || !fsStripRevealed) {
                 showTabStrip = false;
-            } else if (fsRevealed) {
-                // Bottom bar visible: 1 tab HIDDEN, 2+ tabs VISIBLE
-                showTabStrip = !singleTab;
             } else {
-                // FS_STATE_HIDDEN: Auto-hide ON -> 100% hidden; Auto-hide OFF -> pinned
-                showTabStrip = !tabStripAutoHide && (!singleTab || tabStripFullScreen);
+                showTabStrip = !singleTab || tabStripFullScreen;
             }
 
             // Single unhide floating button ▲: visible when FS bars hidden, or always if user enabled Always Visible
@@ -10426,24 +10437,18 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private String getSiteFullScreenMode(String host) {
         String h = normHostKey(host);
         if (TextUtils.isEmpty(h)) return "";
-        if (prefs.contains("site_fs_mode_" + h)) {
-            String v = prefs.getString("site_fs_mode_" + h, "");
-            if ("on".equals(v) || "off".equals(v)) return v;
-            return "";
-        }
-        return prefs.getBoolean("site_auto_fullscreen_" + h, false) ? "on" : "";
+        String v = prefs.getString("site_fs_mode_" + h, "");
+        return ("on".equals(v) || "off".equals(v)) ? v : "";
     }
 
     private void setSiteFullScreenMode(String host, String mode) {
         String h = normHostKey(host);
         if (TextUtils.isEmpty(h)) return;
-        SharedPreferences.Editor ed = prefs.edit();
-        if ("on".equals(mode)) {
-            ed.putString("site_fs_mode_" + h, "on").putBoolean("site_auto_fullscreen_" + h, true);
-        } else if ("off".equals(mode)) {
-            ed.putString("site_fs_mode_" + h, "off").remove("site_auto_fullscreen_" + h);
+        SharedPreferences.Editor ed = prefs.edit().remove("site_auto_fullscreen_" + h);
+        if ("on".equals(mode) || "off".equals(mode)) {
+            ed.putString("site_fs_mode_" + h, mode);
         } else {
-            ed.remove("site_fs_mode_" + h).remove("site_auto_fullscreen_" + h);
+            ed.remove("site_fs_mode_" + h);
         }
         ed.apply();
     }
@@ -14557,8 +14562,6 @@ JSONArray tbArr = new JSONArray();
                                 if (dObj.has("videoAutoplay")) setSiteVideoAutoplay(dom, dObj.optBoolean("videoAutoplay", globalVideoAutoplay));
                                 if (dObj.has("fullScreenMode")) {
                                     setSiteFullScreenMode(dom, dObj.optString("fullScreenMode", ""));
-                                } else if (dObj.optBoolean("autoFullScreen", false)) {
-                                    setSiteFullScreenMode(dom, "on");
                                 }
                                 if (dObj.has("autoTranslate")) setSiteAutoTranslate(dom, dObj.optBoolean("autoTranslate", false));
                                 if (dObj.has("userAgentMode")) {
