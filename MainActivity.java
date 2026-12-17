@@ -204,7 +204,7 @@ public class MainActivity extends AppCompatActivity {
             "force_dark", "dark_engine", "auto_hide_bar", "floating_btn_always", "floating_btn_pos", "edge_gestures", "pull_down_gesture", "hide_google_ai", "pinch_zoom", "native_address_bar", "font_size", "grid_icon_size",
             "site_dark", "site_adblock",
             "save_offline", "download_video", "reader_mode", "tts_reader", "news_feed", "export_pdf", "full_screenshot", "qr_generator", "ip_whois", "add_speed_dial", "legacy_chromium",
-            "ad_filters", "ad_whitelist", "cookie_banners", "popup_blocker", "privacy_shield", "biometric_lock", "pip_mode", "tab_strip", "tab_strip_pos", "tab_strip_autohide", "tab_strip_fullscreen", "bg_play", "video_autoplay",
+            "ad_filters", "ad_whitelist", "cookie_banners", "popup_blocker", "privacy_shield", "biometric_lock", "pip_mode", "tab_strip", "tab_strip_pos", "tab_strip_autohide", "bg_play", "video_autoplay",
             "offer_translate", "translate_settings", "bottom_bar_icons", "menu_folders", "home_page",
             "restore_session", "dark_ui_theme", "backup_buttons", "clear_cache"
     );
@@ -278,7 +278,6 @@ public class MainActivity extends AppCompatActivity {
     private boolean tabStripEnabled = true;
     private String tabStripPosition = "bottom"; // "top" or "bottom"
     private boolean tabStripAutoHide = true;
-    private boolean tabStripFullScreen = true;
     private HorizontalScrollView tabStripScroll;
     private LinearLayout tabStripContainer;
     private View tabStripDivider;
@@ -546,6 +545,7 @@ public class MainActivity extends AppCompatActivity {
     private boolean normalBottomBarHidden = false;
     private boolean normalTabStripHidden = false;
     private int lastStableNavBarBottomPx = 0;
+    private int lastStableStatusBarTopPx = 0;
     private int lastImeBottomPx = 0;
     private int lastCutoutTopPx = 0;
 
@@ -556,6 +556,7 @@ public class MainActivity extends AppCompatActivity {
     private float chromeTouchDirAnchorY = 0f;
     private int chromeTouchMoveDir = 0; // +1 finger moving down (reveal), -1 finger moving up (hide)
     private boolean chromeTouchOnBar = false;
+    private boolean chromeTouchOnSystemTopEdge = false;
     private boolean chromeTouchHandled = false;
 
     private final Runnable fsAutoHideRunnable = () -> {
@@ -900,7 +901,6 @@ public class MainActivity extends AppCompatActivity {
                     .apply();
         }
         tabStripAutoHide = prefs.getBoolean("tab_strip_auto_hide", true);
-        tabStripFullScreen = prefs.getBoolean("tab_strip_full_screen", true);
         globalPrivacyShield = prefs.getBoolean("global_privacy_shield", true);
         biometricLockMode = prefs.getInt("biometric_lock_mode", 0);
         globalAdblockEnabled = prefs.getBoolean("global_adblock", true);
@@ -2246,6 +2246,7 @@ public class MainActivity extends AppCompatActivity {
 
         ViewCompat.setOnApplyWindowInsetsListener(outerRoot, (v, windowInsets) -> {
             Insets sysBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+            Insets statusBarsStable = windowInsets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars());
             Insets navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
             Insets navBarsStable = windowInsets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars());
             Insets cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout());
@@ -2254,6 +2255,10 @@ public class MainActivity extends AppCompatActivity {
             int measuredNavBottom = Math.max(navBars.bottom, navBarsStable.bottom);
             if (measuredNavBottom > 0) {
                 lastStableNavBarBottomPx = measuredNavBottom;
+            }
+            int measuredStatusTop = Math.max(sysBars.top, Math.max(statusBarsStable.top, cutout.top));
+            if (measuredStatusTop > 0) {
+                lastStableStatusBarTopPx = measuredStatusTop;
             }
             lastImeBottomPx = Math.max(0, imeBars.bottom);
             lastCutoutTopPx = Math.max(0, cutout.top);
@@ -3832,13 +3837,9 @@ public class MainActivity extends AppCompatActivity {
             boolean fsStripRevealed = (fsState == FS_STATE_REVEALED);
             showBottomBar = fsRevealed && !emptyBar && !findOpen;
 
-            // In Full Screen mode: tab strip ALWAYS auto-hides with timeout (FS_STATE_HIDDEN)
-            // and appears ONLY on downward scroll or floating ▲ tap (FS_STATE_REVEALED).
-            if (!tabStripEnabled || findOpen || !fsStripRevealed) {
-                showTabStrip = false;
-            } else {
-                showTabStrip = !singleTab || tabStripFullScreen;
-            }
+            // In Full Screen mode: tab strip shows ONLY when 2+ tabs are open,
+            // auto-hides with timeout (FS_STATE_HIDDEN), and appears on downward scroll or ▲ tap.
+            showTabStrip = tabStripEnabled && !singleTab && !findOpen && fsStripRevealed;
 
             // Single unhide floating button ▲: visible when FS bars hidden, or always if user enabled Always Visible
             showFloatBottom = bottomRightAlways || !fsRevealed;
@@ -4557,6 +4558,7 @@ public class MainActivity extends AppCompatActivity {
             chromeTouchDirAnchorY = rawY;
             chromeTouchMoveDir = 0;
             chromeTouchHandled = false;
+            chromeTouchOnSystemTopEdge = (rawY < getTopSystemGestureDeadZonePx());
             chromeTouchOnBar = isRawPointInsideView(bottomBar, rawX, rawY)
                     || isRawPointInsideView(tabStripScroll, rawX, rawY)
                     || isRawPointInsideView(fsBottomChromeOverlay, rawX, rawY)
@@ -4582,7 +4584,7 @@ public class MainActivity extends AppCompatActivity {
         // Dispatch to child views first so edgeDragging / pullDragging states are up to date
         boolean handled = super.dispatchTouchEvent(ev);
 
-        if (!chromeTouchOnBar && customVideoView == null && !isUserInteractingWithChrome()) {
+        if (!chromeTouchOnBar && !chromeTouchOnSystemTopEdge && customVideoView == null && !isUserInteractingWithChrome()) {
             if (act == MotionEvent.ACTION_MOVE) {
                 float stepY = rawY - chromeTouchLastY;
                 chromeTouchLastY = rawY;
@@ -4605,15 +4607,18 @@ public class MainActivity extends AppCompatActivity {
                     handleChromeVerticalDrag(rawY - chromeTouchDirAnchorY, rawX - chromeTouchDownX);
                 }
                 chromeTouchOnBar = false;
+                chromeTouchOnSystemTopEdge = false;
                 chromeTouchHandled = false;
                 chromeTouchMoveDir = 0;
             } else if (act == MotionEvent.ACTION_CANCEL) {
                 chromeTouchOnBar = false;
+                chromeTouchOnSystemTopEdge = false;
                 chromeTouchHandled = false;
                 chromeTouchMoveDir = 0;
             }
         } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
             chromeTouchOnBar = false;
+            chromeTouchOnSystemTopEdge = false;
             chromeTouchHandled = false;
             chromeTouchMoveDir = 0;
         }
@@ -5645,6 +5650,11 @@ public class MainActivity extends AppCompatActivity {
         gestureIndicator.setVisibility(View.VISIBLE);
     }
 
+    private int getTopSystemGestureDeadZonePx() {
+        int baseTop = Math.max(lastStableStatusBarTopPx, lastCutoutTopPx);
+        return Math.max(dp(56), baseTop + dp(28));
+    }
+
     private boolean handlePullToRefresh(MotionEvent ev, boolean intercept) {
         if ((!pullDownOpensSettings && !pullDownOpensRefresh) || customVideoView != null || ev.getPointerCount() > 1) {
             pullEligible = false;
@@ -5652,18 +5662,22 @@ public class MainActivity extends AppCompatActivity {
             if (pullRefreshIndicator != null) pullRefreshIndicator.setVisibility(View.GONE);
             return false;
         }
-        // Strict top-edge zone ONLY (~8 mm from top border, accounting for display cutout in Full Screen)
-        int topEdgeZone = isFullScreenMode ? (lastCutoutTopPx + dp(44)) : dp(52);
+        // Reserve top ~1.1 cm exclusively for Android status bar / notification shade / Control Center;
+        // browser pull-down works cleanly in the upper page band right below it (~1.1 cm to ~3.5 cm).
+        int topDeadZone = getTopSystemGestureDeadZonePx();
+        int pullMaxRawY = topDeadZone + dp(150);
         int triggerDist = dp(88);
 
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 pullStartX = ev.getX();
                 pullStartY = ev.getY();
+                float startRawY = ev.getRawY();
                 pullDragging = false;
                 BrowserTab tDown = getCurrentTab();
                 pullEligible = (edgeSide == 0
-                        && pullStartY <= topEdgeZone
+                        && startRawY >= topDeadZone
+                        && startRawY <= pullMaxRawY
                         && tDown != null && tDown.webView != null
                         && tDown.webView.getScrollY() == 0
                         && !tDown.webView.canScrollVertically(-1));
@@ -13859,7 +13873,6 @@ JSONArray tbArr = new JSONArray();
             settings.put("tabStripEnabled", tabStripEnabled);
             settings.put("tabStripPosition", tabStripPosition);
             settings.put("tabStripAutoHide", tabStripAutoHide);
-            settings.put("tabStripFullScreen", tabStripFullScreen);
             settings.put("bottomRightAlways", bottomRightAlways);
             settings.put("bottomBtnXPct", bottomBtnXPct);
             settings.put("bottomBtnYPct", bottomBtnYPct);
@@ -14151,7 +14164,6 @@ JSONArray tbArr = new JSONArray();
                 tabStripEnabled = st.optBoolean("tabStripEnabled", tabStripEnabled);
                 tabStripPosition = "top".equals(st.optString("tabStripPosition", tabStripPosition)) ? "top" : "bottom";
                 tabStripAutoHide = st.optBoolean("tabStripAutoHide", tabStripAutoHide);
-                tabStripFullScreen = st.optBoolean("tabStripFullScreen", tabStripFullScreen);
                 bottomRightAlways = st.optBoolean("bottomRightAlways", bottomRightAlways);
                 bottomBtnXPct = clampPct((float) st.optDouble("bottomBtnXPct", bottomBtnXPct));
                 bottomBtnYPct = clampPct((float) st.optDouble("bottomBtnYPct", bottomBtnYPct));
@@ -14197,7 +14209,6 @@ JSONArray tbArr = new JSONArray();
                         .putBoolean("tab_strip_enabled", tabStripEnabled)
                         .putString("tab_strip_position", tabStripPosition)
                         .putBoolean("tab_strip_auto_hide", tabStripAutoHide)
-                        .putBoolean("tab_strip_full_screen", tabStripFullScreen)
                         .putBoolean("bottom_right_always", bottomRightAlways)
                         .putFloat("bottom_btn_x_pct", bottomBtnXPct)
                         .putFloat("bottom_btn_y_pct", bottomBtnYPct)
@@ -15964,7 +15975,7 @@ JSONArray tbArr = new JSONArray();
         if (!prefs.getBoolean("v102_1_strip_placed", false)) {
             int pipI = listLoaded.indexOf("pip_mode");
             if (pipI >= 0) {
-                String[] sKeys = {"tab_strip", "tab_strip_pos", "tab_strip_autohide", "tab_strip_fullscreen"};
+                String[] sKeys = {"tab_strip", "tab_strip_pos", "tab_strip_autohide"};
                 int ins = pipI + 1;
                 for (String k : sKeys) {
                     int ki = listLoaded.indexOf(k);
@@ -15976,16 +15987,6 @@ JSONArray tbArr = new JSONArray();
                 }
             }
             prefs.edit().putBoolean("v102_1_strip_placed", true).apply();
-        }
-        if (!prefs.getBoolean("v102_8_strip_fs_placed", false)) {
-            int ahI = listLoaded.indexOf("tab_strip_autohide");
-            int fsI = listLoaded.indexOf("tab_strip_fullscreen");
-            if (ahI >= 0 && fsI >= 0 && fsI != ahI + 1) {
-                listLoaded.remove(fsI);
-                if (fsI < ahI) ahI--;
-                listLoaded.add(ahI + 1, "tab_strip_fullscreen");
-            }
-            prefs.edit().putBoolean("v102_8_strip_fs_placed", true).apply();
         }
         if (!prefs.getBoolean("v103_2_float_btn_placed", false)) {
             int ahbI = listLoaded.indexOf("auto_hide_bar");
@@ -16142,7 +16143,6 @@ JSONArray tbArr = new JSONArray();
             case "tab_strip": return "Tab Strip";
             case "tab_strip_pos": return "Strip Pos";
             case "tab_strip_autohide": return "Strip Hide";
-            case "tab_strip_fullscreen": return "FS 1-Tab";
             case "bg_play": return "BG Play";
             case "video_autoplay": return "Autoplay";
             case "ext_ip_whois": return "Geo/Whois";
@@ -16222,7 +16222,6 @@ JSONArray tbArr = new JSONArray();
             case "tab_strip": return "▤";
             case "tab_strip_pos": return "⇅";
             case "tab_strip_autohide": return "⇕";
-            case "tab_strip_fullscreen": return "▤";
             case "bg_play": return "▷";
             case "video_autoplay": return "▶";
             case "ext_ip_whois": return "⊕";
@@ -16321,7 +16320,6 @@ JSONArray tbArr = new JSONArray();
             case "tab_strip": return "Horizontal tab strip";
             case "tab_strip_pos": return "Tab strip position (Top / Bottom)";
             case "tab_strip_autohide": return "Auto-hide tab strip on scroll";
-            case "tab_strip_fullscreen": return "Tab strip in Full Screen (1 tab)";
             case "bg_play": return "Background playback";
             case "video_autoplay": return "Allow video autoplay";
             case "ext_ip_whois": return "Country Flags & IP Whois";
@@ -17935,15 +17933,6 @@ JSONArray tbArr = new JSONArray();
                     dialog.dismiss();
                 });
                 break;
-            case "tab_strip_fullscreen":
-                addMinimalTopToggle(parent, icon, label, tabStripFullScreen, v -> {
-                    tabStripFullScreen = !tabStripFullScreen;
-                    prefs.edit().putBoolean("tab_strip_full_screen", tabStripFullScreen).apply();
-                    refreshTabStripUi();
-                    Toast.makeText(this, tabStripFullScreen ? "Tab strip in Full Screen (1 tab) ON" : "Tab strip in Full Screen (1 tab) OFF", Toast.LENGTH_SHORT).show();
-                    dialog.dismiss();
-                });
-                break;
             case "popup_blocker":
                 addMinimalTopToggle(parent, icon, label, globalPopupBlocker, v -> {
                     globalPopupBlocker = !globalPopupBlocker;
@@ -18718,13 +18707,6 @@ JSONArray tbArr = new JSONArray();
                     if (!checked) normalTabStripHidden = false;
                     prefs.edit().putBoolean("tab_strip_auto_hide", checked).apply();
                     renderChromeState();
-                });
-                break;
-            case "tab_strip_fullscreen":
-                addMinimalSwitchRow(list, "▤", lbl, tabStripFullScreen, checked -> {
-                    tabStripFullScreen = checked;
-                    prefs.edit().putBoolean("tab_strip_full_screen", checked).apply();
-                    refreshTabStripUi();
                 });
                 break;
             case "bg_play":
