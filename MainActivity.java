@@ -4247,9 +4247,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             return;
         }
         bottomBarAutoHidden = hidden;
-        if (tabStripAutoHide && (!tabStripEnabled || tabs.size() > 1)) {
-            tabStripAutoHidden = hidden;
-        } else if (!tabStripAutoHide) {
+        if (!hidden || !tabStripAutoHide) {
             tabStripAutoHidden = false;
         }
         lastAutoHideToggleMs = System.currentTimeMillis();
@@ -4307,6 +4305,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             topRightHiddenByScroll = false;
             scrollAccumY = 0;
             if (isFullScreenMode) {
+                boolean wasStripHidden = tabStripAutoHidden;
                 if (tabStripAutoHidden) tabStripAutoHidden = false;
                 if (!fullScreenBarsRevealed) {
                     setFullScreenBarsRevealed(true);
@@ -4314,6 +4313,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
                     syncTabStripVisibility();
                 }
+                if (wasStripHidden) lastAutoHideToggleMs = now;
             } else {
                 showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
                 if (tabStripAutoHidden) tabStripAutoHidden = false;
@@ -4337,12 +4337,19 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (isFullScreenMode) {
             if (scrollAccumY > dp(24) && scrollY > dp(24)
                     && (!recentTouch || lastWebTouchDir != -1)) {
-                if (tabStripFullScreen && tabStripAutoHide && !tabStripAutoHidden) {
+                boolean changed = false;
+                if (tabStripFullScreen && tabStripEnabled && tabStripAutoHide && !tabStripAutoHidden) {
                     tabStripAutoHidden = true;
                     syncTabStripVisibility();
+                    changed = true;
                 }
                 if (fullScreenBarsRevealed || !systemNavBarAutoHidden) {
                     setFullScreenBarsRevealed(false);
+                    changed = true;
+                }
+                if (changed) {
+                    lastAutoHideToggleMs = now;
+                    scrollAccumY = 0;
                 }
             }
             return;
@@ -4352,21 +4359,29 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (!wantAutoHide) return;
 
         boolean barHidden = !autoHideBottomBar || (bottomBarAutoHidden && systemNavBarAutoHidden);
-        boolean stripEffectiveAutoHide = tabStripAutoHide && (!tabStripEnabled || tabs.size() > 1);
+        boolean stripEffectiveAutoHide = tabStripAutoHide && tabStripEnabled && tabs.size() > 1;
         boolean stripHidden = !stripEffectiveAutoHide || tabStripAutoHidden;
         boolean allWantedHidden = barHidden && stripHidden;
 
         if (!allWantedHidden && scrollAccumY > dp(24) && scrollY > dp(24) && (!recentTouch || lastWebTouchDir != -1)) {
+            boolean changed = false;
             if (autoHideBottomBar) {
                 if (!bottomBarAutoHidden) {
                     setBottomBarAutoHidden(true);
+                    changed = true;
                 } else if (!systemNavBarAutoHidden) {
                     hideSystemNavBarOnly();
+                    changed = true;
                 }
             }
-            if (tabStripAutoHide && !tabStripAutoHidden) {
+            if (stripEffectiveAutoHide && !tabStripAutoHidden) {
                 tabStripAutoHidden = true;
                 syncTabStripVisibility();
+                changed = true;
+            }
+            if (changed) {
+                lastAutoHideToggleMs = now;
+                scrollAccumY = 0;
             }
         }
     }
@@ -16434,7 +16449,7 @@ JSONArray tbArr = new JSONArray();
             case "pip_mode": return "Picture-in-Picture (PiP) video";
             case "tab_strip": return "Horizontal tab strip";
             case "tab_strip_pos": return "Tab strip position (Top / Bottom)";
-            case "tab_strip_autohide": return "Auto-hide tab strip on scroll";
+            case "tab_strip_autohide": return "Auto-hide tab strip on scroll (Normal & FS)";
             case "bg_play": return "Background playback";
             case "video_autoplay": return "Allow video autoplay";
             case "ext_ip_whois": return "Country Flags & IP Whois";
@@ -19104,7 +19119,7 @@ JSONArray tbArr = new JSONArray();
                     prefs.edit().putBoolean("tab_strip_auto_hide", checked).apply();
                     syncTabStripVisibility();
                 });
-                addMinimalSwitchRow(list, "▤", "Tab strip in Full Screen (always 1 line)", tabStripFullScreen, checked -> {
+                addMinimalSwitchRow(list, "▤", "Tab strip in Full Screen (incl. 1 tab)", tabStripFullScreen, checked -> {
                     tabStripFullScreen = checked;
                     prefs.edit().putBoolean("tab_strip_full_screen", checked).apply();
                     refreshTabStripUi();
