@@ -13,6 +13,57 @@
   const isBuiltinHomeFile = (location.protocol === 'file:' && /home\.html$/i.test(location.pathname || ''));
   if (location.protocol === 'file:' && !isBuiltinHomeFile) return;
 
+  // Protect HTML5 video players, seek bars, sliders & horizontal carousels from native edge-swipe / pull-down gestures
+  if (!isBuiltinHomeFile) {
+    try {
+      const __hudMediaSliderRe = /video|player|seek|scrub|progress|slider|timeline|range|volume|ytp-|vjs-|jw-|plyr|shaka|brid|carousel|swiper/i;
+      const __hudShouldSuppressGesture = function(target) {
+        let el = target && target.nodeType === 1 ? target : (target && target.parentElement ? target.parentElement : null);
+        let depth = 0;
+        while (el && depth < 7) {
+          const tag = (el.tagName || '').toUpperCase();
+          if (tag === 'VIDEO' || tag === 'AUDIO' || tag === 'CANVAS' || tag === 'SELECT') return true;
+          if (tag === 'INPUT') {
+            const tp = (el.type || '').toLowerCase();
+            if (tp === 'range') return true;
+          }
+          const role = el.getAttribute ? (el.getAttribute('role') || '').toLowerCase() : '';
+          if (role === 'slider' || role === 'progressbar') return true;
+          const cls = typeof el.className === 'string' ? el.className : '';
+          const idStr = el.id || '';
+          if ((cls && __hudMediaSliderRe.test(cls)) || (idStr && __hudMediaSliderRe.test(idStr))) return true;
+          if (depth < 4 && el !== document.documentElement && el !== document.body && el.scrollWidth > el.clientWidth + 14) {
+            try {
+              const ox = window.getComputedStyle(el).overflowX;
+              if (ox === 'auto' || ox === 'scroll') return true;
+            } catch (e) {}
+          }
+          el = el.parentElement;
+          depth++;
+        }
+        return false;
+      };
+      document.addEventListener('touchstart', function(ev) {
+        try {
+          if (window.HudBridge && typeof window.HudBridge.setWebTouchSuppressGestures === 'function') {
+            if (__hudShouldSuppressGesture(ev.target)) {
+              window.HudBridge.setWebTouchSuppressGestures(true);
+            }
+          }
+        } catch (e) {}
+      }, { capture: true, passive: true });
+      const __hudClearSuppress = function() {
+        try {
+          if (window.HudBridge && typeof window.HudBridge.setWebTouchSuppressGestures === 'function') {
+            window.HudBridge.setWebTouchSuppressGestures(false);
+          }
+        } catch (e) {}
+      };
+      document.addEventListener('touchend', __hudClearSuppress, { capture: true, passive: true });
+      document.addEventListener('touchcancel', __hudClearSuppress, { capture: true, passive: true });
+    } catch (e) {}
+  }
+
   const isSubFrame = (function() {
     try { return window.self !== window.top; } catch (e) { return true; }
   })();

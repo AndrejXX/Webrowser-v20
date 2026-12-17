@@ -402,6 +402,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private float pullStartY = 0f;
     private boolean pullEligible = false;
     private boolean pullDragging = false;
+    private volatile boolean webTouchSuppressGestures = false;
 
     // Last touch position on active WebView for precise Long-Press inspection
     private float lastWebTouchX = 0f;
@@ -1739,11 +1740,22 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
             @Override
             public boolean onInterceptTouchEvent(MotionEvent ev) {
-                if (ev != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                if (ev == null) return false;
+                int act = ev.getActionMasked();
+                if (act == MotionEvent.ACTION_DOWN) {
+                    webTouchSuppressGestures = false;
                     touchOnFloatingBtn = isTouchOnFloatingButton(ev);
+                } else if (act == MotionEvent.ACTION_POINTER_DOWN) {
+                    edgeSide = 0;
+                    edgeDragging = false;
+                    pullEligible = false;
+                    pullDragging = false;
+                    if (gestureIndicator != null) gestureIndicator.setVisibility(View.GONE);
+                    if (pullRefreshIndicator != null) pullRefreshIndicator.setVisibility(View.GONE);
+                    return false;
                 }
-                if (touchOnFloatingBtn) {
-                    if (ev != null && (ev.getActionMasked() == MotionEvent.ACTION_UP || ev.getActionMasked() == MotionEvent.ACTION_CANCEL)) {
+                if (touchOnFloatingBtn || customVideoView != null) {
+                    if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
                         touchOnFloatingBtn = false;
                     }
                     return false;
@@ -5562,14 +5574,18 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     // EDGE-SWIPE (BACK/FORWARD), PULL-TO-REFRESH & BOTTOM BAR GESTURES
     // =========================================================================
     private boolean handleEdgeSwipe(MotionEvent ev, boolean intercept) {
-        if (!edgeGesturesEnabled) {
+        if (!edgeGesturesEnabled || customVideoView != null || ev.getPointerCount() > 1) {
             edgeSide = 0;
             edgeDragging = false;
+            if (gestureIndicator != null) gestureIndicator.setVisibility(View.GONE);
             return false;
         }
-        int edgeZone = dp(54);
-        int triggerDist = dp(64);
-        int width = webContainer.getWidth();
+        // Strict narrow edge zone (~3.8 mm from left/right border) so video seek bars & sliders are never stolen
+        int edgeZone = dp(24);
+        int triggerDist = dp(72);
+        int width = (swipeWrapperView != null && swipeWrapperView.getWidth() > 0)
+                ? swipeWrapperView.getWidth()
+                : webContainer.getWidth();
 
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
@@ -5579,7 +5595,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 if (edgeStartX <= edgeZone) {
                     edgeSide = -1;
                 } else if (width > 0 && edgeStartX >= width - edgeZone) {
-                    edgeSide = 1;
+                    BrowserTab curTab = getCurrentTab();
+                    boolean canFwd = curTab != null && curTab.webView != null && curTab.webView.canGoForward();
+                    edgeSide = canFwd ? 1 : 0;
                 } else {
                     edgeSide = 0;
                 }
@@ -5587,19 +5605,25 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
             case MotionEvent.ACTION_MOVE:
                 if (edgeSide == 0) return false;
+                if (webTouchSuppressGestures) {
+                    edgeSide = 0;
+                    edgeDragging = false;
+                    if (gestureIndicator != null) gestureIndicator.setVisibility(View.GONE);
+                    return false;
+                }
                 float dx = ev.getX() - edgeStartX;
                 float dy = ev.getY() - edgeStartY;
                 float absX = Math.abs(dx);
                 float absY = Math.abs(dy);
 
                 if (!edgeDragging) {
-                    boolean validDir = (edgeSide == -1 && dx > dp(22)) || (edgeSide == 1 && dx < -dp(22));
-                    if (validDir && absX > absY * 1.5f) {
+                    boolean validDir = (edgeSide == -1 && dx > dp(26)) || (edgeSide == 1 && dx < -dp(26));
+                    if (validDir && absX > absY * 1.8f) {
                         edgeDragging = true;
                         showEdgeIndicator(dx, triggerDist);
                         return true;
                     }
-                    if (absY > dp(28)) edgeSide = 0;
+                    if (absY > dp(24)) edgeSide = 0;
                     return false;
                 } else {
                     showEdgeIndicator(dx, triggerDist);
@@ -5657,12 +5681,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private boolean handlePullToRefresh(MotionEvent ev, boolean intercept) {
-        if (!pullDownOpensSettings && !pullDownOpensRefresh) {
+        if ((!pullDownOpensSettings && !pullDownOpensRefresh) || customVideoView != null || ev.getPointerCount() > 1) {
             pullEligible = false;
             pullDragging = false;
+            if (pullRefreshIndicator != null) pullRefreshIndicator.setVisibility(View.GONE);
             return false;
         }
-        int triggerDist = dp(86);
+        // Strict top-edge zone ONLY (~8 mm from top border, accounting for display cutout in Full Screen)
+        int topEdgeZone = isFullScreenMode ? (lastCutoutTopPx + dp(44)) : dp(52);
+        int triggerDist = dp(88);
 
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
@@ -5670,17 +5697,25 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 pullStartY = ev.getY();
                 pullDragging = false;
                 BrowserTab tDown = getCurrentTab();
-                pullEligible = (edgeSide == 0 && tDown != null && tDown.webView != null
+                pullEligible = (edgeSide == 0
+                        && pullStartY <= topEdgeZone
+                        && tDown != null && tDown.webView != null
                         && tDown.webView.getScrollY() == 0
                         && !tDown.webView.canScrollVertically(-1));
                 return false;
 
             case MotionEvent.ACTION_MOVE:
                 if (!pullEligible || edgeDragging) return false;
+                if (webTouchSuppressGestures) {
+                    pullEligible = false;
+                    pullDragging = false;
+                    if (pullRefreshIndicator != null) pullRefreshIndicator.setVisibility(View.GONE);
+                    return false;
+                }
                 float dy = ev.getY() - pullStartY;
                 float dx = ev.getX() - pullStartX;
                 if (!pullDragging) {
-                    if (dy > dp(26) && dy > Math.abs(dx) * 1.6f) {
+                    if (dy > dp(28) && dy > Math.abs(dx) * 1.8f) {
                         BrowserTab tMove = getCurrentTab();
                         if (tMove != null && tMove.webView != null
                                 && tMove.webView.getScrollY() == 0
@@ -5693,7 +5728,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                             return false;
                         }
                     }
-                    if (dy < -dp(12) || Math.abs(dx) > dp(26)) pullEligible = false;
+                    if (dy < -dp(12) || Math.abs(dx) > dp(24)) pullEligible = false;
                     return false;
                 } else {
                     if (dy <= dp(8)) pullRefreshIndicator.setVisibility(View.GONE);
@@ -20583,6 +20618,11 @@ JSONArray tbArr = new JSONArray();
         private String resolveEffectiveHost(String frameHost) {
             String pageHost = extractHost(tab.url);
             return !TextUtils.isEmpty(pageHost) ? pageHost : (frameHost == null ? "" : frameHost);
+        }
+
+        @JavascriptInterface
+        public void setWebTouchSuppressGestures(boolean suppress) {
+            webTouchSuppressGestures = suppress;
         }
 
         @JavascriptInterface
