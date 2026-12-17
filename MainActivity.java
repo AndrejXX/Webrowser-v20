@@ -202,7 +202,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private static final List<String> DEFAULT_MENU_LIST_ORDER = Arrays.asList(
             "bookmarks", "downloads", "offline_pages", "passwords", "reopen_tab", "incognito_tab",
-            "force_dark", "dark_engine", "auto_hide_bar", "edge_gestures", "pull_down_gesture", "hide_google_ai", "pinch_zoom", "native_address_bar", "font_size", "grid_icon_size",
+            "force_dark", "dark_engine", "auto_hide_bar", "floating_btn_always", "floating_btn_pos", "edge_gestures", "pull_down_gesture", "hide_google_ai", "pinch_zoom", "native_address_bar", "font_size", "grid_icon_size",
             "site_dark", "site_adblock",
             "save_offline", "download_video", "reader_mode", "tts_reader", "news_feed", "export_pdf", "full_screenshot", "qr_generator", "ip_whois", "add_speed_dial", "legacy_chromium",
             "ad_filters", "ad_whitelist", "cookie_banners", "popup_blocker", "privacy_shield", "biometric_lock", "pip_mode", "tab_strip", "tab_strip_pos", "tab_strip_autohide", "tab_strip_fullscreen", "bg_play", "video_autoplay",
@@ -279,12 +279,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean tabStripEnabled = true;
     private String tabStripPosition = "bottom"; // "top" or "bottom"
     private boolean tabStripAutoHide = true;
-    private boolean tabStripAutoHidden = false;
     private boolean tabStripFullScreen = true;
-    private boolean singleTabFsHiddenAfterBar = false;
     private HorizontalScrollView tabStripScroll;
     private LinearLayout tabStripContainer;
     private View tabStripDivider;
+    private LinearLayout fsTopChromeOverlay;
+    private LinearLayout fsBottomChromeOverlay;
+    private View fsNavBarSpacer;
     private boolean globalPrivacyShield = true;
     private int biometricLockMode = 0; // 0=Off, 1=Passwords, 2=Passwords+Incognito
     private volatile boolean isVideoPlayingNow = false;
@@ -318,14 +319,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private View pageCoverView;
     private TextView gestureIndicator;
     private TextView pullRefreshIndicator;
-    private TextView fullScreenExitBtn;
     private TextView floatingMenuBtn;
-    private TextView topRightMenuBtn;
-    private boolean topRightMenuAlways = false;
-    private boolean topRightHiddenByScroll = false;
     private boolean bottomRightAlways = false;
-    private float topBtnXPct = 100f;
-    private float topBtnYPct = 1f;
     private float bottomBtnXPct = 100f;
     private float bottomBtnYPct = 98f;
     private LinearLayout undoBanner;
@@ -485,6 +480,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean saveBrowsingHistory = true;
     private boolean autoClearHistoryOnExit = false;
     private String customHomeUrl = BUILTIN_HOME_URL;
+    private boolean globalFullScreen = false;
     private boolean isFullScreenMode = false;
     private boolean isOneHandMode = false;
     private boolean autoHideBottomBar = false;
@@ -528,41 +524,53 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean timerTtsReady = false;
     private int textZoomPercent = 100;
     private int gridIconScalePercent = 100;
+    // =========================================================================
+    // FULL SCREEN & AUTO-HIDE STATE MACHINE (v103.0 CLEAN-SLATE ARCHITECTURE)
+    // =========================================================================
     private static final long NAV_BAR_REVEAL_MS = 2500L;
-    private boolean bottomBarAutoHidden = false;
-    private boolean systemNavBarAutoHidden = false;
-    private boolean fullScreenBarsRevealed = false;
-    private long lastNavBarToggleMs = 0L;
-    private float autoHideTouchY = 0f;
-    private int lastWebTouchDir = 0; // +1 = scrolling page down, -1 = scrolling page up
-    private long lastWebTouchMoveMs = 0L;
-    private final Runnable autoHideBarIdleRunnable = () -> {
-        if (autoHideBottomBar && !isFullScreenMode && !bottomBarAutoHidden) {
-            if (urlInput != null && urlInput.hasFocus()) return;
-            if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return;
-            if (urlOverlayPanel != null && urlOverlayPanel.getVisibility() == View.VISIBLE) return;
-            BrowserTab cur = getCurrentTab();
-            if (cur != null && BUILTIN_HOME_URL.equals(cur.url)) return;
-            setBottomBarAutoHidden(true);
-        }
-    };
-    private final Runnable autoHideSystemNavBarRunnable = () -> {
+    private static final int FS_STATE_OFF = 0;      // Normal docked mode
+    private static final int FS_STATE_HIDDEN = 1;   // Full Screen: all bars hidden (clean edge-to-edge)
+    private static final int FS_STATE_REVEALED = 2; // Full Screen: overlay bottom bar (+ tab strip if 2+ tabs) & nav bar visible
+    private static final int FS_STATE_INTERACT = 3; // Full Screen: URL/Find/Overlay active -> bars pinned, idle timer paused
+
+    private int fsState = FS_STATE_OFF;
+    private boolean normalBottomBarHidden = false;
+    private boolean normalTabStripHidden = false;
+    private int lastStableNavBarBottomPx = 0;
+    private int lastImeBottomPx = 0;
+    private int lastCutoutTopPx = 0;
+
+    // Direct finger-drag gesture state (immune to WebView resize & fling bounce)
+    private float chromeTouchDownX = 0f;
+    private float chromeTouchDownY = 0f;
+    private float chromeTouchLastY = 0f;
+    private float chromeTouchDirAnchorY = 0f;
+    private int chromeTouchMoveDir = 0; // +1 finger moving down (reveal), -1 finger moving up (hide)
+    private boolean chromeTouchOnBar = false;
+    private boolean chromeTouchHandled = false;
+
+    private final Runnable fsAutoHideRunnable = () -> {
         if (customVideoView != null) return;
-        if (urlInput != null && urlInput.hasFocus()) return;
-        if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return;
-        if (urlOverlayPanel != null && urlOverlayPanel.getVisibility() == View.VISIBLE) return;
-        if (isFullScreenMode) {
-            setFullScreenBarsRevealed(false);
+        if (isUserInteractingWithChrome()) {
+            if (isFullScreenMode && fsState == FS_STATE_REVEALED) {
+                setFullScreenState(FS_STATE_INTERACT);
+            }
             return;
         }
-        if (autoHideBottomBar) {
+        if (isFullScreenMode) {
+            if (fsState == FS_STATE_REVEALED) {
+                setFullScreenState(FS_STATE_HIDDEN);
+            }
+            return;
+        }
+        if (autoHideBottomBar && !normalBottomBarHidden) {
             BrowserTab cur = getCurrentTab();
             if (cur != null && BUILTIN_HOME_URL.equals(cur.url)) return;
-            hideSystemNavBarOnly();
+            normalBottomBarHidden = true;
+            renderChromeState();
+            reapplySystemBarsForCurrentState();
         }
     };
-    private int scrollAccumY = 0;
-    private long lastAutoHideToggleMs = 0L;
     private boolean suppressAutocomplete = false;
     private boolean copiedTextRevealed = false;
     private String currentClipboardText = "";
@@ -912,11 +920,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         saveBrowsingHistory = prefs.getBoolean("save_browsing_history", true);
         autoClearHistoryOnExit = prefs.getBoolean("auto_clear_history_on_exit", false);
         customHomeUrl = prefs.getString("custom_home_url", BUILTIN_HOME_URL);
+        globalFullScreen = prefs.getBoolean("global_full_screen", false);
         autoHideBottomBar = prefs.getBoolean("auto_hide_bottom_bar", false);
-        topRightMenuAlways = prefs.getBoolean("top_right_menu_always", false);
         bottomRightAlways = prefs.getBoolean("bottom_right_always", false);
-        topBtnXPct = clampPct(prefs.getFloat("top_btn_x_pct", 100f));
-        topBtnYPct = clampPct(prefs.getFloat("top_btn_y_pct", 1f));
         bottomBtnXPct = clampPct(prefs.getFloat("bottom_btn_x_pct", 100f));
         bottomBtnYPct = clampPct(prefs.getFloat("bottom_btn_y_pct", 98f));
         edgeGesturesEnabled = prefs.getBoolean("edge_gestures_enabled", true);
@@ -1179,17 +1185,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         if (isInPictureInPictureMode) {
-            if (bottomBar != null) bottomBar.setVisibility(View.GONE);
-            if (bottomDivider != null) bottomDivider.setVisibility(View.GONE);
             if (progressBar != null) progressBar.setVisibility(View.GONE);
             if (oneHandSpacer != null) oneHandSpacer.setVisibility(View.GONE);
-            if (floatingMenuBtn != null) floatingMenuBtn.setVisibility(View.GONE);
-            if (fullScreenExitBtn != null) fullScreenExitBtn.setVisibility(View.GONE);
             if (urlOverlayPanel != null) urlOverlayPanel.setVisibility(View.GONE);
-            if (tabStripScroll != null) tabStripScroll.setVisibility(View.GONE);
-            if (tabStripDivider != null) tabStripDivider.setVisibility(View.GONE);
+            renderChromeState();
         } else {
-            applyFullScreenState();
+            reapplySystemBarsForCurrentState();
+            renderChromeState();
             updateBottomBarUi();
         }
     }
@@ -1218,11 +1220,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         TimerForegroundService.sAppInForeground = true;
         TimerForegroundService.setUiListener(this);
         pushTimerStateToTabs(TimerForegroundService.buildStateJson(false));
-        if (isFullScreenMode) {
-            applyFullScreenState();
-        } else if (autoHideBottomBar && bottomBarAutoHidden) {
-            hideSystemNavBarOnly();
-        }
+        reapplySystemBarsForCurrentState();
+        renderChromeState();
         BrowserTab t = getCurrentTab();
         if (t != null && t.webView != null) t.webView.onResume();
     }
@@ -1365,8 +1364,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     @Override
     protected void onDestroy() {
         uiHandler.removeCallbacks(downloadProgressPollRunnable);
-        uiHandler.removeCallbacks(autoHideBarIdleRunnable);
-        uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
+        uiHandler.removeCallbacks(fsAutoHideRunnable);
         if (hideDownloadBannerRunnable != null) uiHandler.removeCallbacks(hideDownloadBannerRunnable);
         if (downloadCompleteReceiver != null) {
             try { unregisterReceiver(downloadCompleteReceiver); } catch (Exception ignored) {}
@@ -1796,34 +1794,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         pLp.topMargin = dp(12);
         swipeWrapper.addView(pullRefreshIndicator, pLp);
 
-        // Floating discreet exit pill when Full Screen mode is active
-        fullScreenExitBtn = makeBarButton("⤢", 15, cText());
-        fullScreenExitBtn.setAlpha(0.68f);
-        fullScreenExitBtn.setVisibility(View.GONE);
-        fullScreenExitBtn.setOnClickListener(v -> toggleFullScreenMode());
-        FrameLayout.LayoutParams fsLp = new FrameLayout.LayoutParams(dp(38), dp(38));
-        fsLp.gravity = Gravity.BOTTOM | Gravity.END;
-        fsLp.rightMargin = dp(12);
-        fsLp.bottomMargin = dp(14);
-        swipeWrapper.addView(fullScreenExitBtn, fsLp);
-
-        // Floating contextual bottom button (⤢ in Full Screen, ▲ / ⋮ otherwise) — draggable + X/Y %
-        floatingMenuBtn = makeBarButton("⋮", 18, cText());
+        // Single floating unhide button (▲) — tap reveals bottom bar (auto-hides back to FS after 2.5s), long-press opens Main Menu, drag moves X/Y %
+        floatingMenuBtn = makeBarButton("▲", 16f, cText());
         floatingMenuBtn.setAlpha(0.75f);
         floatingMenuBtn.setVisibility(View.GONE);
         FrameLayout.LayoutParams fmLp = new FrameLayout.LayoutParams(dp(38), dp(38));
         fmLp.gravity = Gravity.TOP | Gravity.START;
         swipeWrapper.addView(floatingMenuBtn, fmLp);
-        attachFloatingButtonDrag(floatingMenuBtn, false, this::handleBottomFloatingButtonTap, this::showMainMenuDialog);
-
-        // Floating top menu button (⋮) — draggable + X/Y %
-        topRightMenuBtn = makeBarButton("⋮", 16f, cText());
-        topRightMenuBtn.setAlpha(0.72f);
-        topRightMenuBtn.setVisibility(View.GONE);
-        FrameLayout.LayoutParams trLp = new FrameLayout.LayoutParams(dp(34), dp(34));
-        trLp.gravity = Gravity.TOP | Gravity.START;
-        swipeWrapper.addView(topRightMenuBtn, trLp);
-        attachFloatingButtonDrag(topRightMenuBtn, true, this::showMainMenuDialog, () -> showFloatingButtonsPositionDialog(null));
+        attachFloatingButtonDrag(floatingMenuBtn, this::handleBottomFloatingButtonTap, this::showMainMenuDialog);
         swipeWrapper.post(this::updateAllFloatingButtonPositions);
 
         // Soul-style Quick Dial + Copied Text + Autocomplete Overlay Panel (shown when URL bar is tapped)
@@ -2238,10 +2216,36 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         ));
 
         initTabStripViews();
-        applyTabStripPlacementAndVisibility();
-        refreshTabStripUi();
 
         outerRoot.addView(rootLayout);
+
+        // 5b. Full Screen Overlay Chrome Containers (ZERO WebView resize when bars reveal/hide!)
+        fsTopChromeOverlay = new LinearLayout(this);
+        fsTopChromeOverlay.setOrientation(LinearLayout.VERTICAL);
+        fsTopChromeOverlay.setClickable(true);
+        fsTopChromeOverlay.setVisibility(View.GONE);
+        FrameLayout.LayoutParams fsTopLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        fsTopLp.gravity = Gravity.TOP;
+        outerRoot.addView(fsTopChromeOverlay, fsTopLp);
+
+        fsBottomChromeOverlay = new LinearLayout(this);
+        fsBottomChromeOverlay.setOrientation(LinearLayout.VERTICAL);
+        fsBottomChromeOverlay.setClickable(true);
+        fsBottomChromeOverlay.setVisibility(View.GONE);
+        FrameLayout.LayoutParams fsBotLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        fsBotLp.gravity = Gravity.BOTTOM;
+        outerRoot.addView(fsBottomChromeOverlay, fsBotLp);
+
+        fsNavBarSpacer = new View(this);
+        fsNavBarSpacer.setBackgroundColor(cSurface());
+        fsNavBarSpacer.setVisibility(View.GONE);
+
+        reparentChromeForCurrentMode();
+        refreshTabStripUi();
 
         // 6. HTML5 Video Fullscreen Overlay
         videoFullscreenContainer = new FrameLayout(this);
@@ -2256,25 +2260,27 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         ViewCompat.setOnApplyWindowInsetsListener(outerRoot, (v, windowInsets) -> {
             Insets sysBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
             Insets navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
+            Insets navBarsStable = windowInsets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars());
             Insets cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout());
             Insets imeBars = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
-            int prevBottomPad = rootLayout.getPaddingBottom();
-            int nextBottomPad;
+
+            int measuredNavBottom = Math.max(navBars.bottom, navBarsStable.bottom);
+            if (measuredNavBottom > 0) {
+                lastStableNavBarBottomPx = measuredNavBottom;
+            }
+            lastImeBottomPx = Math.max(0, imeBars.bottom);
+            lastCutoutTopPx = Math.max(0, cutout.top);
+
             if (isFullScreenMode) {
-                nextBottomPad = fullScreenBarsRevealed
-                        ? Math.max(navBars.bottom, imeBars.bottom)
-                        : Math.max(0, imeBars.bottom);
-                rootLayout.setPadding(0, 0, 0, nextBottomPad);
+                // Full Screen: rootLayout NEVER changes padding on system nav-bar show/hide -> ZERO WebView resize!
+                rootLayout.setPadding(0, 0, 0, lastImeBottomPx);
+                renderChromeState();
             } else {
                 int leftPad = Math.max(sysBars.left, cutout.left);
                 int topPad = Math.max(sysBars.top, cutout.top);
                 int rightPad = Math.max(sysBars.right, cutout.right);
-                nextBottomPad = Math.max(sysBars.bottom, imeBars.bottom);
-                rootLayout.setPadding(leftPad, topPad, rightPad, nextBottomPad);
-            }
-            if (nextBottomPad != prevBottomPad) {
-                lastNavBarToggleMs = System.currentTimeMillis();
-                scrollAccumY = 0;
+                int bottomPad = Math.max(sysBars.bottom, lastImeBottomPx);
+                rootLayout.setPadding(leftPad, topPad, rightPad, bottomPad);
             }
             return windowInsets;
         });
@@ -2348,8 +2354,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 if (btnUrlCopy != null) btnUrlCopy.setVisibility(View.GONE);
                 if (btnUrlPaste != null) btnUrlPaste.setVisibility(View.GONE);
                 if (btnUrlShare != null) btnUrlShare.setVisibility(View.GONE);
+                if (isFullScreenMode && fsState == FS_STATE_INTERACT && !isUserInteractingWithChrome()) {
+                    setFullScreenState(FS_STATE_REVEALED);
+                }
             } else {
                 urlUserTyped = false;
+                if (isFullScreenMode) {
+                    setFullScreenState(FS_STATE_INTERACT);
+                }
                 updateUrlClearButtonVisibility();
                 showUrlOverlayPanel(true);
             }
@@ -3298,7 +3310,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private void showUrlOverlayPanel(boolean showQuickDial) {
         if (nativeAddressBarMode || urlOverlayPanel == null) return;
-        setBottomBarAutoHidden(false);
+        if (isFullScreenMode) {
+            setFullScreenState(FS_STATE_INTERACT);
+        } else {
+            revealNormalChrome(false);
+        }
         closeFindBar();
 
         populateQuickDialOverlayGrid();
@@ -3330,6 +3346,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         } else {
             urlOverlayPanel.setVisibility(View.GONE);
         }
+        renderChromeState();
     }
 
     private void dismissUrlOverlayPanel() {
@@ -3340,6 +3357,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (btnUrlCopy != null) btnUrlCopy.setVisibility(View.GONE);
         if (btnUrlPaste != null) btnUrlPaste.setVisibility(View.GONE);
         if (btnUrlShare != null) btnUrlShare.setVisibility(View.GONE);
+        if (isFullScreenMode && fsState == FS_STATE_INTERACT) {
+            setFullScreenState(FS_STATE_HIDDEN);
+        }
         updateBottomBarUi();
     }
 
@@ -3501,87 +3521,184 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     // =========================================================================
-    // FULL SCREEN & ONE-HAND MODE
+    // FULL SCREEN & ONE-HAND MODE (v103.0 CLEAN-SLATE OVERLAY STATE MACHINE)
     // =========================================================================
-    private void toggleFullScreenMode() {
-        isFullScreenMode = !isFullScreenMode;
-        uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
-        uiHandler.removeCallbacks(autoHideBarIdleRunnable);
-        bottomBarAutoHidden = false;
-        tabStripAutoHidden = isFullScreenMode && tabStripAutoHide;
-        singleTabFsHiddenAfterBar = false;
-        fullScreenBarsRevealed = false;
-        systemNavBarAutoHidden = isFullScreenMode;
-        scrollAccumY = 0;
-        lastAutoHideToggleMs = System.currentTimeMillis();
-        lastNavBarToggleMs = lastAutoHideToggleMs;
-        applyFullScreenState();
-        updateBottomBarUi();
-        if (!isFullScreenMode && autoHideBottomBar) {
-            scheduleAutoHideBarIdleTimer();
-            scheduleSystemNavBarAutoHide(NAV_BAR_REVEAL_MS);
-        }
-        Toast.makeText(this, isFullScreenMode ? "Full Screen ON" : "Full Screen OFF", Toast.LENGTH_SHORT).show();
+    private boolean isUserInteractingWithChrome() {
+        if (urlInput != null && urlInput.hasFocus()) return true;
+        if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return true;
+        if (urlOverlayPanel != null && urlOverlayPanel.getVisibility() == View.VISIBLE) return true;
+        return false;
     }
 
-    private void applyFullScreenState() {
-        Window window = getWindow();
-        WindowCompat.setDecorFitsSystemWindows(window, false);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            WindowManager.LayoutParams wlp = window.getAttributes();
-            wlp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-            window.setAttributes(wlp);
-        }
-        WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(window, window.getDecorView());
-        uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
-        fullScreenBarsRevealed = false;
+    private void setFullScreenMode(boolean enabled, boolean showToast) {
+        boolean changed = (isFullScreenMode != enabled);
+        isFullScreenMode = enabled;
+        uiHandler.removeCallbacks(fsAutoHideRunnable);
+        normalBottomBarHidden = false;
+        normalTabStripHidden = false;
+
         if (isFullScreenMode) {
-            tabStripAutoHidden = tabStripAutoHide;
-            systemNavBarAutoHidden = true;
-            window.setStatusBarColor(Color.TRANSPARENT);
-            window.setNavigationBarColor(Color.TRANSPARENT);
-            if (wic != null) {
-                wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                wic.hide(WindowInsetsCompat.Type.systemBars());
-            }
+            fsState = FS_STATE_HIDDEN;
             hideAutocomplete();
             closeFindBar();
+            if (urlInput != null) urlInput.clearFocus();
         } else {
-            tabStripAutoHidden = false;
-            singleTabFsHiddenAfterBar = false;
-            systemNavBarAutoHidden = false;
-            window.setStatusBarColor(cBg());
-            window.setNavigationBarColor(cSurface());
-            if (wic != null) {
-                wic.show(WindowInsetsCompat.Type.systemBars());
-            }
+            fsState = FS_STATE_OFF;
         }
+
+        reparentChromeForCurrentMode();
+        reapplySystemBarsForCurrentState();
+        renderChromeState();
         if (outerRoot != null) {
             ViewCompat.requestApplyInsets(outerRoot);
         }
-        syncBottomBarVisibility();
+        updateBottomBarUi();
+
+        if (!isFullScreenMode && autoHideBottomBar) {
+            scheduleAutoHideIdleTimer();
+        }
+        if (showToast && changed) {
+            Toast.makeText(this, isFullScreenMode ? "Full Screen ON" : "Full Screen OFF", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private boolean resolveEffectiveFullScreenForUrl(String url) {
+        String h = extractHost(url);
+        if (!TextUtils.isEmpty(h)) {
+            String siteMode = getSiteFullScreenMode(h);
+            if ("on".equals(siteMode)) return true;
+            if ("off".equals(siteMode)) return false;
+        }
+        return globalFullScreen;
+    }
+
+    private void syncFullScreenForUrl(String url) {
+        boolean wantFs = resolveEffectiveFullScreenForUrl(url);
+        if (wantFs != isFullScreenMode) {
+            setFullScreenMode(wantFs, false);
+        }
+    }
+
+    private void syncFullScreenForCurrentTab() {
+        BrowserTab cur = getCurrentTab();
+        syncFullScreenForUrl(cur != null ? cur.url : "");
+    }
+
+    private void toggleFullScreenMode() {
+        globalFullScreen = !globalFullScreen;
+        prefs.edit().putBoolean("global_full_screen", globalFullScreen).apply();
+
+        BrowserTab cur = getCurrentTab();
+        String curUrl = cur != null ? cur.url : "";
+        String curHost = extractHost(curUrl);
+        String siteMode = !TextUtils.isEmpty(curHost) ? getSiteFullScreenMode(curHost) : "";
+        boolean targetFs = resolveEffectiveFullScreenForUrl(curUrl);
+        if (targetFs != isFullScreenMode) {
+            setFullScreenMode(targetFs, false);
+        } else {
+            renderChromeState();
+            updateBottomBarUi();
+        }
+        if (!TextUtils.isEmpty(siteMode)
+                && (("on".equals(siteMode) && !globalFullScreen) || ("off".equals(siteMode) && globalFullScreen))) {
+            Toast.makeText(this,
+                    (globalFullScreen ? "Full Screen ON (Global)" : "Full Screen OFF (Global)")
+                            + " • " + curHost + ": " + siteMode.toUpperCase(Locale.ROOT),
+                    Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this,
+                    globalFullScreen ? "Full Screen ON (All sites)" : "Full Screen OFF (All sites)",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void setFullScreenState(int nextState) {
+        if (!isFullScreenMode) {
+            fsState = FS_STATE_OFF;
+            uiHandler.removeCallbacks(fsAutoHideRunnable);
+            renderChromeState();
+            return;
+        }
+        int clamped = (nextState == FS_STATE_REVEALED || nextState == FS_STATE_INTERACT)
+                ? nextState
+                : FS_STATE_HIDDEN;
+        boolean stateChanged = (fsState != clamped);
+        fsState = clamped;
+
+        if (fsState == FS_STATE_REVEALED) {
+            scheduleAutoHideIdleTimer();
+        } else {
+            uiHandler.removeCallbacks(fsAutoHideRunnable);
+        }
+
+        if (stateChanged) {
+            reapplySystemBarsForCurrentState();
+        }
+        renderChromeState();
+    }
+
+    private void scheduleAutoHideIdleTimer() {
+        uiHandler.removeCallbacks(fsAutoHideRunnable);
+        if (isFullScreenMode) {
+            if (fsState == FS_STATE_REVEALED) {
+                uiHandler.postDelayed(fsAutoHideRunnable, NAV_BAR_REVEAL_MS);
+            }
+        } else if (autoHideBottomBar && !normalBottomBarHidden) {
+            uiHandler.postDelayed(fsAutoHideRunnable, NAV_BAR_REVEAL_MS);
+        }
+    }
+
+    private void reapplySystemBarsForCurrentState() {
+        if (customVideoView != null) return;
+        try {
+            Window window = getWindow();
+            WindowCompat.setDecorFitsSystemWindows(window, false);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                WindowManager.LayoutParams wlp = window.getAttributes();
+                wlp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                        ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                        : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                window.setAttributes(wlp);
+            }
+            WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(window, window.getDecorView());
+            if (isFullScreenMode) {
+                window.setStatusBarColor(Color.TRANSPARENT);
+                window.setNavigationBarColor(fsState == FS_STATE_HIDDEN ? Color.TRANSPARENT : cSurface());
+                if (wic != null) {
+                    wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    wic.setAppearanceLightNavigationBars(!isDarkTheme);
+                    if (fsState == FS_STATE_HIDDEN) {
+                        wic.hide(WindowInsetsCompat.Type.systemBars());
+                    } else {
+                        wic.hide(WindowInsetsCompat.Type.statusBars());
+                        wic.show(WindowInsetsCompat.Type.navigationBars());
+                    }
+                }
+            } else {
+                window.setStatusBarColor(cBg());
+                window.setNavigationBarColor(cSurface());
+                if (wic != null) {
+                    wic.setAppearanceLightStatusBars(!isDarkTheme);
+                    wic.setAppearanceLightNavigationBars(!isDarkTheme);
+                    wic.show(WindowInsetsCompat.Type.statusBars());
+                    if (autoHideBottomBar && normalBottomBarHidden) {
+                        wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                        wic.hide(WindowInsetsCompat.Type.navigationBars());
+                    } else {
+                        wic.show(WindowInsetsCompat.Type.navigationBars());
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && isFullScreenMode && customVideoView == null) {
-            try {
-                WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-                if (wic != null) {
-                    wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                    if (fullScreenBarsRevealed) {
-                        wic.hide(WindowInsetsCompat.Type.statusBars());
-                    } else {
-                        wic.hide(WindowInsetsCompat.Type.systemBars());
-                    }
-                }
-                if (outerRoot != null) {
-                    ViewCompat.requestApplyInsets(outerRoot);
-                }
-            } catch (Exception ignored) {}
+        if (hasFocus && customVideoView == null) {
+            // Re-assert immersive system bars cleanly after dialogs close without changing fsState
+            reapplySystemBarsForCurrentState();
+            renderChromeState();
         }
     }
 
@@ -3609,69 +3726,240 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     // =========================================================================
-    // AUTO-HIDE BOTTOM BAR ON SCROLL + SAFETY VISIBILITY SYNC
+    // SINGLE-SOURCE-OF-TRUTH CHROME REPARENTING & VISIBILITY RENDERER
     // =========================================================================
-    private void syncBottomBarVisibility() {
+    private void reparentChromeForCurrentMode() {
+        if (rootLayout == null || bottomBar == null || bottomDivider == null) return;
+        detachFromParentSafe(bottomDivider);
+        detachFromParentSafe(bottomBar);
+        detachFromParentSafe(tabStripDivider);
+        detachFromParentSafe(tabStripScroll);
+        detachFromParentSafe(fsNavBarSpacer);
+
+        if (isFullScreenMode && fsBottomChromeOverlay != null && fsTopChromeOverlay != null) {
+            fsTopChromeOverlay.removeAllViews();
+            fsBottomChromeOverlay.removeAllViews();
+
+            if (tabStripEnabled && tabStripScroll != null && tabStripDivider != null) {
+                if ("top".equals(tabStripPosition)) {
+                    fsTopChromeOverlay.addView(tabStripScroll, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ));
+                    fsTopChromeOverlay.addView(tabStripDivider, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+                    ));
+                } else {
+                    fsBottomChromeOverlay.addView(tabStripDivider, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+                    ));
+                    fsBottomChromeOverlay.addView(tabStripScroll, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ));
+                }
+            }
+
+            fsBottomChromeOverlay.addView(bottomDivider, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+            ));
+            fsBottomChromeOverlay.addView(bottomBar, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ));
+            if (fsNavBarSpacer != null) {
+                fsBottomChromeOverlay.addView(fsNavBarSpacer, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 0
+                ));
+            }
+        } else {
+            if (fsTopChromeOverlay != null) {
+                fsTopChromeOverlay.removeAllViews();
+                fsTopChromeOverlay.setVisibility(View.GONE);
+            }
+            if (fsBottomChromeOverlay != null) {
+                fsBottomChromeOverlay.removeAllViews();
+                fsBottomChromeOverlay.setVisibility(View.GONE);
+            }
+
+            // Dock bottomDivider + bottomBar at end of rootLayout
+            rootLayout.addView(bottomDivider, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+            ));
+            rootLayout.addView(bottomBar, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ));
+
+            if (tabStripEnabled && tabStripScroll != null && tabStripDivider != null) {
+                int swIdx = rootLayout.indexOfChild(swipeWrapperView);
+                int bdIdx = rootLayout.indexOfChild(bottomDivider);
+                if ("top".equals(tabStripPosition)) {
+                    int insertAt = swIdx >= 0 ? swIdx : 0;
+                    rootLayout.addView(tabStripScroll, insertAt++, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ));
+                    rootLayout.addView(tabStripDivider, insertAt, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+                    ));
+                } else {
+                    int insertAt = bdIdx >= 0 ? bdIdx : rootLayout.getChildCount();
+                    rootLayout.addView(tabStripDivider, insertAt++, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+                    ));
+                    rootLayout.addView(tabStripScroll, insertAt, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ));
+                }
+            }
+        }
+        renderChromeState();
+    }
+
+    private void renderChromeState() {
+        if (bottomBar == null || rootLayout == null) return;
+
+        boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode();
+        if (customVideoView != null || inPip) {
+            bottomBar.setVisibility(View.GONE);
+            if (bottomDivider != null) bottomDivider.setVisibility(View.GONE);
+            if (tabStripScroll != null) tabStripScroll.setVisibility(View.GONE);
+            if (tabStripDivider != null) tabStripDivider.setVisibility(View.GONE);
+            if (fsBottomChromeOverlay != null) fsBottomChromeOverlay.setVisibility(View.GONE);
+            if (fsTopChromeOverlay != null) fsTopChromeOverlay.setVisibility(View.GONE);
+            if (floatingMenuBtn != null) floatingMenuBtn.setVisibility(View.GONE);
+            return;
+        }
+
         boolean emptyBar = toolbarOrder.isEmpty();
         boolean noMenuAccess = !toolbarOrder.contains("menu") && !toolbarOrder.contains("tabs");
-        boolean fsHideBar = isFullScreenMode && !fullScreenBarsRevealed;
-        boolean hideBar = fsHideBar || emptyBar || (!isFullScreenMode && bottomBarAutoHidden);
+        boolean singleTab = tabs.size() <= 1;
+        boolean findOpen = findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE;
 
-        if (bottomBar != null) bottomBar.setVisibility(hideBar ? View.GONE : View.VISIBLE);
-        if (bottomDivider != null) bottomDivider.setVisibility(hideBar ? View.GONE : View.VISIBLE);
-        syncTabStripVisibility();
+        boolean showBottomBar;
+        boolean showTabStrip;
+        boolean showFloatBottom;
+        String floatBottomGlyph = "▲";
 
-        if (fullScreenExitBtn != null) {
-            fullScreenExitBtn.setVisibility(View.GONE);
+        if (isFullScreenMode) {
+            boolean fsRevealed = (fsState == FS_STATE_REVEALED || fsState == FS_STATE_INTERACT);
+            showBottomBar = fsRevealed && !emptyBar && !findOpen;
+
+            if (!tabStripEnabled || findOpen) {
+                showTabStrip = false;
+            } else if (fsRevealed) {
+                // Bottom bar visible: 1 tab HIDDEN, 2+ tabs VISIBLE
+                showTabStrip = !singleTab;
+            } else {
+                // FS_STATE_HIDDEN: Auto-hide ON -> 100% hidden; Auto-hide OFF -> pinned
+                showTabStrip = !tabStripAutoHide && (!singleTab || tabStripFullScreen);
+            }
+
+            // Single unhide floating button ▲: visible when FS bars hidden, or always if user enabled Always Visible
+            showFloatBottom = bottomRightAlways || !fsRevealed;
+
+            if (fsNavBarSpacer != null) {
+                int spacerH = 0;
+                if (showBottomBar || (showTabStrip && !"top".equals(tabStripPosition))) {
+                    if (lastImeBottomPx > 0) {
+                        spacerH = lastImeBottomPx;
+                    } else if (fsRevealed) {
+                        spacerH = lastStableNavBarBottomPx;
+                    }
+                }
+                ViewGroup.LayoutParams spLp = fsNavBarSpacer.getLayoutParams();
+                if (spLp != null && spLp.height != spacerH) {
+                    spLp.height = spacerH;
+                    fsNavBarSpacer.setLayoutParams(spLp);
+                }
+                fsNavBarSpacer.setBackgroundColor(cSurface());
+                fsNavBarSpacer.setVisibility(spacerH > 0 ? View.VISIBLE : View.GONE);
+            }
+
+            if (fsTopChromeOverlay != null) {
+                boolean topOverlayVis = showTabStrip && "top".equals(tabStripPosition);
+                if (topOverlayVis && fsTopChromeOverlay.getPaddingTop() != lastCutoutTopPx) {
+                    fsTopChromeOverlay.setPadding(0, lastCutoutTopPx, 0, 0);
+                    fsTopChromeOverlay.setBackgroundColor(cSurface());
+                }
+                fsTopChromeOverlay.setVisibility(topOverlayVis ? View.VISIBLE : View.GONE);
+                if (topOverlayVis) fsTopChromeOverlay.bringToFront();
+            }
+
+            if (fsBottomChromeOverlay != null) {
+                boolean botOverlayVis = showBottomBar || (showTabStrip && !"top".equals(tabStripPosition));
+                fsBottomChromeOverlay.setVisibility(botOverlayVis ? View.VISIBLE : View.GONE);
+                if (botOverlayVis) fsBottomChromeOverlay.bringToFront();
+            }
+
+            if (urlOverlayPanel != null) {
+                int targetPad = (showBottomBar && urlOverlayPanel.getVisibility() == View.VISIBLE)
+                        ? Math.max(dp(54), bottomBar.getHeight())
+                        : 0;
+                if (urlOverlayPanel.getPaddingBottom() != targetPad) {
+                    urlOverlayPanel.setPadding(0, 0, 0, targetPad);
+                }
+            }
+        } else {
+            if (fsBottomChromeOverlay != null) fsBottomChromeOverlay.setVisibility(View.GONE);
+            if (fsTopChromeOverlay != null) fsTopChromeOverlay.setVisibility(View.GONE);
+            if (urlOverlayPanel != null && urlOverlayPanel.getPaddingBottom() != 0) {
+                urlOverlayPanel.setPadding(0, 0, 0, 0);
+            }
+
+            showBottomBar = !emptyBar && !(autoHideBottomBar && normalBottomBarHidden);
+            showTabStrip = tabStripEnabled && !singleTab && !(tabStripAutoHide && normalTabStripHidden);
+            showFloatBottom = bottomRightAlways || emptyBar || (autoHideBottomBar && normalBottomBarHidden) || noMenuAccess;
         }
-        boolean barsShownNow = !hideBar;
+
+        bottomBar.setVisibility(showBottomBar ? View.VISIBLE : View.GONE);
+        if (bottomDivider != null) bottomDivider.setVisibility(showBottomBar ? View.VISIBLE : View.GONE);
+        if (tabStripScroll != null) tabStripScroll.setVisibility(showTabStrip ? View.VISIBLE : View.GONE);
+        if (tabStripDivider != null) tabStripDivider.setVisibility(showTabStrip ? View.VISIBLE : View.GONE);
+
         if (floatingMenuBtn != null) {
-            boolean inFsHidden = isFullScreenMode && !fullScreenBarsRevealed;
-            boolean showFloat = inFsHidden || emptyBar || bottomBarAutoHidden || noMenuAccess || (bottomRightAlways && !barsShownNow);
-            String glyph = inFsHidden ? "⤢" : ((emptyBar || noMenuAccess) ? "⋮" : "▲");
-            floatingMenuBtn.setText(glyph);
-            floatingMenuBtn.setVisibility(showFloat ? View.VISIBLE : View.GONE);
-            if (showFloat) floatingMenuBtn.bringToFront();
-        }
-        if (topRightMenuBtn != null) {
-            boolean showTopRight = (topRightMenuAlways || (isFullScreenMode && !fullScreenBarsRevealed)) && !topRightHiddenByScroll;
-            topRightMenuBtn.setVisibility(showTopRight ? View.VISIBLE : View.GONE);
-            if (showTopRight) topRightMenuBtn.bringToFront();
+            floatingMenuBtn.setText(floatBottomGlyph);
+            floatingMenuBtn.setVisibility(showFloatBottom ? View.VISIBLE : View.GONE);
+            if (showFloatBottom) floatingMenuBtn.bringToFront();
         }
         updateAllFloatingButtonPositions();
     }
 
+    private void syncBottomBarVisibility() {
+        renderChromeState();
+    }
+
+    private void syncTabStripVisibility() {
+        renderChromeState();
+    }
 
     private float clampPct(float v) {
         return Math.max(0f, Math.min(100f, v));
     }
 
     private boolean isTouchOnFloatingButton(MotionEvent ev) {
-        if (ev == null) return false;
+        if (ev == null || floatingMenuBtn == null || floatingMenuBtn.getVisibility() != View.VISIBLE) {
+            return false;
+        }
         float x = ev.getX();
         float y = ev.getY();
-        View[] btns = new View[]{ topRightMenuBtn, floatingMenuBtn };
-        for (View b : btns) {
-            if (b != null && b.getVisibility() == View.VISIBLE) {
-                if (x >= b.getLeft() - dp(6) && x <= b.getRight() + dp(6)
-                        && y >= b.getTop() - dp(6) && y <= b.getBottom() + dp(6)) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return x >= floatingMenuBtn.getLeft() - dp(6) && x <= floatingMenuBtn.getRight() + dp(6)
+                && y >= floatingMenuBtn.getTop() - dp(6) && y <= floatingMenuBtn.getBottom() + dp(6);
     }
 
     private void handleBottomFloatingButtonTap() {
         boolean noMenuAccess = !toolbarOrder.contains("menu") && !toolbarOrder.contains("tabs");
-        if (isFullScreenMode && !fullScreenBarsRevealed) {
-            toggleFullScreenMode();
-        } else if (bottomBarAutoHidden && !toolbarOrder.isEmpty()) {
-            setBottomBarAutoHidden(false);
+        if (isFullScreenMode) {
+            // Never permanently disable Full Screen: only reveal bottom bar (auto-hides back to FS after 2.5s)
+            if (fsState == FS_STATE_HIDDEN) {
+                setFullScreenState(FS_STATE_REVEALED);
+            } else if (fsState == FS_STATE_REVEALED) {
+                setFullScreenState(FS_STATE_HIDDEN);
+            }
+        } else if (normalBottomBarHidden && !toolbarOrder.isEmpty()) {
+            revealNormalChrome(true);
         } else if (toolbarOrder.isEmpty() || noMenuAccess) {
             showMainMenuDialog();
+        } else if (autoHideBottomBar) {
+            hideNormalChromeOnScrollDown();
         } else {
-            setBottomBarAutoHidden(false);
+            showMainMenuDialog();
         }
     }
 
@@ -3690,6 +3978,18 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         int targetLeft = pad + Math.round((clampPct(xPct) / 100f) * availW);
         int targetTop = pad + Math.round((clampPct(yPct) / 100f) * availH);
 
+        // If button is kept Always Visible during Full Screen bar reveal, keep it above the revealed bottom overlay
+        if (isFullScreenMode && fsBottomChromeOverlay != null && fsBottomChromeOverlay.getVisibility() == View.VISIBLE) {
+            int overlayH = fsBottomChromeOverlay.getHeight();
+            if (overlayH <= 0) {
+                overlayH = dp(56) + lastStableNavBarBottomPx;
+            }
+            int maxTopAboveOverlay = Math.max(pad, h - overlayH - btnPx - pad);
+            if (targetTop > maxTopAboveOverlay) {
+                targetTop = maxTopAboveOverlay;
+            }
+        }
+
         ViewGroup.LayoutParams raw = btn.getLayoutParams();
         FrameLayout.LayoutParams lp = (raw instanceof FrameLayout.LayoutParams)
                 ? (FrameLayout.LayoutParams) raw
@@ -3707,20 +4007,18 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private void updateAllFloatingButtonPositions() {
-        applyFloatingButtonPosition(topRightMenuBtn, topBtnXPct, topBtnYPct, 34);
         applyFloatingButtonPosition(floatingMenuBtn, bottomBtnXPct, bottomBtnYPct, 38);
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private void attachFloatingButtonDrag(
             final View btn,
-            final boolean isTopBtn,
             final Runnable onTap,
             final Runnable onLongTap
     ) {
         if (btn == null) return;
-        final float restAlpha = isTopBtn ? 0.72f : 0.75f;
-        final int btnSizeDp = isTopBtn ? 34 : 38;
+        final float restAlpha = 0.75f;
+        final int btnSizeDp = 38;
         btn.setOnTouchListener(new View.OnTouchListener() {
             private float downRawX, downRawY;
             private int startLeft, startTop;
@@ -3790,21 +4088,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                             int availW = Math.max(1, swipeWrapperView.getWidth() - btnPx - pad * 2);
                             int availH = Math.max(1, swipeWrapperView.getHeight() - btnPx - pad * 2);
                             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
-                            float xP = clampPct(((lp.leftMargin - pad) * 100f) / availW);
-                            float yP = clampPct(((lp.topMargin - pad) * 100f) / availH);
-                            xP = Math.round(xP);
-                            yP = Math.round(yP);
-                            if (isTopBtn) {
-                                topBtnXPct = xP;
-                                topBtnYPct = yP;
-                                prefs.edit().putFloat("top_btn_x_pct", topBtnXPct).putFloat("top_btn_y_pct", topBtnYPct).apply();
-                            } else {
-                                bottomBtnXPct = xP;
-                                bottomBtnYPct = yP;
-                                prefs.edit().putFloat("bottom_btn_x_pct", bottomBtnXPct).putFloat("bottom_btn_y_pct", bottomBtnYPct).apply();
-                            }
+                            float xP = Math.round(clampPct(((lp.leftMargin - pad) * 100f) / availW));
+                            float yP = Math.round(clampPct(((lp.topMargin - pad) * 100f) / availH));
+                            bottomBtnXPct = xP;
+                            bottomBtnYPct = yP;
+                            prefs.edit().putFloat("bottom_btn_x_pct", bottomBtnXPct).putFloat("bottom_btn_y_pct", bottomBtnYPct).apply();
                             Toast.makeText(MainActivity.this,
-                                    (isTopBtn ? "Top button" : "Bottom button") + ": X " + Math.round(xP) + "% • Y " + Math.round(yP) + "%",
+                                    "Floating button: X " + Math.round(xP) + "% • Y " + Math.round(yP) + "%",
                                     Toast.LENGTH_SHORT).show();
                         } else if (ev.getActionMasked() == MotionEvent.ACTION_UP && !longFired && onTap != null) {
                             onTap.run();
@@ -3842,7 +4132,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         box.setPadding(dp(16), dp(8), dp(16), dp(16));
 
         TextView title = new TextView(this);
-        title.setText("⚙ Floating Buttons Position (X / Y %)");
+        title.setText("⚙ Floating Button (▲) Position (X / Y %)");
         title.setTextColor(cText());
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
@@ -3850,56 +4140,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         box.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("0–100% from top-left • Drag buttons directly on screen anytime.");
+        sub.setText("Tap = unhide bottom bar • Long-press = Main Menu • Drag on screen anytime.");
         sub.setTextColor(cMuted());
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         sub.setPadding(dp(2), 0, dp(2), dp(10));
         box.addView(sub);
 
-        // Card 1: Top Menu Button
-        LinearLayout topCard = makeMenuCardContainer();
-        topCard.setPadding(dp(12), dp(8), dp(12), dp(10));
-        addMinimalSwitchRow(topCard, "⋮", "Top button Always (else Auto-hide)", topRightMenuAlways, checked -> {
-            topRightMenuAlways = checked;
-            if (topRightMenuAlways) topRightHiddenByScroll = false;
-            prefs.edit().putBoolean("top_right_menu_always", topRightMenuAlways).apply();
-            syncBottomBarVisibility();
-        });
-        trimTrailingDivider(topCard);
-
-        LinearLayout topCoordRow = new LinearLayout(this);
-        topCoordRow.setOrientation(LinearLayout.HORIZONTAL);
-        topCoordRow.setGravity(Gravity.CENTER_VERTICAL);
-        topCoordRow.setPadding(0, dp(6), 0, 0);
-
-        TextView lblTX = new TextView(this);
-        lblTX.setText("X %");
-        lblTX.setTextColor(cMuted());
-        lblTX.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        lblTX.setPadding(0, 0, dp(6), 0);
-        topCoordRow.addView(lblTX);
-
-        final EditText etTopX = makePctNumberInput("0-100", topBtnXPct);
-        LinearLayout.LayoutParams txLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        txLp.setMargins(0, 0, dp(10), 0);
-        topCoordRow.addView(etTopX, txLp);
-
-        TextView lblTY = new TextView(this);
-        lblTY.setText("Y %");
-        lblTY.setTextColor(cMuted());
-        lblTY.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        lblTY.setPadding(0, 0, dp(6), 0);
-        topCoordRow.addView(lblTY);
-
-        final EditText etTopY = makePctNumberInput("0-100", topBtnYPct);
-        topCoordRow.addView(etTopY, new LinearLayout.LayoutParams(0, dp(38), 1f));
-        topCard.addView(topCoordRow);
-        box.addView(topCard, marginBottom(dp(10)));
-
-        // Card 2: Bottom Contextual Button
         LinearLayout botCard = makeMenuCardContainer();
         botCard.setPadding(dp(12), dp(8), dp(12), dp(10));
-        addMinimalSwitchRow(botCard, "▲", "Bottom button Always (else Auto-hide)", bottomRightAlways, checked -> {
+        addMinimalSwitchRow(botCard, "▲", "Always visible (even when bottom bar is shown)", bottomRightAlways, checked -> {
             bottomRightAlways = checked;
             prefs.edit().putBoolean("bottom_right_always", bottomRightAlways).apply();
             syncBottomBarVisibility();
@@ -3943,22 +4192,16 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         Button btnReset = makePillActionButton("↺ Reset", cSurface(), cSecondary());
         btnReset.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
         btnReset.setOnClickListener(v -> {
-            topBtnXPct = 100f;
-            topBtnYPct = 1f;
             bottomBtnXPct = 100f;
             bottomBtnYPct = 98f;
-            etTopX.setText("100");
-            etTopY.setText("1");
             etBotX.setText("100");
             etBotY.setText("98");
             prefs.edit()
-                    .putFloat("top_btn_x_pct", topBtnXPct)
-                    .putFloat("top_btn_y_pct", topBtnYPct)
                     .putFloat("bottom_btn_x_pct", bottomBtnXPct)
                     .putFloat("bottom_btn_y_pct", bottomBtnYPct)
                     .apply();
             updateAllFloatingButtonPositions();
-            Toast.makeText(this, "Positions reset to corners", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Position reset to bottom-right corner", Toast.LENGTH_SHORT).show();
             if (onUpdated != null) onUpdated.run();
         });
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, dp(40), 1f);
@@ -3968,13 +4211,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         Button btnSave = makePillActionButton("✓ Save", cMint(), Color.BLACK);
         btnSave.setBackground(cardBg(cMint(), cMint(), 0, 12));
         btnSave.setOnClickListener(v -> {
-            topBtnXPct = parsePctInput(etTopX, topBtnXPct);
-            topBtnYPct = parsePctInput(etTopY, topBtnYPct);
             bottomBtnXPct = parsePctInput(etBotX, bottomBtnXPct);
             bottomBtnYPct = parsePctInput(etBotY, bottomBtnYPct);
             prefs.edit()
-                    .putFloat("top_btn_x_pct", topBtnXPct)
-                    .putFloat("top_btn_y_pct", topBtnYPct)
                     .putFloat("bottom_btn_x_pct", bottomBtnXPct)
                     .putFloat("bottom_btn_y_pct", bottomBtnYPct)
                     .apply();
@@ -3982,7 +4221,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             syncBottomBarVisibility();
             dlg.dismiss();
             if (onUpdated != null) onUpdated.run();
-            Toast.makeText(this, "Floating button coordinates saved", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Floating button position saved", Toast.LENGTH_SHORT).show();
         });
         footer.addView(btnSave, new LinearLayout.LayoutParams(0, dp(40), 1.3f));
 
@@ -4224,314 +4463,174 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         });
     }
 
-    private void setFullScreenBarsRevealed(boolean revealed) {
-        if (!isFullScreenMode) return;
-        fullScreenBarsRevealed = revealed;
-        if (revealed) {
-            if (tabs.size() <= 1) {
-                singleTabFsHiddenAfterBar = true;
-            } else {
-                singleTabFsHiddenAfterBar = false;
-                tabStripAutoHidden = false;
-            }
+    private void revealNormalChrome(boolean startIdleTimer) {
+        if (isFullScreenMode) return;
+        boolean changed = normalBottomBarHidden || normalTabStripHidden;
+        normalBottomBarHidden = false;
+        normalTabStripHidden = false;
+        if (changed) {
+            renderChromeState();
+            reapplySystemBarsForCurrentState();
         } else {
-            if (tabStripAutoHide) {
-                tabStripAutoHidden = true;
-            }
+            renderChromeState();
         }
-        long now = System.currentTimeMillis();
-        lastAutoHideToggleMs = now;
-        lastNavBarToggleMs = now;
-        scrollAccumY = 0;
-        if (revealed) {
-            showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
+        if (startIdleTimer && autoHideBottomBar) {
+            scheduleAutoHideIdleTimer();
         } else {
-            hideSystemNavBarOnly();
-        }
-        syncBottomBarVisibility();
-        if (outerRoot != null) {
-            ViewCompat.requestApplyInsets(outerRoot);
+            uiHandler.removeCallbacks(fsAutoHideRunnable);
         }
     }
 
-    private void scheduleSystemNavBarAutoHide(long delayMs) {
-        uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
-        if (delayMs > 0L && (autoHideBottomBar || isFullScreenMode)) {
-            uiHandler.postDelayed(autoHideSystemNavBarRunnable, delayMs);
+    private void hideNormalChromeOnScrollDown() {
+        if (isFullScreenMode) return;
+        BrowserTab cur = getCurrentTab();
+        if (cur != null && BUILTIN_HOME_URL.equals(cur.url)) return;
+        boolean changed = false;
+        if (autoHideBottomBar && !normalBottomBarHidden) {
+            normalBottomBarHidden = true;
+            changed = true;
         }
-    }
-
-    private void showSystemNavBarBriefly(long durationMs) {
-        if (customVideoView != null) return;
-        try {
-            WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-            if (wic != null) {
-                wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                wic.show(WindowInsetsCompat.Type.navigationBars());
-            }
-        } catch (Exception ignored) {}
-        if (systemNavBarAutoHidden) {
-            systemNavBarAutoHidden = false;
-            lastNavBarToggleMs = System.currentTimeMillis();
-            lastAutoHideToggleMs = lastNavBarToggleMs;
+        if (tabStripAutoHide && tabStripEnabled && tabs.size() > 1 && !normalTabStripHidden) {
+            normalTabStripHidden = true;
+            changed = true;
         }
-        if (durationMs > 0L && (autoHideBottomBar || isFullScreenMode)) {
-            scheduleSystemNavBarAutoHide(durationMs);
-        } else {
-            uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
-        }
-    }
-
-    private void hideSystemNavBarOnly() {
-        if (customVideoView != null) return;
-        if (!isFullScreenMode) {
-            if (!autoHideBottomBar) return;
-            if (urlInput != null && urlInput.hasFocus()) return;
-            if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return;
-            if (urlOverlayPanel != null && urlOverlayPanel.getVisibility() == View.VISIBLE) return;
-            BrowserTab cur = getCurrentTab();
-            if (cur != null && BUILTIN_HOME_URL.equals(cur.url)) return;
-        }
-        uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
-        try {
-            WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-            if (wic != null) {
-                wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                wic.hide(WindowInsetsCompat.Type.navigationBars());
-            }
-        } catch (Exception ignored) {}
-        if (!systemNavBarAutoHidden) {
-            systemNavBarAutoHidden = true;
-            lastNavBarToggleMs = System.currentTimeMillis();
-            lastAutoHideToggleMs = lastNavBarToggleMs;
-        }
-    }
-
-    private void scheduleAutoHideBarIdleTimer() {
-        uiHandler.removeCallbacks(autoHideBarIdleRunnable);
-        if (autoHideBottomBar && !isFullScreenMode && !bottomBarAutoHidden) {
-            uiHandler.postDelayed(autoHideBarIdleRunnable, NAV_BAR_REVEAL_MS);
-        }
-    }
-
-    private void setBottomBarAutoHidden(boolean hidden) {
-        if (isFullScreenMode) {
-            if (!hidden) bottomBarAutoHidden = false;
-            syncBottomBarVisibility();
-            return;
-        }
-        if (bottomBarAutoHidden == hidden) {
-            syncBottomBarVisibility();
-            if (!hidden) {
-                scheduleAutoHideBarIdleTimer();
-                if (autoHideBottomBar && !isFullScreenMode) {
-                    showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
-                }
-            } else if (autoHideBottomBar && !isFullScreenMode) {
-                hideSystemNavBarOnly();
-            }
-            return;
-        }
-        bottomBarAutoHidden = hidden;
-        if (!hidden || !tabStripAutoHide) {
-            tabStripAutoHidden = false;
-        }
-        lastAutoHideToggleMs = System.currentTimeMillis();
-        scrollAccumY = 0;
-        syncBottomBarVisibility();
-        if (hidden) {
-            uiHandler.removeCallbacks(autoHideBarIdleRunnable);
-            if (autoHideBottomBar && !isFullScreenMode) {
-                hideSystemNavBarOnly();
-            }
-        } else {
-            scheduleAutoHideBarIdleTimer();
-            if (autoHideBottomBar && !isFullScreenMode) {
-                showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
-            }
+        if (changed) {
+            uiHandler.removeCallbacks(fsAutoHideRunnable);
+            renderChromeState();
+            reapplySystemBarsForCurrentState();
         }
     }
 
     private void handleWebViewScroll(BrowserTab tab, int scrollY, int dy) {
+        // Full Screen is 100% finger-drag driven (immune to WebView resize & fling bounce).
+        if (isFullScreenMode) return;
         if (tab != getCurrentTab()) return;
-        if (urlInput != null && urlInput.hasFocus()) return;
-        if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return;
-        if (BUILTIN_HOME_URL.equals(tab.url)) {
-            topRightHiddenByScroll = false;
-            if (!isFullScreenMode) {
-                if (bottomBarAutoHidden || tabStripAutoHidden || systemNavBarAutoHidden) {
-                    tabStripAutoHidden = false;
-                    setBottomBarAutoHidden(false);
-                    showSystemNavBarBriefly(0L);
-                } else {
-                    syncBottomBarVisibility();
-                }
-            } else {
-                syncBottomBarVisibility();
-            }
-            return;
+        if (BUILTIN_HOME_URL.equals(tab.url) && (normalBottomBarHidden || normalTabStripHidden)) {
+            revealNormalChrome(false);
         }
+    }
 
-        long now = System.currentTimeMillis();
-        // Guard against layout-resize scroll spikes caused by hiding/showing bottomBar or system navigationBars
-        long lastToggle = Math.max(lastAutoHideToggleMs, lastNavBarToggleMs);
-        if (now - lastToggle < 450L) return;
-
-        // Clear any stray input focus when scrolling down so bottom bar is not held open
-        if (dy > 4 && urlInput != null && urlInput.isFocused() && !urlInput.hasWindowFocus()) {
-            urlInput.clearFocus();
+    private boolean isRawPointInsideView(View v, float rawX, float rawY) {
+        if (v == null || v.getVisibility() != View.VISIBLE || v.getWidth() <= 0 || v.getHeight() <= 0) {
+            return false;
         }
+        int[] loc = new int[2];
+        v.getLocationOnScreen(loc);
+        return rawX >= loc[0] && rawX <= loc[0] + v.getWidth()
+                && rawY >= loc[1] && rawY <= loc[1] + v.getHeight();
+    }
 
-        if ((dy > 2 && scrollAccumY < -dp(6)) || (dy < -2 && scrollAccumY > dp(6))) {
-            scrollAccumY = 0;
-        }
-        scrollAccumY += dy;
+    private void handleChromeVerticalDrag(float dragDeltaY, float totalDx) {
+        if (customVideoView != null || isUserInteractingWithChrome()) return;
+        if (edgeDragging || pullDragging) return;
+        if (Math.abs(dragDeltaY) <= Math.abs(totalDx) * 1.15f) return;
 
-        boolean recentTouch = (now - lastWebTouchMoveMs) < 350L;
-
-        // 1. Scrolling UP -> reveal system navigation bar AND bottom bar / tab strip (including inside Full Screen mode)
-        boolean scrolledUp = (scrollAccumY < -dp(14)) || (dy < -dp(6) && scrollY <= dp(8));
-        if (scrolledUp && (!recentTouch || lastWebTouchDir != 1)) {
-            topRightHiddenByScroll = false;
-            scrollAccumY = 0;
+        // Finger drags UP (dragDeltaY < 0) -> user is reading down the page -> HIDE chrome
+        if (dragDeltaY < -dp(22)) {
+            chromeTouchHandled = true;
             if (isFullScreenMode) {
-                if (!fullScreenBarsRevealed) {
-                    setFullScreenBarsRevealed(true);
-                } else {
-                    boolean needSync = false;
-                    if (tabs.size() <= 1) {
-                        if (!singleTabFsHiddenAfterBar) {
-                            singleTabFsHiddenAfterBar = true;
-                            needSync = true;
-                        }
-                    } else {
-                        singleTabFsHiddenAfterBar = false;
-                        if (tabStripAutoHidden) {
-                            tabStripAutoHidden = false;
-                            needSync = true;
-                        }
-                    }
-                    showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
-                    if (needSync) {
-                        lastAutoHideToggleMs = now;
-                        syncBottomBarVisibility();
-                    }
+                if (fsState != FS_STATE_HIDDEN) {
+                    setFullScreenState(FS_STATE_HIDDEN);
                 }
             } else {
-                showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
-                if (tabStripAutoHidden) tabStripAutoHidden = false;
-                if (bottomBarAutoHidden) {
-                    setBottomBarAutoHidden(false);
-                } else {
-                    syncTabStripVisibility();
-                    if (autoHideBottomBar) scheduleAutoHideBarIdleTimer();
-                }
+                hideNormalChromeOnScrollDown();
             }
             return;
         }
 
-        // 2. Scrolling DOWN -> hide bottom bar, tab strip & system navigation bar cleanly in sync
-        boolean scrolledDown = scrollAccumY > dp(24) && scrollY > dp(24) && (!recentTouch || lastWebTouchDir != -1);
-        if (isFullScreenMode) {
-            if (scrolledDown) {
-                boolean topChanged = false;
-                if (!topRightHiddenByScroll) {
-                    topRightHiddenByScroll = true;
-                    topChanged = true;
+        // Finger drags DOWN (dragDeltaY > 0) -> user wants controls -> REVEAL chrome
+        if (dragDeltaY > dp(32)) {
+            chromeTouchHandled = true;
+            if (isFullScreenMode) {
+                if (fsState == FS_STATE_HIDDEN) {
+                    setFullScreenState(FS_STATE_REVEALED);
+                } else if (fsState == FS_STATE_REVEALED) {
+                    scheduleAutoHideIdleTimer();
+                    renderChromeState();
                 }
-                boolean needHideStrip = tabStripEnabled && tabStripAutoHide && !tabStripAutoHidden;
-                if (fullScreenBarsRevealed || !systemNavBarAutoHidden || needHideStrip) {
-                    setFullScreenBarsRevealed(false);
-                } else if (topChanged) {
-                    syncBottomBarVisibility();
-                }
-            }
-            return;
-        }
-        if (scrolledDown && !topRightHiddenByScroll) {
-            topRightHiddenByScroll = true;
-            syncBottomBarVisibility();
-        }
-
-        boolean wantAutoHide = autoHideBottomBar || tabStripAutoHide;
-        if (!wantAutoHide) return;
-
-        boolean barHidden = !autoHideBottomBar || (bottomBarAutoHidden && systemNavBarAutoHidden);
-        boolean stripEffectiveAutoHide = tabStripAutoHide && tabStripEnabled && tabs.size() > 1;
-        boolean stripHidden = !stripEffectiveAutoHide || tabStripAutoHidden;
-        boolean allWantedHidden = barHidden && stripHidden;
-
-        if (!allWantedHidden && scrollAccumY > dp(24) && scrollY > dp(24) && (!recentTouch || lastWebTouchDir != -1)) {
-            boolean changed = false;
-            if (autoHideBottomBar) {
-                if (!bottomBarAutoHidden) {
-                    setBottomBarAutoHidden(true);
-                    changed = true;
-                } else if (!systemNavBarAutoHidden) {
-                    hideSystemNavBarOnly();
-                    changed = true;
-                }
-            }
-            if (stripEffectiveAutoHide && !tabStripAutoHidden) {
-                tabStripAutoHidden = true;
-                syncTabStripVisibility();
-                changed = true;
-            }
-            if (changed) {
-                lastAutoHideToggleMs = now;
-                scrollAccumY = 0;
+            } else {
+                revealNormalChrome(true);
             }
         }
     }
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (ev != null) {
-            int act = ev.getActionMasked();
-            float rawX = ev.getRawX();
-            float rawY = ev.getRawY();
+        if (ev == null) return super.dispatchTouchEvent(ev);
 
-            // Track actual finger drag direction to prevent layout-resize scroll clamping from fighting auto-hide
-            if (act == MotionEvent.ACTION_DOWN) {
-                autoHideTouchY = rawY;
-                lastWebTouchDir = 0;
-            } else if (act == MotionEvent.ACTION_MOVE) {
-                float deltaTouchY = rawY - autoHideTouchY;
-                if (Math.abs(deltaTouchY) > dp(4)) {
-                    // Finger moving up (deltaTouchY < 0) scrolls page DOWN (+1); finger moving down scrolls page UP (-1)
-                    lastWebTouchDir = (deltaTouchY < 0f) ? 1 : -1;
-                    autoHideTouchY = rawY;
-                    lastWebTouchMoveMs = System.currentTimeMillis();
+        final int act = ev.getActionMasked();
+        final float rawX = ev.getRawX();
+        final float rawY = ev.getRawY();
+
+        if (act == MotionEvent.ACTION_DOWN) {
+            chromeTouchDownX = rawX;
+            chromeTouchDownY = rawY;
+            chromeTouchLastY = rawY;
+            chromeTouchDirAnchorY = rawY;
+            chromeTouchMoveDir = 0;
+            chromeTouchHandled = false;
+            chromeTouchOnBar = isRawPointInsideView(bottomBar, rawX, rawY)
+                    || isRawPointInsideView(tabStripScroll, rawX, rawY)
+                    || isRawPointInsideView(fsBottomChromeOverlay, rawX, rawY)
+                    || isRawPointInsideView(fsTopChromeOverlay, rawX, rawY)
+                    || isRawPointInsideView(floatingMenuBtn, rawX, rawY)
+                    || isRawPointInsideView(findBarContainer, rawX, rawY);
+            if (chromeTouchOnBar) {
+                // Keep bars open while interacting with URL bar or tab strip
+                if (isFullScreenMode && fsState == FS_STATE_REVEALED) {
+                    scheduleAutoHideIdleTimer();
+                } else if (!isFullScreenMode && autoHideBottomBar && !normalBottomBarHidden) {
+                    scheduleAutoHideIdleTimer();
                 }
             }
-
-            boolean barsVisibleForAutoHide = (isFullScreenMode && fullScreenBarsRevealed)
-                    || (autoHideBottomBar && !isFullScreenMode && !bottomBarAutoHidden);
-            if (barsVisibleForAutoHide && (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE)) {
-                boolean touchedBar = false;
-                if (bottomBar != null && bottomBar.getVisibility() == View.VISIBLE) {
-                    int[] loc = new int[2];
-                    bottomBar.getLocationOnScreen(loc);
-                    if (rawX >= loc[0] && rawX <= loc[0] + bottomBar.getWidth()
-                            && rawY >= loc[1] && rawY <= loc[1] + bottomBar.getHeight()) {
-                        touchedBar = true;
-                    }
-                }
-                if (!touchedBar && tabStripScroll != null && tabStripScroll.getVisibility() == View.VISIBLE) {
-                    int[] loc = new int[2];
-                    tabStripScroll.getLocationOnScreen(loc);
-                    if (rawX >= loc[0] && rawX <= loc[0] + tabStripScroll.getWidth()
-                            && rawY >= loc[1] && rawY <= loc[1] + tabStripScroll.getHeight()) {
-                        touchedBar = true;
-                    }
-                }
-                if (touchedBar) {
-                    if (!isFullScreenMode) scheduleAutoHideBarIdleTimer();
-                    scheduleSystemNavBarAutoHide(NAV_BAR_REVEAL_MS);
-                }
+        } else if (act == MotionEvent.ACTION_MOVE && chromeTouchOnBar) {
+            if (isFullScreenMode && fsState == FS_STATE_REVEALED) {
+                scheduleAutoHideIdleTimer();
+            } else if (!isFullScreenMode && autoHideBottomBar && !normalBottomBarHidden) {
+                scheduleAutoHideIdleTimer();
             }
         }
-        return super.dispatchTouchEvent(ev);
+
+        // Dispatch to child views first so edgeDragging / pullDragging states are up to date
+        boolean handled = super.dispatchTouchEvent(ev);
+
+        if (!chromeTouchOnBar && customVideoView == null && !isUserInteractingWithChrome()) {
+            if (act == MotionEvent.ACTION_MOVE) {
+                float stepY = rawY - chromeTouchLastY;
+                chromeTouchLastY = rawY;
+                if (Math.abs(stepY) > dp(2)) {
+                    int stepDir = (stepY > 0f) ? 1 : -1;
+                    if (chromeTouchMoveDir != 0 && stepDir != chromeTouchMoveDir) {
+                        // Direction reversed mid-drag: re-anchor cleanly so user can show/hide in one motion
+                        chromeTouchMoveDir = stepDir;
+                        chromeTouchDirAnchorY = rawY - stepY;
+                        chromeTouchHandled = false;
+                    } else if (chromeTouchMoveDir == 0) {
+                        chromeTouchMoveDir = stepDir;
+                    }
+                }
+                if (!chromeTouchHandled) {
+                    handleChromeVerticalDrag(rawY - chromeTouchDirAnchorY, rawX - chromeTouchDownX);
+                }
+            } else if (act == MotionEvent.ACTION_UP) {
+                if (!chromeTouchHandled) {
+                    handleChromeVerticalDrag(rawY - chromeTouchDirAnchorY, rawX - chromeTouchDownX);
+                }
+                chromeTouchOnBar = false;
+                chromeTouchHandled = false;
+                chromeTouchMoveDir = 0;
+            } else if (act == MotionEvent.ACTION_CANCEL) {
+                chromeTouchOnBar = false;
+                chromeTouchHandled = false;
+                chromeTouchMoveDir = 0;
+            }
+        } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            chromeTouchOnBar = false;
+            chromeTouchHandled = false;
+            chromeTouchMoveDir = 0;
+        }
+
+        return handled;
     }
 
     // =========================================================================
@@ -4540,7 +4639,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void showFindBar() {
         BrowserTab t = getCurrentTab();
         if (t == null || t.webView == null) return;
-        setBottomBarAutoHidden(false);
+        if (isFullScreenMode) {
+            setFullScreenState(FS_STATE_INTERACT);
+        } else {
+            revealNormalChrome(false);
+        }
         hideAutocomplete();
 
         t.webView.setFindListener((activeMatchOrdinal, numberOfMatches, isDoneCounting) ->
@@ -4559,6 +4662,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         findCountText.setText("0/0");
         findInput.setText("");
         findBarContainer.setVisibility(View.VISIBLE);
+        renderChromeState();
         findInput.requestFocus();
         InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         if (imm != null) imm.showSoftInput(findInput, InputMethodManager.SHOW_IMPLICIT);
@@ -4573,6 +4677,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             BrowserTab t = getCurrentTab();
             if (t != null && t.webView != null) {
                 t.webView.clearMatches();
+            }
+            if (isFullScreenMode && fsState == FS_STATE_INTERACT && !isUserInteractingWithChrome()) {
+                setFullScreenState(FS_STATE_HIDDEN);
+            } else {
+                renderChromeState();
             }
         }
     }
@@ -5852,10 +5961,6 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     dismissUrlOverlayPanel();
                     return;
                 }
-                if (isFullScreenMode) {
-                    toggleFullScreenMode();
-                    return;
-                }
                 BrowserTab tab = getCurrentTab();
                 if (tab != null && tab.webView != null && tab.webView.canGoBack()) {
                     String prevUrl = "";
@@ -5870,6 +5975,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     tab.webView.goBack();
                 } else if (tabs.size() > 1) {
                     closeTab(currentTabIndex);
+                } else if (isFullScreenMode && !globalFullScreen) {
+                    setFullScreenMode(false, true);
                 } else {
                     finish();
                 }
@@ -5887,11 +5994,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             customVideoCallback.onCustomViewHidden();
             customVideoCallback = null;
         }
-        if (!isFullScreenMode) {
-            WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-            if (wic != null) wic.show(WindowInsetsCompat.Type.systemBars());
-        }
-        syncTabStripVisibility();
+        reapplySystemBarsForCurrentState();
+        renderChromeState();
     }
 
     private void hideKeyboard() {
@@ -5934,17 +6038,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             oneHandSpacer.setBackgroundColor(cBg());
             oneHandSpacer.setTextColor(cMuted());
         }
-        if (fullScreenExitBtn != null) {
-            fullScreenExitBtn.setTextColor(cText());
-            fullScreenExitBtn.setBackground(pillBg(cSurface(), cBorder(), 1, 19));
-        }
         if (floatingMenuBtn != null) {
             floatingMenuBtn.setTextColor(cText());
             floatingMenuBtn.setBackground(pillBg(cSurface(), cBorder(), 1, 19));
-        }
-        if (topRightMenuBtn != null) {
-            topRightMenuBtn.setTextColor(cText());
-            topRightMenuBtn.setBackground(pillBg(cSurface(), cBorder(), 1, 17));
         }
         if (btnBack != null) btnBack.setTextColor(cText());
         if (btnRefresh != null) btnRefresh.setTextColor(cText());
@@ -6273,72 +6369,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         tabStripDivider.setBackgroundColor(cBorder());
     }
 
-    private void detachTabStripViews() {
-        if (rootLayout == null) return;
-        if (tabStripScroll != null && tabStripScroll.getParent() == rootLayout) {
-            rootLayout.removeView(tabStripScroll);
-        }
-        if (tabStripDivider != null && tabStripDivider.getParent() == rootLayout) {
-            rootLayout.removeView(tabStripDivider);
-        }
-    }
-
     private void applyTabStripPlacementAndVisibility() {
-        if (rootLayout == null || tabStripScroll == null || tabStripDivider == null) return;
-        detachTabStripViews();
-        if (!tabStripEnabled) return;
-
-        int swIdx = -1;
-        int bbIdx = -1;
-        for (int i = 0; i < rootLayout.getChildCount(); i++) {
-            View ch = rootLayout.getChildAt(i);
-            if (ch instanceof FrameLayout && ch != webContainer) swIdx = i;
-            if (ch == bottomBar) bbIdx = i;
-        }
-        if ("top".equals(tabStripPosition)) {
-            int insertAt = swIdx >= 0 ? swIdx : 0;
-            rootLayout.addView(tabStripScroll, insertAt++, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ));
-            rootLayout.addView(tabStripDivider, insertAt, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
-            ));
-        } else {
-            int insertAt = bbIdx >= 0 ? bbIdx : rootLayout.getChildCount();
-            rootLayout.addView(tabStripDivider, insertAt++, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
-            ));
-            rootLayout.addView(tabStripScroll, insertAt, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ));
-        }
-        syncTabStripVisibility();
-    }
-
-    private void syncTabStripVisibility() {
-        if (tabStripScroll == null || tabStripDivider == null) return;
-        if (customVideoView != null) {
-            tabStripScroll.setVisibility(View.GONE);
-            tabStripDivider.setVisibility(View.GONE);
-            return;
-        }
-        boolean singleTab = tabs.size() <= 1;
-        if (!singleTab) {
-            singleTabFsHiddenAfterBar = false;
-        }
-        boolean hideStrip;
-        if (isFullScreenMode) {
-            if (tabStripFullScreen) {
-                boolean hideSingleAfterBar = singleTab && (fullScreenBarsRevealed || singleTabFsHiddenAfterBar);
-                hideStrip = !tabStripEnabled || hideSingleAfterBar || (tabStripAutoHide && tabStripAutoHidden);
-            } else {
-                hideStrip = !tabStripEnabled || singleTab || !fullScreenBarsRevealed;
-            }
-        } else {
-            hideStrip = !tabStripEnabled || singleTab || (tabStripAutoHide && tabStripAutoHidden);
-        }
-        tabStripScroll.setVisibility(hideStrip ? View.GONE : View.VISIBLE);
-        tabStripDivider.setVisibility(hideStrip ? View.GONE : View.VISIBLE);
+        reparentChromeForCurrentMode();
     }
 
     private void refreshTabStripUi() {
@@ -7377,19 +7409,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         progressBar.setVisibility(View.VISIBLE);
                         if (progressBar.getProgress() < 15) progressBar.setProgress(15);
                     }
-                    String pageH = extractHost(safeUrl);
-                    boolean wantSiteFs = !TextUtils.isEmpty(pageH) && isSiteAutoFullScreen(pageH);
-                    if (wantSiteFs && !isFullScreenMode) {
-                        isFullScreenMode = true;
-                        tabStripAutoHidden = tabStripAutoHide;
-                        singleTabFsHiddenAfterBar = false;
-                        applyFullScreenState();
-                    } else if (!wantSiteFs && isFullScreenMode) {
-                        isFullScreenMode = false;
-                        tabStripAutoHidden = false;
-                        singleTabFsHiddenAfterBar = false;
-                        applyFullScreenState();
-                    }
+                    syncFullScreenForUrl(safeUrl);
                     updateBottomBarUi();
                 }
             }
@@ -7755,14 +7775,17 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
         }
         currentTabIndex = index;
-        if (tabs.size() > 1) {
-            singleTabFsHiddenAfterBar = false;
-        }
         touchTabActivity(target);
         hidePageDarkCover(0L);
         closeFindBar();
         hideAutocomplete();
-        setBottomBarAutoHidden(false);
+        syncFullScreenForUrl(target.url);
+        if (isFullScreenMode) {
+            if (fsState == FS_STATE_REVEALED) scheduleAutoHideIdleTimer();
+            renderChromeState();
+        } else {
+            revealNormalChrome(true);
+        }
         if (needsInitialLoad && target.webView != null) {
             String initUrl = TextUtils.isEmpty(target.url) ? getEffectiveHomeUrl() : target.url;
             applyPerSiteSettingsBeforeLoad(target, extractHost(initUrl));
@@ -7885,7 +7908,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         String host = extractHost(finalUrl);
         String uaMode = getEffectiveUaMode(host);
         finalUrl = rewriteUrlForDesktopIfNeeded(finalUrl, uaMode);
-        setBottomBarAutoHidden(false);
+        if (!isFullScreenMode) {
+            revealNormalChrome(true);
+        }
         hidePageDarkCover(0L);
         if (!BUILTIN_HOME_URL.equals(finalUrl)) {
             tab.url = finalUrl;
@@ -8079,7 +8104,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             btnCookieInspector.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
         }
         if (btnFullScreen != null && btnFullScreen.getParent() != null) {
-            btnFullScreen.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 11));
+            btnFullScreen.setTextColor(globalFullScreen ? cMint() : cText());
+            btnFullScreen.setBackground(pillBg(cSurfaceAlt(), globalFullScreen ? cMint() : cBorder(), 1, 11));
         }
         if (btnIpWhois != null && btnIpWhois.getParent() != null) {
             ServerGeoInfo geo = !TextUtils.isEmpty(host) ? serverGeoCache.get(host) : null;
@@ -10396,17 +10422,34 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
     }
 
-    private boolean isSiteAutoFullScreen(String host) {
+    // Per-site Full Screen override: "" = Auto (Global), "on" = Force ON, "off" = Force OFF
+    private String getSiteFullScreenMode(String host) {
         String h = normHostKey(host);
-        if (TextUtils.isEmpty(h)) return false;
-        return prefs.getBoolean("site_auto_fullscreen_" + h, false);
+        if (TextUtils.isEmpty(h)) return "";
+        if (prefs.contains("site_fs_mode_" + h)) {
+            String v = prefs.getString("site_fs_mode_" + h, "");
+            if ("on".equals(v) || "off".equals(v)) return v;
+            return "";
+        }
+        return prefs.getBoolean("site_auto_fullscreen_" + h, false) ? "on" : "";
     }
 
-    private void setSiteAutoFullScreen(String host, boolean enabled) {
+    private void setSiteFullScreenMode(String host, String mode) {
         String h = normHostKey(host);
-        if (!TextUtils.isEmpty(h)) {
-            prefs.edit().putBoolean("site_auto_fullscreen_" + h, enabled).apply();
+        if (TextUtils.isEmpty(h)) return;
+        SharedPreferences.Editor ed = prefs.edit();
+        if ("on".equals(mode)) {
+            ed.putString("site_fs_mode_" + h, "on").putBoolean("site_auto_fullscreen_" + h, true);
+        } else if ("off".equals(mode)) {
+            ed.putString("site_fs_mode_" + h, "off").remove("site_auto_fullscreen_" + h);
+        } else {
+            ed.remove("site_fs_mode_" + h).remove("site_auto_fullscreen_" + h);
         }
+        ed.apply();
+    }
+
+    private boolean isSiteAutoFullScreen(String host) {
+        return "on".equals(getSiteFullScreenMode(host));
     }
 
     private int getSiteTextZoom(String host) {
@@ -10448,7 +10491,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if ("adblock".equals(optId)) return "AdBlock on domain";
         if ("whitelist".equals(optId)) return "Whitelist domain (bypass AdBlock)";
         if ("full_img".equals(optId)) return "Full width (article images)";
-        if ("auto_fullscreen".equals(optId)) return "Default Full Screen on domain";
+        if ("auto_fullscreen".equals(optId)) return "Full Screen on domain (Auto / ON / OFF)";
         if ("text_zoom".equals(optId)) return "Text size (%)";
         if ("styler_scheme".equals(optId)) return "Quick Styler scheme for domain";
         if ("ua_mode".equals(optId)) return "User-Agent (Android / Googlebot / Desktop)";
@@ -10872,7 +10915,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             o.put("jsEnabled", isSiteJsEnabled(cleanH));
             o.put("videoAutoplay", isSiteVideoAutoplay(cleanH));
             o.put("fullArticleImages", isSiteFullArticleImages(cleanH));
-            o.put("autoFullScreen", isSiteAutoFullScreen(cleanH));
+            String sFsMode = getSiteFullScreenMode(cleanH);
+            o.put("fullScreenMode", sFsMode);
+            o.put("autoFullScreen", "on".equals(sFsMode));
             o.put("siteTextZoom", getSiteTextZoom(cleanH));
             o.put("autoTranslate", isSiteAutoTranslate(cleanH));
             o.put("neverTranslate", neverTranslateSites.contains(cleanH));
@@ -10951,6 +10996,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 .remove("site_js_" + cleanH)
                 .remove("site_autoplay_" + cleanH)
                 .remove("site_full_img_" + cleanH)
+                .remove("site_fs_mode_" + cleanH)
                 .remove("site_auto_fullscreen_" + cleanH)
                 .remove("site_text_zoom_" + cleanH)
                 .remove("site_autotrans_" + cleanH)
@@ -11024,7 +11070,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 || isSiteBlockEmbeds(cleanH)
                 || !isSiteJsEnabled(cleanH)
                 || isSiteFullArticleImages(cleanH)
-                || isSiteAutoFullScreen(cleanH)
+                || !TextUtils.isEmpty(getSiteFullScreenMode(cleanH))
                 || getSiteTextZoom(cleanH) > 0
                 || isSiteVideoAutoplay(cleanH)
                 || isSiteSocialEmbedsAllowed(cleanH)
@@ -11954,25 +12000,43 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         maybeAutoReloadTab.run();
                     });
                 } else if ("auto_fullscreen".equals(optId)) {
-                    addMinimalSwitchRow(itemHost, "⛶", "Default Full Screen", isSiteAutoFullScreen(cleanH), checked -> {
-                        setSiteAutoFullScreen(cleanH, checked);
-                        if (targetTab == getCurrentTab()) {
-                            if (checked && !isFullScreenMode) {
-                                isFullScreenMode = true;
-                                tabStripAutoHidden = tabStripAutoHide;
-                                singleTabFsHiddenAfterBar = false;
-                                applyFullScreenState();
-                                updateBottomBarUi();
-                            } else if (!checked && isFullScreenMode) {
-                                isFullScreenMode = false;
-                                tabStripAutoHidden = false;
-                                singleTabFsHiddenAfterBar = false;
-                                applyFullScreenState();
-                                updateBottomBarUi();
+                    LinearLayout fsBox = new LinearLayout(this);
+                    fsBox.setOrientation(LinearLayout.HORIZONTAL);
+                    fsBox.setGravity(Gravity.CENTER_VERTICAL);
+                    fsBox.setPadding(0, dp(8), 0, dp(8));
+
+                    TextView tvFsLbl = new TextView(this);
+                    tvFsLbl.setText("⛶  Full Screen");
+                    tvFsLbl.setTextColor(cText());
+                    tvFsLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                    fsBox.addView(tvFsLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    String curFsMode = getSiteFullScreenMode(cleanH);
+                    String[][] fsOpts = new String[][] {
+                            {"", "Auto"},
+                            {"on", "ON"},
+                            {"off", "OFF"}
+                    };
+                    for (final String[] fOpt : fsOpts) {
+                        boolean sel = fOpt[0].equals(curFsMode);
+                        int activeBg = "off".equals(fOpt[0]) ? cDanger() : cMint();
+                        int activeTxt = "off".equals(fOpt[0]) ? Color.WHITE : Color.BLACK;
+                        TextView fBtn = makeBarButton(fOpt[1], 10.5f, sel ? activeTxt : cText());
+                        fBtn.setBackground(cardBg(sel ? activeBg : cSurfaceAlt(), sel ? activeBg : cBorder(), 1, 9));
+                        fBtn.setOnClickListener(v -> {
+                            setSiteFullScreenMode(cleanH, fOpt[0]);
+                            if (targetTab == getCurrentTab()) {
+                                syncFullScreenForCurrentTab();
                             }
-                        }
-                        syncAllSitesIntoControlCenterJson();
-                    });
+                            syncAllSitesIntoControlCenterJson();
+                            renderDetailItems[0].run();
+                        });
+                        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(dp(56), dp(28));
+                        fLp.setMargins(dp(3), 0, 0, 0);
+                        fsBox.addView(fBtn, fLp);
+                    }
+                    itemHost.addView(fsBox);
+                    addHairlineDivider(itemHost);
                 } else if ("text_zoom".equals(optId)) {
                     LinearLayout zRow = new LinearLayout(this);
                     zRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -14110,6 +14174,7 @@ JSONArray tbArr = new JSONArray();
             backup.put("rssHomeCustomCss", getHomeNewsCustomCss());
             settings.put("restoreLastSession", restoreLastSession);
             settings.put("customHomeUrl", customHomeUrl);
+            settings.put("globalFullScreen", globalFullScreen);
             settings.put("autoHideBottomBar", autoHideBottomBar);
             settings.put("edgeGesturesEnabled", edgeGesturesEnabled);
             settings.put("pullDownOpensSettings", pullDownOpensSettings);
@@ -14125,10 +14190,7 @@ JSONArray tbArr = new JSONArray();
             settings.put("tabStripPosition", tabStripPosition);
             settings.put("tabStripAutoHide", tabStripAutoHide);
             settings.put("tabStripFullScreen", tabStripFullScreen);
-            settings.put("topRightMenuAlways", topRightMenuAlways);
             settings.put("bottomRightAlways", bottomRightAlways);
-            settings.put("topBtnXPct", topBtnXPct);
-            settings.put("topBtnYPct", topBtnYPct);
             settings.put("bottomBtnXPct", bottomBtnXPct);
             settings.put("bottomBtnYPct", bottomBtnYPct);
             settings.put("textZoomPercent", textZoomPercent);
@@ -14403,6 +14465,7 @@ JSONArray tbArr = new JSONArray();
                 showHomeNewsFeed = st.optBoolean("showHomeNewsFeed", showHomeNewsFeed);
                 restoreLastSession = st.optBoolean("restoreLastSession", restoreLastSession);
                 customHomeUrl = st.optString("customHomeUrl", customHomeUrl);
+                globalFullScreen = st.optBoolean("globalFullScreen", globalFullScreen);
                 autoHideBottomBar = st.optBoolean("autoHideBottomBar", autoHideBottomBar);
                 edgeGesturesEnabled = st.optBoolean("edgeGesturesEnabled", edgeGesturesEnabled);
                 pullDownOpensSettings = st.optBoolean("pullDownOpensSettings", pullDownOpensSettings);
@@ -14419,10 +14482,7 @@ JSONArray tbArr = new JSONArray();
                 tabStripPosition = "top".equals(st.optString("tabStripPosition", tabStripPosition)) ? "top" : "bottom";
                 tabStripAutoHide = st.optBoolean("tabStripAutoHide", tabStripAutoHide);
                 tabStripFullScreen = st.optBoolean("tabStripFullScreen", tabStripFullScreen);
-                topRightMenuAlways = st.optBoolean("topRightMenuAlways", topRightMenuAlways);
                 bottomRightAlways = st.optBoolean("bottomRightAlways", bottomRightAlways);
-                topBtnXPct = clampPct((float) st.optDouble("topBtnXPct", topBtnXPct));
-                topBtnYPct = clampPct((float) st.optDouble("topBtnYPct", topBtnYPct));
                 bottomBtnXPct = clampPct((float) st.optDouble("bottomBtnXPct", bottomBtnXPct));
                 bottomBtnYPct = clampPct((float) st.optDouble("bottomBtnYPct", bottomBtnYPct));
                 textZoomPercent = Math.max(70, Math.min(160, st.optInt("textZoomPercent", textZoomPercent)));
@@ -14452,6 +14512,7 @@ JSONArray tbArr = new JSONArray();
                         .putBoolean("show_home_news_feed", showHomeNewsFeed)
                         .putBoolean("startup_restore_session", restoreLastSession)
                         .putString("custom_home_url", customHomeUrl)
+                        .putBoolean("global_full_screen", globalFullScreen)
                         .putBoolean("auto_hide_bottom_bar", autoHideBottomBar)
                         .putBoolean("edge_gestures_enabled", edgeGesturesEnabled)
                         .putBoolean("pull_down_opens_settings", pullDownOpensSettings)
@@ -14467,10 +14528,7 @@ JSONArray tbArr = new JSONArray();
                         .putString("tab_strip_position", tabStripPosition)
                         .putBoolean("tab_strip_auto_hide", tabStripAutoHide)
                         .putBoolean("tab_strip_full_screen", tabStripFullScreen)
-                        .putBoolean("top_right_menu_always", topRightMenuAlways)
                         .putBoolean("bottom_right_always", bottomRightAlways)
-                        .putFloat("top_btn_x_pct", topBtnXPct)
-                        .putFloat("top_btn_y_pct", topBtnYPct)
                         .putFloat("bottom_btn_x_pct", bottomBtnXPct)
                         .putFloat("bottom_btn_y_pct", bottomBtnYPct)
                         .putInt("text_zoom_percent", textZoomPercent)
@@ -14497,6 +14555,11 @@ JSONArray tbArr = new JSONArray();
                                 if (dObj.has("blockEmbeds")) setSiteBlockEmbeds(dom, dObj.optBoolean("blockEmbeds", globalBlockEmbeds));
                                 if (dObj.has("jsEnabled")) setSiteJsEnabled(dom, dObj.optBoolean("jsEnabled", globalJsEnabled));
                                 if (dObj.has("videoAutoplay")) setSiteVideoAutoplay(dom, dObj.optBoolean("videoAutoplay", globalVideoAutoplay));
+                                if (dObj.has("fullScreenMode")) {
+                                    setSiteFullScreenMode(dom, dObj.optString("fullScreenMode", ""));
+                                } else if (dObj.optBoolean("autoFullScreen", false)) {
+                                    setSiteFullScreenMode(dom, "on");
+                                }
                                 if (dObj.has("autoTranslate")) setSiteAutoTranslate(dom, dObj.optBoolean("autoTranslate", false));
                                 if (dObj.has("userAgentMode")) {
                                     String uam = dObj.optString("userAgentMode", "");
@@ -14518,6 +14581,7 @@ JSONArray tbArr = new JSONArray();
                     }
                 }
                 applyUiTheme();
+                syncFullScreenForCurrentTab();
                 applyForceDarkToAllTabs();
                 applyTextZoomToAllTabs();
                 rebuildAdFilterIndexAsync(null);
@@ -16256,6 +16320,22 @@ JSONArray tbArr = new JSONArray();
             }
             prefs.edit().putBoolean("v102_8_strip_fs_placed", true).apply();
         }
+        if (!prefs.getBoolean("v103_2_float_btn_placed", false)) {
+            int ahbI = listLoaded.indexOf("auto_hide_bar");
+            if (ahbI >= 0) {
+                String[] fKeys = {"floating_btn_always", "floating_btn_pos"};
+                int ins = ahbI + 1;
+                for (String k : fKeys) {
+                    int ki = listLoaded.indexOf(k);
+                    if (ki >= 0) {
+                        listLoaded.remove(ki);
+                        if (ki < ins) ins--;
+                        listLoaded.add(ins++, k);
+                    }
+                }
+            }
+            prefs.edit().putBoolean("v103_2_float_btn_placed", true).apply();
+        }
         menuTopOrder = topLoaded;
         menuListOrder = listLoaded;
     }
@@ -16349,6 +16429,8 @@ JSONArray tbArr = new JSONArray();
             case "force_dark": return "Force Dark";
             case "dark_engine": return "Dark Engine";
             case "auto_hide_bar": return "Auto-Hide";
+            case "floating_btn_always": return "Float ▲";
+            case "floating_btn_pos": return "Float X/Y";
             case "edge_gestures": return "Gestures";
             case "pull_down_gesture": return "Pull-Down";
             case "pull_down_settings": return "Pull Menu";
@@ -16429,6 +16511,8 @@ JSONArray tbArr = new JSONArray();
             case "force_dark": return "◐";
             case "dark_engine": return "⚡";
             case "auto_hide_bar": return "↕\uFE0E";
+            case "floating_btn_always": return "▲";
+            case "floating_btn_pos": return "⚙\uFE0E";
             case "edge_gestures": return "⇄";
             case "pull_down_gesture": return "↓";
             case "pull_down_settings": return "↓";
@@ -16523,7 +16607,9 @@ JSONArray tbArr = new JSONArray();
             case "reopen_tab": return "Reopen closed tab";
             case "force_dark": return "Force Dark for websites";
             case "dark_engine": return "Dark mode engine";
-            case "auto_hide_bar": return "Auto-hide bottom bar";
+            case "auto_hide_bar": return "Auto-hide bottom bar (Normal mode)";
+            case "floating_btn_always": return "Floating button (▲) always visible";
+            case "floating_btn_pos": return "Floating button position (X/Y %)";
             case "edge_gestures": return "Edge swipe gestures (Back/Forward)";
             case "pull_down_gesture": return "Pull-down gesture";
             case "pull_down_settings": return "Pull-down gesture opens Settings";
@@ -16680,7 +16766,9 @@ JSONArray tbArr = new JSONArray();
         returnToMenuOnClose = false;
         final BrowserTab tab = getCurrentTab();
         if (tab == null) return;
-        setBottomBarAutoHidden(false);
+        if (!isFullScreenMode) {
+            revealNormalChrome(false);
+        }
         final String host = getEffectiveHostForTab(tab);
         final boolean hasHost = !TextUtils.isEmpty(host);
 
@@ -17641,7 +17729,7 @@ JSONArray tbArr = new JSONArray();
                 });
                 break;
             case "fullscreen":
-                addMinimalTopToggle(parent, "⛶", lbl, isFullScreenMode, v -> {
+                addMinimalTopToggle(parent, "⛶", lbl, globalFullScreen, v -> {
                     dialog.dismiss();
                     toggleFullScreenMode();
                 });
@@ -17820,39 +17908,26 @@ JSONArray tbArr = new JSONArray();
             case "auto_hide_bar":
                 addMinimalTopToggle(parent, icon, label, autoHideBottomBar, v -> {
                     autoHideBottomBar = !autoHideBottomBar;
-                    bottomBarAutoHidden = false;
-                    scrollAccumY = 0;
-                    lastAutoHideToggleMs = 0L;
+                    normalBottomBarHidden = false;
                     prefs.edit().putBoolean("auto_hide_bottom_bar", autoHideBottomBar).apply();
-                    if (!autoHideBottomBar) {
-                        uiHandler.removeCallbacks(autoHideBarIdleRunnable);
-                        uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
-                        setBottomBarAutoHidden(false);
-                        if (!isFullScreenMode) showSystemNavBarBriefly(0L);
-                    } else {
-                        syncBottomBarVisibility();
-                        scheduleAutoHideBarIdleTimer();
-                        scheduleSystemNavBarAutoHide(NAV_BAR_REVEAL_MS);
+                    if (!isFullScreenMode) {
+                        revealNormalChrome(autoHideBottomBar);
                     }
                     dialog.dismiss();
                     Toast.makeText(this, autoHideBottomBar ? "Auto-hide bottom bar ON" : "Auto-hide bottom bar OFF", Toast.LENGTH_SHORT).show();
                 });
-                addMinimalTopToggle(parent, "⋮", "Top-right icon: " + (topRightMenuAlways ? "Always" : "Auto-hide"), topRightMenuAlways, v -> {
-                    topRightMenuAlways = !topRightMenuAlways;
-                    if (topRightMenuAlways) topRightHiddenByScroll = false;
-                    prefs.edit().putBoolean("top_right_menu_always", topRightMenuAlways).apply();
-                    syncBottomBarVisibility();
-                    dialog.dismiss();
-                    Toast.makeText(this, "Top-right icon: " + (topRightMenuAlways ? "Always" : "Auto-hide"), Toast.LENGTH_SHORT).show();
-                });
-                addMinimalTopToggle(parent, "▲", "Bottom-right icon: " + (bottomRightAlways ? "Always" : "Auto-hide"), bottomRightAlways, v -> {
+                break;
+            case "floating_btn_always":
+                addMinimalTopToggle(parent, icon, label, bottomRightAlways, v -> {
                     bottomRightAlways = !bottomRightAlways;
                     prefs.edit().putBoolean("bottom_right_always", bottomRightAlways).apply();
                     syncBottomBarVisibility();
                     dialog.dismiss();
-                    Toast.makeText(this, "Bottom-right icon: " + (bottomRightAlways ? "Always" : "Auto-hide"), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, bottomRightAlways ? "Floating button (▲): Always visible" : "Floating button (▲): Only when hidden", Toast.LENGTH_SHORT).show();
                 });
-                addMinimalTopAction(parent, "⚙\uFE0E", "Button X/Y", v -> {
+                break;
+            case "floating_btn_pos":
+                addMinimalTopAction(parent, icon, label, v -> {
                     dialog.dismiss();
                     showFloatingButtonsPositionDialog(null);
                 });
@@ -18223,9 +18298,9 @@ JSONArray tbArr = new JSONArray();
             case "tab_strip_autohide":
                 addMinimalTopToggle(parent, icon, label, tabStripAutoHide, v -> {
                     tabStripAutoHide = !tabStripAutoHide;
-                    if (!tabStripAutoHide) tabStripAutoHidden = false;
+                    if (!tabStripAutoHide) normalTabStripHidden = false;
                     prefs.edit().putBoolean("tab_strip_auto_hide", tabStripAutoHide).apply();
-                    syncTabStripVisibility();
+                    renderChromeState();
                     Toast.makeText(this, tabStripAutoHide ? "Auto-hide tab strip ON" : "Auto-hide tab strip OFF", Toast.LENGTH_SHORT).show();
                     dialog.dismiss();
                 });
@@ -18233,10 +18308,8 @@ JSONArray tbArr = new JSONArray();
             case "tab_strip_fullscreen":
                 addMinimalTopToggle(parent, icon, label, tabStripFullScreen, v -> {
                     tabStripFullScreen = !tabStripFullScreen;
-                    if (tabStripFullScreen) singleTabFsHiddenAfterBar = false;
                     prefs.edit().putBoolean("tab_strip_full_screen", tabStripFullScreen).apply();
                     refreshTabStripUi();
-                    syncTabStripVisibility();
                     Toast.makeText(this, tabStripFullScreen ? "Tab strip in Full Screen (1 tab) ON" : "Tab strip in Full Screen (1 tab) OFF", Toast.LENGTH_SHORT).show();
                     dialog.dismiss();
                 });
@@ -18641,9 +18714,9 @@ JSONArray tbArr = new JSONArray();
                 });
                 break;
             case "fullscreen":
-                addMinimalSwitchRow(list, "⛶", lbl, isFullScreenMode, checked -> {
+                addMinimalSwitchRow(list, "⛶", lbl, globalFullScreen, checked -> {
                     dialog.dismiss();
-                    if (checked != isFullScreenMode) toggleFullScreenMode();
+                    if (checked != globalFullScreen) toggleFullScreenMode();
                 });
                 break;
             case "onehand":
@@ -18788,38 +18861,28 @@ JSONArray tbArr = new JSONArray();
             case "auto_hide_bar":
                 addMinimalSwitchRow(list, "↕\uFE0E", lbl, autoHideBottomBar, checked -> {
                     autoHideBottomBar = checked;
-                    bottomBarAutoHidden = false;
-                    scrollAccumY = 0;
-                    lastAutoHideToggleMs = 0L;
+                    normalBottomBarHidden = false;
                     prefs.edit().putBoolean("auto_hide_bottom_bar", checked).apply();
-                    if (!checked) {
-                        uiHandler.removeCallbacks(autoHideBarIdleRunnable);
-                        uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
-                        setBottomBarAutoHidden(false);
-                        if (!isFullScreenMode) showSystemNavBarBriefly(0L);
-                    } else {
-                        syncBottomBarVisibility();
-                        scheduleAutoHideBarIdleTimer();
-                        scheduleSystemNavBarAutoHide(NAV_BAR_REVEAL_MS);
+                    if (!isFullScreenMode) {
+                        revealNormalChrome(checked);
                     }
                     Toast.makeText(this, checked ? "Auto-hide bottom bar ON" : "Auto-hide bottom bar OFF", Toast.LENGTH_SHORT).show();
                 });
-                addMinimalSwitchRow(list, "⋮", "Top-right icon Always (else Auto-hide)", topRightMenuAlways, checked -> {
-                    topRightMenuAlways = checked;
-                    if (topRightMenuAlways) topRightHiddenByScroll = false;
-                    prefs.edit().putBoolean("top_right_menu_always", topRightMenuAlways).apply();
-                    syncBottomBarVisibility();
-                });
-                addMinimalSwitchRow(list, "▲", "Bottom-right icon Always (else Auto-hide)", bottomRightAlways, checked -> {
+                break;
+            case "floating_btn_always":
+                addMinimalSwitchRow(list, "▲", lbl, bottomRightAlways, checked -> {
                     bottomRightAlways = checked;
                     prefs.edit().putBoolean("bottom_right_always", bottomRightAlways).apply();
                     syncBottomBarVisibility();
                 });
-                String fbBadge = Math.round(topBtnXPct) + "/" + Math.round(topBtnYPct) + "% • " + Math.round(bottomBtnXPct) + "/" + Math.round(bottomBtnYPct) + "%";
-                addMinimalListRow(list, "⚙\uFE0E", "Floating buttons position (X/Y %)", fbBadge, v -> {
+                break;
+            case "floating_btn_pos": {
+                String fbBadge = Math.round(bottomBtnXPct) + "% / " + Math.round(bottomBtnYPct) + "%";
+                addMinimalListRow(list, "⚙\uFE0E", lbl, fbBadge, v -> {
                     showFloatingButtonsPositionDialog(onRefreshMenu);
                 });
                 break;
+            }
             case "edge_gestures":
                 addMinimalSwitchRow(list, "⇄", lbl, edgeGesturesEnabled, checked -> {
                     edgeGesturesEnabled = checked;
@@ -19256,18 +19319,16 @@ JSONArray tbArr = new JSONArray();
             case "tab_strip_autohide":
                 addMinimalSwitchRow(list, "⇕", lbl, tabStripAutoHide, checked -> {
                     tabStripAutoHide = checked;
-                    if (!checked) tabStripAutoHidden = false;
+                    if (!checked) normalTabStripHidden = false;
                     prefs.edit().putBoolean("tab_strip_auto_hide", checked).apply();
-                    syncTabStripVisibility();
+                    renderChromeState();
                 });
                 break;
             case "tab_strip_fullscreen":
                 addMinimalSwitchRow(list, "▤", lbl, tabStripFullScreen, checked -> {
                     tabStripFullScreen = checked;
-                    if (checked) singleTabFsHiddenAfterBar = false;
                     prefs.edit().putBoolean("tab_strip_full_screen", checked).apply();
                     refreshTabStripUi();
-                    syncTabStripVisibility();
                 });
                 break;
             case "bg_play":
