@@ -54,6 +54,7 @@ import android.text.TextWatcher;
 import android.util.Base64;
 import android.util.Rational;
 import android.util.TypedValue;
+import android.view.DragEvent;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -277,6 +278,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private String tabStripPosition = "bottom"; // "top" or "bottom"
     private boolean tabStripAutoHide = false;
     private boolean tabStripAutoHidden = false;
+    private boolean tabStripFullScreen = true;
     private HorizontalScrollView tabStripScroll;
     private LinearLayout tabStripContainer;
     private View tabStripDivider;
@@ -308,6 +310,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private FrameLayout outerRoot;
     private LinearLayout rootLayout;
     private TextView oneHandSpacer;
+    private FrameLayout swipeWrapperView;
     private FrameLayout webContainer;
     private View pageCoverView;
     private TextView gestureIndicator;
@@ -318,6 +321,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean topRightMenuAlways = false;
     private boolean topRightHiddenByScroll = false;
     private boolean bottomRightAlways = false;
+    private float topBtnXPct = 100f;
+    private float topBtnYPct = 1f;
+    private float bottomBtnXPct = 100f;
+    private float bottomBtnYPct = 98f;
     private LinearLayout undoBanner;
     private TextView undoBannerText;
     private LinearLayout findBarContainer;
@@ -874,6 +881,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         String sp = prefs.getString("tab_strip_position", "bottom");
         tabStripPosition = "top".equals(sp) ? "top" : "bottom";
         tabStripAutoHide = prefs.getBoolean("tab_strip_auto_hide", false);
+        tabStripFullScreen = prefs.getBoolean("tab_strip_full_screen", true);
         globalPrivacyShield = prefs.getBoolean("global_privacy_shield", true);
         biometricLockMode = prefs.getInt("biometric_lock_mode", 0);
         globalAdblockEnabled = prefs.getBoolean("global_adblock", true);
@@ -898,6 +906,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         autoHideBottomBar = prefs.getBoolean("auto_hide_bottom_bar", false);
         topRightMenuAlways = prefs.getBoolean("top_right_menu_always", false);
         bottomRightAlways = prefs.getBoolean("bottom_right_always", false);
+        topBtnXPct = clampPct(prefs.getFloat("top_btn_x_pct", 100f));
+        topBtnYPct = clampPct(prefs.getFloat("top_btn_y_pct", 1f));
+        bottomBtnXPct = clampPct(prefs.getFloat("bottom_btn_x_pct", 100f));
+        bottomBtnYPct = clampPct(prefs.getFloat("bottom_btn_y_pct", 98f));
         edgeGesturesEnabled = prefs.getBoolean("edge_gestures_enabled", true);
         pullDownOpensSettings = prefs.getBoolean("pull_down_opens_settings", true);
         pullDownOpensRefresh = prefs.getBoolean("pull_down_opens_refresh", false);
@@ -1706,9 +1718,20 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         ));
 
         // 1. Gesture Container wrapping WebView (Edge-Swipe Back/Forward + Pull-to-Refresh)
-        FrameLayout swipeWrapper = new FrameLayout(this) {
+        final FrameLayout swipeWrapper = new FrameLayout(this) {
+            private boolean touchOnFloatingBtn = false;
+
             @Override
             public boolean onInterceptTouchEvent(MotionEvent ev) {
+                if (ev != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    touchOnFloatingBtn = isTouchOnFloatingButton(ev);
+                }
+                if (touchOnFloatingBtn) {
+                    if (ev != null && (ev.getActionMasked() == MotionEvent.ACTION_UP || ev.getActionMasked() == MotionEvent.ACTION_CANCEL)) {
+                        touchOnFloatingBtn = false;
+                    }
+                    return false;
+                }
                 if (handleEdgeSwipe(ev, true)) return true;
                 return handlePullToRefresh(ev, true);
             }
@@ -1721,6 +1744,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 return handlePullToRefresh(ev, false);
             }
         };
+        swipeWrapperView = swipeWrapper;
+        swipeWrapper.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> {
+            if ((r - l) != (or2 - ol) || (b - t) != (ob - ot)) {
+                updateAllFloatingButtonPositions();
+            }
+        });
 
         webContainer = new FrameLayout(this);
         swipeWrapper.addView(webContainer, new FrameLayout.LayoutParams(
@@ -1769,39 +1798,24 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         fsLp.bottomMargin = dp(14);
         swipeWrapper.addView(fullScreenExitBtn, fsLp);
 
-        // Floating safety trigger when bottom bar is auto-hidden OR all bottom icons are removed
+        // Floating contextual bottom button (⤢ in Full Screen, ▲ / ⋮ otherwise) — draggable + X/Y %
         floatingMenuBtn = makeBarButton("⋮", 18, cText());
         floatingMenuBtn.setAlpha(0.75f);
         floatingMenuBtn.setVisibility(View.GONE);
-        floatingMenuBtn.setOnClickListener(v -> {
-            boolean noMenuAccess = !toolbarOrder.contains("menu") && !toolbarOrder.contains("tabs");
-            if (bottomBarAutoHidden && !toolbarOrder.isEmpty()) {
-                setBottomBarAutoHidden(false);
-            } else if (toolbarOrder.isEmpty() || noMenuAccess) {
-                showMainMenuDialog();
-            } else {
-                setBottomBarAutoHidden(false);
-            }
-        });
-        floatingMenuBtn.setOnLongClickListener(v -> {
-            showMainMenuDialog();
-            return true;
-        });
         FrameLayout.LayoutParams fmLp = new FrameLayout.LayoutParams(dp(38), dp(38));
-        fmLp.gravity = Gravity.BOTTOM | Gravity.END;
-        fmLp.rightMargin = dp(12);
-        fmLp.bottomMargin = dp(14);
+        fmLp.gravity = Gravity.TOP | Gravity.START;
         swipeWrapper.addView(floatingMenuBtn, fmLp);
+        attachFloatingButtonDrag(floatingMenuBtn, false, this::handleBottomFloatingButtonTap, this::showMainMenuDialog);
 
+        // Floating top menu button (⋮) — draggable + X/Y %
         topRightMenuBtn = makeBarButton("⋮", 16f, cText());
         topRightMenuBtn.setAlpha(0.72f);
         topRightMenuBtn.setVisibility(View.GONE);
-        topRightMenuBtn.setOnClickListener(v -> showMainMenuDialog());
         FrameLayout.LayoutParams trLp = new FrameLayout.LayoutParams(dp(34), dp(34));
-        trLp.gravity = Gravity.TOP | Gravity.END;
-        trLp.topMargin = dp(8);
-        trLp.rightMargin = dp(10);
+        trLp.gravity = Gravity.TOP | Gravity.START;
         swipeWrapper.addView(topRightMenuBtn, trLp);
+        attachFloatingButtonDrag(topRightMenuBtn, true, this::showMainMenuDialog, () -> showFloatingButtonsPositionDialog(null));
+        swipeWrapper.post(this::updateAllFloatingButtonPositions);
 
         // Soul-style Quick Dial + Copied Text + Autocomplete Overlay Panel (shown when URL bar is tapped)
         urlOverlayPanel = new LinearLayout(this);
@@ -3597,32 +3611,494 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             boolean showFloat = inFsHidden || emptyBar || bottomBarAutoHidden || noMenuAccess || (bottomRightAlways && !barsShownNow);
             String glyph = inFsHidden ? "⤢" : ((emptyBar || noMenuAccess) ? "⋮" : "▲");
             floatingMenuBtn.setText(glyph);
-            floatingMenuBtn.setOnClickListener(v -> {
-                if (isFullScreenMode && !fullScreenBarsRevealed) {
-                    toggleFullScreenMode();
-                } else if (bottomBarAutoHidden && !toolbarOrder.isEmpty()) {
-                    setBottomBarAutoHidden(false);
-                } else if (toolbarOrder.isEmpty() || noMenuAccess) {
-                    showMainMenuDialog();
-                } else {
-                    setBottomBarAutoHidden(false);
-                }
-            });
             floatingMenuBtn.setVisibility(showFloat ? View.VISIBLE : View.GONE);
+            if (showFloat) floatingMenuBtn.bringToFront();
         }
         if (topRightMenuBtn != null) {
             boolean showTopRight = (topRightMenuAlways || (isFullScreenMode && !fullScreenBarsRevealed)) && !topRightHiddenByScroll;
-            ViewGroup.LayoutParams rawLp = topRightMenuBtn.getLayoutParams();
-            if (rawLp instanceof FrameLayout.LayoutParams) {
-                FrameLayout.LayoutParams fLp = (FrameLayout.LayoutParams) rawLp;
-                if (fLp.rightMargin != dp(10)) {
-                    fLp.rightMargin = dp(10);
-                    topRightMenuBtn.setLayoutParams(fLp);
-                }
-            }
             topRightMenuBtn.setVisibility(showTopRight ? View.VISIBLE : View.GONE);
             if (showTopRight) topRightMenuBtn.bringToFront();
         }
+        updateAllFloatingButtonPositions();
+    }
+
+
+    private float clampPct(float v) {
+        return Math.max(0f, Math.min(100f, v));
+    }
+
+    private boolean isTouchOnFloatingButton(MotionEvent ev) {
+        if (ev == null) return false;
+        float x = ev.getX();
+        float y = ev.getY();
+        View[] btns = new View[]{ topRightMenuBtn, floatingMenuBtn };
+        for (View b : btns) {
+            if (b != null && b.getVisibility() == View.VISIBLE) {
+                if (x >= b.getLeft() - dp(6) && x <= b.getRight() + dp(6)
+                        && y >= b.getTop() - dp(6) && y <= b.getBottom() + dp(6)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void handleBottomFloatingButtonTap() {
+        boolean noMenuAccess = !toolbarOrder.contains("menu") && !toolbarOrder.contains("tabs");
+        if (isFullScreenMode && !fullScreenBarsRevealed) {
+            toggleFullScreenMode();
+        } else if (bottomBarAutoHidden && !toolbarOrder.isEmpty()) {
+            setBottomBarAutoHidden(false);
+        } else if (toolbarOrder.isEmpty() || noMenuAccess) {
+            showMainMenuDialog();
+        } else {
+            setBottomBarAutoHidden(false);
+        }
+    }
+
+    private void applyFloatingButtonPosition(final View btn, final float xPct, final float yPct, final int btnSizeDp) {
+        if (btn == null || swipeWrapperView == null) return;
+        int w = swipeWrapperView.getWidth();
+        int h = swipeWrapperView.getHeight();
+        if (w <= 0 || h <= 0) {
+            swipeWrapperView.post(() -> applyFloatingButtonPosition(btn, xPct, yPct, btnSizeDp));
+            return;
+        }
+        int btnPx = dp(btnSizeDp);
+        int pad = dp(6);
+        int availW = Math.max(0, w - btnPx - pad * 2);
+        int availH = Math.max(0, h - btnPx - pad * 2);
+        int targetLeft = pad + Math.round((clampPct(xPct) / 100f) * availW);
+        int targetTop = pad + Math.round((clampPct(yPct) / 100f) * availH);
+
+        ViewGroup.LayoutParams raw = btn.getLayoutParams();
+        FrameLayout.LayoutParams lp = (raw instanceof FrameLayout.LayoutParams)
+                ? (FrameLayout.LayoutParams) raw
+                : new FrameLayout.LayoutParams(btnPx, btnPx);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.width = btnPx;
+        lp.height = btnPx;
+        if (lp.leftMargin != targetLeft || lp.topMargin != targetTop || lp.rightMargin != 0 || lp.bottomMargin != 0) {
+            lp.leftMargin = targetLeft;
+            lp.topMargin = targetTop;
+            lp.rightMargin = 0;
+            lp.bottomMargin = 0;
+            btn.setLayoutParams(lp);
+        }
+    }
+
+    private void updateAllFloatingButtonPositions() {
+        applyFloatingButtonPosition(topRightMenuBtn, topBtnXPct, topBtnYPct, 34);
+        applyFloatingButtonPosition(floatingMenuBtn, bottomBtnXPct, bottomBtnYPct, 38);
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void attachFloatingButtonDrag(
+            final View btn,
+            final boolean isTopBtn,
+            final Runnable onTap,
+            final Runnable onLongTap
+    ) {
+        if (btn == null) return;
+        final float restAlpha = isTopBtn ? 0.72f : 0.75f;
+        final int btnSizeDp = isTopBtn ? 34 : 38;
+        btn.setOnTouchListener(new View.OnTouchListener() {
+            private float downRawX, downRawY;
+            private int startLeft, startTop;
+            private boolean dragging = false;
+            private boolean longFired = false;
+            private final Runnable longPressTask = () -> {
+                if (!dragging && onLongTap != null) {
+                    longFired = true;
+                    btn.setAlpha(restAlpha);
+                    onLongTap.run();
+                }
+            };
+
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                if (ev == null || swipeWrapperView == null) return false;
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downRawX = ev.getRawX();
+                        downRawY = ev.getRawY();
+                        FrameLayout.LayoutParams downLp = (FrameLayout.LayoutParams) v.getLayoutParams();
+                        startLeft = downLp.leftMargin;
+                        startTop = downLp.topMargin;
+                        dragging = false;
+                        longFired = false;
+                        if (onLongTap != null) {
+                            uiHandler.removeCallbacks(longPressTask);
+                            uiHandler.postDelayed(longPressTask, 560L);
+                        }
+                        return true;
+
+                    case MotionEvent.ACTION_MOVE: {
+                        float dx = ev.getRawX() - downRawX;
+                        float dy = ev.getRawY() - downRawY;
+                        if (!dragging && (Math.abs(dx) > dp(8) || Math.abs(dy) > dp(8))) {
+                            dragging = true;
+                            uiHandler.removeCallbacks(longPressTask);
+                            if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+                            v.setAlpha(1.0f);
+                        }
+                        if (dragging) {
+                            int pad = dp(6);
+                            int btnPx = dp(btnSizeDp);
+                            int maxLeft = Math.max(pad, swipeWrapperView.getWidth() - btnPx - pad);
+                            int maxTop = Math.max(pad, swipeWrapperView.getHeight() - btnPx - pad);
+                            int nl = Math.max(pad, Math.min(maxLeft, Math.round(startLeft + dx)));
+                            int nt = Math.max(pad, Math.min(maxTop, Math.round(startTop + dy)));
+                            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
+                            lp.gravity = Gravity.TOP | Gravity.START;
+                            lp.leftMargin = nl;
+                            lp.topMargin = nt;
+                            lp.rightMargin = 0;
+                            lp.bottomMargin = 0;
+                            v.setLayoutParams(lp);
+                        }
+                        return true;
+                    }
+
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        uiHandler.removeCallbacks(longPressTask);
+                        v.setAlpha(restAlpha);
+                        if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(false);
+                        if (dragging) {
+                            int pad = dp(6);
+                            int btnPx = dp(btnSizeDp);
+                            int availW = Math.max(1, swipeWrapperView.getWidth() - btnPx - pad * 2);
+                            int availH = Math.max(1, swipeWrapperView.getHeight() - btnPx - pad * 2);
+                            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
+                            float xP = clampPct(((lp.leftMargin - pad) * 100f) / availW);
+                            float yP = clampPct(((lp.topMargin - pad) * 100f) / availH);
+                            xP = Math.round(xP);
+                            yP = Math.round(yP);
+                            if (isTopBtn) {
+                                topBtnXPct = xP;
+                                topBtnYPct = yP;
+                                prefs.edit().putFloat("top_btn_x_pct", topBtnXPct).putFloat("top_btn_y_pct", topBtnYPct).apply();
+                            } else {
+                                bottomBtnXPct = xP;
+                                bottomBtnYPct = yP;
+                                prefs.edit().putFloat("bottom_btn_x_pct", bottomBtnXPct).putFloat("bottom_btn_y_pct", bottomBtnYPct).apply();
+                            }
+                            Toast.makeText(MainActivity.this,
+                                    (isTopBtn ? "Top button" : "Bottom button") + ": X " + Math.round(xP) + "% • Y " + Math.round(yP) + "%",
+                                    Toast.LENGTH_SHORT).show();
+                        } else if (ev.getActionMasked() == MotionEvent.ACTION_UP && !longFired && onTap != null) {
+                            onTap.run();
+                        }
+                        dragging = false;
+                        return true;
+                }
+                return false;
+            }
+        });
+    }
+
+    private float parsePctInput(EditText et, float fallback) {
+        if (et == null || et.getText() == null) return fallback;
+        String raw = et.getText().toString().trim().replace(',', '.');
+        if (raw.isEmpty()) return fallback;
+        try {
+            return clampPct(Float.parseFloat(raw));
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private EditText makePctNumberInput(String hint, float value) {
+        EditText et = styledDialogInput(hint, String.valueOf(Math.round(value)), false);
+        et.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        et.setGravity(Gravity.CENTER);
+        return et;
+    }
+
+    private void showFloatingButtonsPositionDialog(final Runnable onUpdated) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bottomSheetBg());
+        box.setPadding(dp(16), dp(8), dp(16), dp(16));
+
+        TextView title = new TextView(this);
+        title.setText("Floating Buttons Position (X / Y %)");
+        title.setTextColor(cText());
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        title.setPadding(dp(2), dp(4), dp(2), dp(2));
+        box.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("0–100% from top-left • Drag buttons directly on screen anytime.");
+        sub.setTextColor(cMuted());
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        sub.setPadding(dp(2), 0, dp(2), dp(10));
+        box.addView(sub);
+
+        // Card 1: Top Menu Button
+        LinearLayout topCard = makeMenuCardContainer();
+        topCard.setPadding(dp(12), dp(8), dp(12), dp(10));
+        addMinimalSwitchRow(topCard, "⋮", "Top button Always (else Auto-hide)", topRightMenuAlways, checked -> {
+            topRightMenuAlways = checked;
+            if (topRightMenuAlways) topRightHiddenByScroll = false;
+            prefs.edit().putBoolean("top_right_menu_always", topRightMenuAlways).apply();
+            syncBottomBarVisibility();
+        });
+        trimTrailingDivider(topCard);
+
+        LinearLayout topCoordRow = new LinearLayout(this);
+        topCoordRow.setOrientation(LinearLayout.HORIZONTAL);
+        topCoordRow.setGravity(Gravity.CENTER_VERTICAL);
+        topCoordRow.setPadding(0, dp(6), 0, 0);
+
+        TextView lblTX = new TextView(this);
+        lblTX.setText("X %");
+        lblTX.setTextColor(cMuted());
+        lblTX.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        lblTX.setPadding(0, 0, dp(6), 0);
+        topCoordRow.addView(lblTX);
+
+        final EditText etTopX = makePctNumberInput("0-100", topBtnXPct);
+        LinearLayout.LayoutParams txLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        txLp.setMargins(0, 0, dp(10), 0);
+        topCoordRow.addView(etTopX, txLp);
+
+        TextView lblTY = new TextView(this);
+        lblTY.setText("Y %");
+        lblTY.setTextColor(cMuted());
+        lblTY.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        lblTY.setPadding(0, 0, dp(6), 0);
+        topCoordRow.addView(lblTY);
+
+        final EditText etTopY = makePctNumberInput("0-100", topBtnYPct);
+        topCoordRow.addView(etTopY, new LinearLayout.LayoutParams(0, dp(38), 1f));
+        topCard.addView(topCoordRow);
+        box.addView(topCard, marginBottom(dp(10)));
+
+        // Card 2: Bottom Contextual Button
+        LinearLayout botCard = makeMenuCardContainer();
+        botCard.setPadding(dp(12), dp(8), dp(12), dp(10));
+        addMinimalSwitchRow(botCard, "▲", "Bottom button Always (else Auto-hide)", bottomRightAlways, checked -> {
+            bottomRightAlways = checked;
+            prefs.edit().putBoolean("bottom_right_always", bottomRightAlways).apply();
+            syncBottomBarVisibility();
+        });
+        trimTrailingDivider(botCard);
+
+        LinearLayout botCoordRow = new LinearLayout(this);
+        botCoordRow.setOrientation(LinearLayout.HORIZONTAL);
+        botCoordRow.setGravity(Gravity.CENTER_VERTICAL);
+        botCoordRow.setPadding(0, dp(6), 0, 0);
+
+        TextView lblBX = new TextView(this);
+        lblBX.setText("X %");
+        lblBX.setTextColor(cMuted());
+        lblBX.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        lblBX.setPadding(0, 0, dp(6), 0);
+        botCoordRow.addView(lblBX);
+
+        final EditText etBotX = makePctNumberInput("0-100", bottomBtnXPct);
+        LinearLayout.LayoutParams bxLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        bxLp.setMargins(0, 0, dp(10), 0);
+        botCoordRow.addView(etBotX, bxLp);
+
+        TextView lblBY = new TextView(this);
+        lblBY.setText("Y %");
+        lblBY.setTextColor(cMuted());
+        lblBY.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        lblBY.setPadding(0, 0, dp(6), 0);
+        botCoordRow.addView(lblBY);
+
+        final EditText etBotY = makePctNumberInput("0-100", bottomBtnYPct);
+        botCoordRow.addView(etBotY, new LinearLayout.LayoutParams(0, dp(38), 1f));
+        botCard.addView(botCoordRow);
+        box.addView(botCard, marginBottom(dp(12)));
+
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(box).create();
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button btnReset = makePillActionButton("↺ Reset", cSurface(), cSecondary());
+        btnReset.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
+        btnReset.setOnClickListener(v -> {
+            topBtnXPct = 100f;
+            topBtnYPct = 1f;
+            bottomBtnXPct = 100f;
+            bottomBtnYPct = 98f;
+            etTopX.setText("100");
+            etTopY.setText("1");
+            etBotX.setText("100");
+            etBotY.setText("98");
+            prefs.edit()
+                    .putFloat("top_btn_x_pct", topBtnXPct)
+                    .putFloat("top_btn_y_pct", topBtnYPct)
+                    .putFloat("bottom_btn_x_pct", bottomBtnXPct)
+                    .putFloat("bottom_btn_y_pct", bottomBtnYPct)
+                    .apply();
+            updateAllFloatingButtonPositions();
+            Toast.makeText(this, "Positions reset to corners", Toast.LENGTH_SHORT).show();
+            if (onUpdated != null) onUpdated.run();
+        });
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        rLp.setMargins(0, 0, dp(6), 0);
+        footer.addView(btnReset, rLp);
+
+        Button btnSave = makePillActionButton("✓ Save", cMint(), Color.BLACK);
+        btnSave.setBackground(cardBg(cMint(), cMint(), 0, 12));
+        btnSave.setOnClickListener(v -> {
+            topBtnXPct = parsePctInput(etTopX, topBtnXPct);
+            topBtnYPct = parsePctInput(etTopY, topBtnYPct);
+            bottomBtnXPct = parsePctInput(etBotX, bottomBtnXPct);
+            bottomBtnYPct = parsePctInput(etBotY, bottomBtnYPct);
+            prefs.edit()
+                    .putFloat("top_btn_x_pct", topBtnXPct)
+                    .putFloat("top_btn_y_pct", topBtnYPct)
+                    .putFloat("bottom_btn_x_pct", bottomBtnXPct)
+                    .putFloat("bottom_btn_y_pct", bottomBtnYPct)
+                    .apply();
+            updateAllFloatingButtonPositions();
+            syncBottomBarVisibility();
+            dlg.dismiss();
+            if (onUpdated != null) onUpdated.run();
+            Toast.makeText(this, "Floating button coordinates saved", Toast.LENGTH_SHORT).show();
+        });
+        footer.addView(btnSave, new LinearLayout.LayoutParams(0, dp(40), 1.3f));
+
+        box.addView(footer);
+        dlg.show();
+        styleBottomSheetDialog(dlg);
+    }
+
+    // =========================================================================
+    // OPTION C REORDER FRAMEWORK (DRAG HANDLE + FIXED BOTTOM ACTION BAR)
+    // =========================================================================
+    private interface IntPairCallback {
+        void onMove(int fromIndex, int toIndex);
+    }
+
+    private TextView makeDragHandleView() {
+        TextView h = makeBarButton("≡", 16f, cMuted());
+        h.setPadding(dp(4), dp(2), dp(6), dp(2));
+        return h;
+    }
+
+    private TextView makeReorderActionChip(String label, int textColor, boolean enabled, View.OnClickListener click) {
+        TextView btn = makeBarButton(label, 11.5f, enabled ? textColor : cMuted());
+        btn.setAlpha(enabled ? 1.0f : 0.35f);
+        btn.setPadding(dp(9), dp(6), dp(9), dp(6));
+        btn.setBackground(cardBg(cSurfaceAlt(), enabled ? cBorder() : cHairline(), 1, 10));
+        if (enabled && click != null) {
+            btn.setOnClickListener(click);
+        } else {
+            btn.setClickable(false);
+        }
+        return btn;
+    }
+
+    private LinearLayout createFixedReorderActionBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setBackground(cardBg(cSurface(), cMint(), 1, 14));
+        bar.setPadding(dp(10), dp(8), dp(10), dp(8));
+        bar.setVisibility(View.GONE);
+        return bar;
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void attachListRowDragHandle(
+            final View handle,
+            final View rowView,
+            final List<View> dragRows,
+            final ScrollView scrollView,
+            final int fromIndex,
+            final IntPairCallback onMove
+    ) {
+        if (handle == null || rowView == null || dragRows == null || onMove == null) return;
+        handle.setOnTouchListener(new View.OnTouchListener() {
+            private float startRawY;
+            private int startScrollY;
+            private float slotHeight;
+            private int targetIndex;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                if (ev == null) return false;
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        if (scrollView != null) {
+                            scrollView.requestDisallowInterceptTouchEvent(true);
+                            startScrollY = scrollView.getScrollY();
+                        } else {
+                            startScrollY = 0;
+                        }
+                        startRawY = ev.getRawY();
+                        slotHeight = Math.max(dp(40), rowView.getHeight() + dp(5));
+                        targetIndex = fromIndex;
+                        rowView.setElevation(dp(8));
+                        rowView.setAlpha(0.92f);
+                        rowView.setScaleX(1.015f);
+                        rowView.setScaleY(1.015f);
+                        rowView.bringToFront();
+                        return true;
+
+                    case MotionEvent.ACTION_MOVE: {
+                        if (scrollView != null) {
+                            int[] loc = new int[2];
+                            scrollView.getLocationOnScreen(loc);
+                            float rawY = ev.getRawY();
+                            if (rawY < loc[1] + dp(40)) {
+                                scrollView.scrollBy(0, -dp(8));
+                            } else if (rawY > loc[1] + scrollView.getHeight() - dp(40)) {
+                                scrollView.scrollBy(0, dp(8));
+                            }
+                        }
+                        int curScrollY = scrollView != null ? scrollView.getScrollY() : 0;
+                        float totalDy = (ev.getRawY() - startRawY) + (curScrollY - startScrollY);
+                        rowView.setTranslationY(totalDy);
+
+                        int delta = Math.round(totalDy / slotHeight);
+                        int nextTarget = Math.max(0, Math.min(dragRows.size() - 1, fromIndex + delta));
+                        if (nextTarget != targetIndex) {
+                            targetIndex = nextTarget;
+                            for (int k = 0; k < dragRows.size(); k++) {
+                                if (k == fromIndex) continue;
+                                View sib = dragRows.get(k);
+                                float shift = 0f;
+                                if (targetIndex > fromIndex && k > fromIndex && k <= targetIndex) {
+                                    shift = -slotHeight;
+                                } else if (targetIndex < fromIndex && k >= targetIndex && k < fromIndex) {
+                                    shift = slotHeight;
+                                }
+                                sib.animate().translationY(shift).setDuration(90L).start();
+                            }
+                        }
+                        return true;
+                    }
+
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        if (scrollView != null) scrollView.requestDisallowInterceptTouchEvent(false);
+                        rowView.setElevation(0f);
+                        rowView.setAlpha(1.0f);
+                        rowView.setScaleX(1.0f);
+                        rowView.setScaleY(1.0f);
+                        rowView.setTranslationY(0f);
+                        for (int k = 0; k < dragRows.size(); k++) {
+                            View sib = dragRows.get(k);
+                            sib.animate().cancel();
+                            sib.setTranslationY(0f);
+                        }
+                        if (ev.getActionMasked() == MotionEvent.ACTION_UP && targetIndex != fromIndex) {
+                            onMove.onMove(fromIndex, targetIndex);
+                        }
+                        return true;
+                }
+                return false;
+            }
+        });
     }
 
     private void setFullScreenBarsRevealed(boolean revealed) {
@@ -3776,10 +4252,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             topRightHiddenByScroll = false;
             scrollAccumY = 0;
             if (isFullScreenMode) {
+                if (tabStripAutoHidden) tabStripAutoHidden = false;
                 if (!fullScreenBarsRevealed) {
                     setFullScreenBarsRevealed(true);
                 } else {
                     showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
+                    syncTabStripVisibility();
                 }
             } else {
                 showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
@@ -3802,10 +4280,15 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
         }
         if (isFullScreenMode) {
-            if ((fullScreenBarsRevealed || !systemNavBarAutoHidden)
-                    && scrollAccumY > dp(24) && scrollY > dp(24)
+            if (scrollAccumY > dp(24) && scrollY > dp(24)
                     && (!recentTouch || lastWebTouchDir != -1)) {
-                setFullScreenBarsRevealed(false);
+                if (tabStripFullScreen && tabStripAutoHide && !tabStripAutoHidden) {
+                    tabStripAutoHidden = true;
+                    syncTabStripVisibility();
+                }
+                if (fullScreenBarsRevealed || !systemNavBarAutoHidden) {
+                    setFullScreenBarsRevealed(false);
+                }
             }
             return;
         }
@@ -5240,6 +5723,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
             if (wic != null) wic.show(WindowInsetsCompat.Type.systemBars());
         }
+        syncTabStripVisibility();
     }
 
     private void hideKeyboard() {
@@ -5289,6 +5773,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (floatingMenuBtn != null) {
             floatingMenuBtn.setTextColor(cText());
             floatingMenuBtn.setBackground(pillBg(cSurface(), cBorder(), 1, 19));
+        }
+        if (topRightMenuBtn != null) {
+            topRightMenuBtn.setTextColor(cText());
+            topRightMenuBtn.setBackground(pillBg(cSurface(), cBorder(), 1, 17));
         }
         if (btnBack != null) btnBack.setTextColor(cText());
         if (btnRefresh != null) btnRefresh.setTextColor(cText());
@@ -5661,14 +6149,28 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
     private void syncTabStripVisibility() {
         if (tabStripScroll == null || tabStripDivider == null) return;
+        if (customVideoView != null) {
+            tabStripScroll.setVisibility(View.GONE);
+            tabStripDivider.setVisibility(View.GONE);
+            return;
+        }
         boolean singleTab = tabs.size() <= 1;
-        boolean fsHideStrip = isFullScreenMode && !fullScreenBarsRevealed;
-        boolean hideStrip = !tabStripEnabled || singleTab || fsHideStrip || (!isFullScreenMode && tabStripAutoHide && tabStripAutoHidden);
+        boolean hideStrip;
+        if (isFullScreenMode) {
+            if (tabStripFullScreen) {
+                hideStrip = !tabStripEnabled || (tabStripAutoHide && tabStripAutoHidden);
+            } else {
+                hideStrip = !tabStripEnabled || singleTab || !fullScreenBarsRevealed;
+            }
+        } else {
+            hideStrip = !tabStripEnabled || singleTab || (tabStripAutoHide && tabStripAutoHidden);
+        }
         tabStripScroll.setVisibility(hideStrip ? View.GONE : View.VISIBLE);
         tabStripDivider.setVisibility(hideStrip ? View.GONE : View.VISIBLE);
     }
 
     private void refreshTabStripUi() {
+        syncTabStripVisibility();
         if (!tabStripEnabled || tabStripContainer == null || tabStripScroll == null) return;
         tabStripContainer.removeAllViews();
 
@@ -6974,6 +7476,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
                 ));
                 videoFullscreenContainer.setVisibility(View.VISIBLE);
+                syncTabStripVisibility();
                 WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
                 if (wic != null) {
                     wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -9846,7 +10349,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         box.addView(hdr);
 
         TextView sub = new TextView(this);
-        sub.setText("Move options up/down (↑ ↓) or hide (×) items you do not use.");
+        sub.setText("Drag ≡ to reorder  •  Tap row for actions  •  ⊘ to hide.");
         sub.setTextColor(cMuted());
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         sub.setPadding(0, 0, 0, dp(8));
@@ -9858,118 +10361,74 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
 
+        final LinearLayout optActionBar = createFixedReorderActionBar();
+        final String[] selectedOptId = { null };
         final List<String> order = getSccDetailOrderList();
         final Set<String> hidden = getSccDetailHiddenSet();
 
         final Runnable[] renderOpts = new Runnable[1];
         renderOpts[0] = () -> {
+            final int savedScrollY = scroll.getScrollY();
             list.removeAllViews();
-            List<String> visibleIds = new ArrayList<>();
+            final List<String> visibleIds = new ArrayList<>();
             List<String> hiddenIds = new ArrayList<>();
             for (String id : order) {
                 if (hidden.contains(id)) hiddenIds.add(id);
                 else visibleIds.add(id);
             }
 
+            final List<View> optDragRows = new ArrayList<>();
             for (int i = 0; i < visibleIds.size(); i++) {
                 final int vPos = i;
                 final String optId = visibleIds.get(i);
+                final boolean isSel = optId.equals(selectedOptId[0]);
 
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(10), dp(7), dp(6), dp(7));
-                row.setBackground(pillBg(cBg(), cBorder(), 1, 10));
+                row.setPadding(dp(6), dp(8), dp(8), dp(8));
+                row.setBackground(cardBg(isSel ? cMintBg() : cSurface(), isSel ? cMint() : cBorder(), isSel ? 2 : 1, 11));
+
+                TextView dragH = makeDragHandleView();
+                row.addView(dragH, new LinearLayout.LayoutParams(dp(30), dp(30)));
 
                 TextView tvName = new TextView(this);
                 tvName.setText((i + 1) + ". " + getSccOptionDisplayName(optId));
-                tvName.setTextColor(cText());
-                tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                tvName.setTextColor(isSel ? cMint() : cText());
+                if (isSel) tvName.setTypeface(Typeface.DEFAULT_BOLD);
+                tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 tvName.setSingleLine(true);
                 tvName.setEllipsize(TextUtils.TruncateAt.END);
                 row.addView(tvName, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-                if (vPos > 0) {
-                    TextView btnUp = makeBarButton("↑", 13, cText());
-                    btnUp.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                    btnUp.setOnClickListener(v -> {
-                        String prevId = visibleIds.get(vPos - 1);
-                        int idxA = order.indexOf(prevId);
-                        int idxB = order.indexOf(optId);
-                        if (idxA >= 0 && idxB >= 0) {
-                            Collections.swap(order, idxA, idxB);
-                            saveSccDetailOrderList(order);
-                        }
-                        renderOpts[0].run();
-                    });
-                    LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(dp(28), dp(28));
-                    uLp.setMargins(dp(3), 0, 0, 0);
-                    row.addView(btnUp, uLp);
-                }
-
-                if (vPos < visibleIds.size() - 1) {
-                    TextView btnDn = makeBarButton("↓", 13, cText());
-                    btnDn.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                    btnDn.setOnClickListener(v -> {
-                        String nextId = visibleIds.get(vPos + 1);
-                        int idxA = order.indexOf(optId);
-                        int idxB = order.indexOf(nextId);
-                        if (idxA >= 0 && idxB >= 0) {
-                            Collections.swap(order, idxA, idxB);
-                            saveSccDetailOrderList(order);
-                        }
-                        renderOpts[0].run();
-                    });
-                    LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(28), dp(28));
-                    dLp.setMargins(dp(3), 0, 0, 0);
-                    row.addView(btnDn, dLp);
-                }
-
-                if (vPos > 0) {
-                    TextView btnTop = makeBarButton("⤒", 12, cMint());
-                    btnTop.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                    btnTop.setOnClickListener(v -> {
-                        int curI = order.indexOf(optId);
-                        if (curI > 0) {
-                            String moved = order.remove(curI);
-                            order.add(0, moved);
-                            saveSccDetailOrderList(order);
-                        }
-                        renderOpts[0].run();
-                    });
-                    LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(dp(26), dp(28));
-                    tLp.setMargins(dp(2), 0, 0, 0);
-                    row.addView(btnTop, tLp);
-                }
-
-                if (vPos < visibleIds.size() - 1) {
-                    TextView btnBot = makeBarButton("⤓", 12, cSecondary());
-                    btnBot.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                    btnBot.setOnClickListener(v -> {
-                        int curI = order.indexOf(optId);
-                        if (curI >= 0 && curI < order.size() - 1) {
-                            String moved = order.remove(curI);
-                            order.add(moved);
-                            saveSccDetailOrderList(order);
-                        }
-                        renderOpts[0].run();
-                    });
-                    LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(26), dp(28));
-                    bLp.setMargins(dp(2), 0, 0, 0);
-                    row.addView(btnBot, bLp);
-                }
-
-                TextView btnHide = makeBarButton("×", 16, cDanger());
-                btnHide.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
+                TextView btnHide = makeBarButton("⊘", 12.5f, cDanger());
+                btnHide.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
                 btnHide.setOnClickListener(v -> {
+                    if (optId.equals(selectedOptId[0])) selectedOptId[0] = null;
                     hidden.add(optId);
                     saveSccDetailHiddenSet(hidden);
                     renderOpts[0].run();
                 });
-                LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(28), dp(28));
-                hLp.setMargins(dp(4), 0, 0, 0);
+                LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+                hLp.setMargins(dp(6), 0, 0, 0);
                 row.addView(btnHide, hLp);
 
+                row.setOnClickListener(v -> {
+                    selectedOptId[0] = optId.equals(selectedOptId[0]) ? null : optId;
+                    renderOpts[0].run();
+                });
+
+                optDragRows.add(row);
+                attachListRowDragHandle(dragH, row, optDragRows, scroll, vPos, (fromV, toV) -> {
+                    int fromReal = order.indexOf(visibleIds.get(fromV));
+                    int toReal = order.indexOf(visibleIds.get(toV));
+                    if (fromReal >= 0 && toReal >= 0 && fromReal != toReal) {
+                        String mv = order.remove(fromReal);
+                        order.add(toReal, mv);
+                        saveSccDetailOrderList(order);
+                        renderOpts[0].run();
+                    }
+                });
                 list.addView(row, marginBottom(dp(5)));
             }
 
@@ -10002,12 +10461,108 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     list.addView(hRow, marginBottom(dp(5)));
                 }
             }
+
+            optActionBar.removeAllViews();
+            int selV = selectedOptId[0] != null ? visibleIds.indexOf(selectedOptId[0]) : -1;
+            if (selV >= 0) {
+                final String selId = visibleIds.get(selV);
+                final int selReal = order.indexOf(selId);
+                LinearLayout topR = new LinearLayout(this);
+                topR.setOrientation(LinearLayout.HORIZONTAL);
+                topR.setGravity(Gravity.CENTER_VERTICAL);
+                topR.setPadding(dp(2), 0, dp(2), dp(6));
+
+                TextView tvS = new TextView(this);
+                tvS.setText("#" + (selV + 1) + "  " + getSccOptionDisplayName(selId));
+                tvS.setTextColor(cMint());
+                tvS.setTypeface(Typeface.DEFAULT_BOLD);
+                tvS.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                tvS.setSingleLine(true);
+                tvS.setEllipsize(TextUtils.TruncateAt.END);
+                topR.addView(tvS, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView btnX = makeBarButton("✕", 12.5f, cMuted());
+                btnX.setPadding(dp(8), dp(2), dp(4), dp(2));
+                btnX.setOnClickListener(v -> {
+                    selectedOptId[0] = null;
+                    renderOpts[0].run();
+                });
+                topR.addView(btnX);
+                optActionBar.addView(topR);
+
+                LinearLayout actR = new LinearLayout(this);
+                actR.setOrientation(LinearLayout.HORIZONTAL);
+                boolean canUp = selV > 0;
+                boolean canDn = selV < visibleIds.size() - 1;
+
+                TextView bUp = makeReorderActionChip("↑", cMint(), canUp, v -> {
+                    int prevR = order.indexOf(visibleIds.get(selV - 1));
+                    if (selReal >= 0 && prevR >= 0) {
+                        Collections.swap(order, selReal, prevR);
+                        saveSccDetailOrderList(order);
+                        renderOpts[0].run();
+                    }
+                });
+                LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l1.setMargins(0, 0, dp(4), 0);
+                actR.addView(bUp, l1);
+
+                TextView bDn = makeReorderActionChip("↓", cMint(), canDn, v -> {
+                    int nextR = order.indexOf(visibleIds.get(selV + 1));
+                    if (selReal >= 0 && nextR >= 0) {
+                        Collections.swap(order, selReal, nextR);
+                        saveSccDetailOrderList(order);
+                        renderOpts[0].run();
+                    }
+                });
+                LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l2.setMargins(0, 0, dp(4), 0);
+                actR.addView(bDn, l2);
+
+                TextView bTop = makeReorderActionChip("⤒", cMint(), selReal > 0, v -> {
+                    String mv = order.remove(selReal);
+                    order.add(0, mv);
+                    saveSccDetailOrderList(order);
+                    renderOpts[0].run();
+                });
+                LinearLayout.LayoutParams l3 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l3.setMargins(0, 0, dp(4), 0);
+                actR.addView(bTop, l3);
+
+                TextView bBot = makeReorderActionChip("⤓", cSecondary(), selReal >= 0 && selReal < order.size() - 1, v -> {
+                    String mv = order.remove(selReal);
+                    order.add(mv);
+                    saveSccDetailOrderList(order);
+                    renderOpts[0].run();
+                });
+                LinearLayout.LayoutParams l4 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l4.setMargins(0, 0, dp(4), 0);
+                actR.addView(bBot, l4);
+
+                TextView bHid = makeReorderActionChip("⊘", cDanger(), true, v -> {
+                    hidden.add(selId);
+                    selectedOptId[0] = null;
+                    saveSccDetailHiddenSet(hidden);
+                    renderOpts[0].run();
+                });
+                actR.addView(bHid, new LinearLayout.LayoutParams(0, dp(34), 1f));
+
+                optActionBar.addView(actR);
+                optActionBar.setVisibility(View.VISIBLE);
+            } else {
+                optActionBar.setVisibility(View.GONE);
+            }
+            scroll.post(() -> scroll.scrollTo(0, savedScrollY));
         };
 
         renderOpts[0].run();
         scroll.addView(list);
-        int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.56f);
+        int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.52f);
         box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
+
+        LinearLayout.LayoutParams oabLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        oabLp.setMargins(0, dp(8), 0, 0);
+        box.addView(optActionBar, oabLp);
 
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
@@ -10354,6 +10909,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         final int maxRecentLimit = 30;
         final boolean[] showAllMore = { false };
         final boolean[] onlyCustomFilter = { false };
+        final boolean[] reorderDomainsMode = { false };
+        final String[] selectedDomainHost = { null };
 
         LinearLayout outerBackdrop = new LinearLayout(this);
         outerBackdrop.setOrientation(LinearLayout.VERTICAL);
@@ -10402,6 +10959,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         View hdrSpacer = new View(this);
         hdrRow.addView(hdrSpacer, new LinearLayout.LayoutParams(0, dp(1), 1f));
+
+        final TextView btnOrderDomains = makeBarButton("⇅", 13.5f, cSecondary());
+        btnOrderDomains.setBackground(cardBg(cSurface(), cBorder(), 1, 10));
+        LinearLayout.LayoutParams odLp = new LinearLayout.LayoutParams(dp(34), dp(32));
+        odLp.setMargins(0, 0, dp(6), 0);
+        hdrRow.addView(btnOrderDomains, odLp);
 
         TextView btnCustomizeOpts = makeBarButton("⚙", 13.5f, cMint());
         btnCustomizeOpts.setBackground(cardBg(cSurface(), cBorder(), 1, 10));
@@ -10481,8 +11044,19 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
 
+        final LinearLayout sccDomainActionBar = createFixedReorderActionBar();
+        final Runnable persistDomainOrder = () -> {
+            JSONArray nextOrd = new JSONArray();
+            for (String itemH : orderedHosts) nextOrd.put(itemH);
+            saveSiteControlOrderArray(nextOrd);
+        };
+
         final Runnable[] renderListRef = new Runnable[1];
         renderListRef[0] = () -> {
+            final int savedScrollY = scroll.getScrollY();
+            btnOrderDomains.setTextColor(reorderDomainsMode[0] ? Color.BLACK : cSecondary());
+            btnOrderDomains.setBackground(cardBg(reorderDomainsMode[0] ? cMint() : cSurface(), reorderDomainsMode[0] ? cMint() : cBorder(), 1, 10));
+
             pillAll.setTextColor(!onlyCustomFilter[0] ? cMint() : cMuted());
             pillAll.setTypeface(!onlyCustomFilter[0] ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             pillAll.setBackground(!onlyCustomFilter[0] ? cardBg(cSurfaceAlt(), cMint(), 1, 10) : null);
@@ -10494,7 +11068,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             list.removeAllViews();
             String q = etSearch.getText() != null ? etSearch.getText().toString().trim().toLowerCase(Locale.ROOT) : "";
 
-            List<String> filtered = new ArrayList<>();
+            final List<String> filtered = new ArrayList<>();
             for (String h : orderedHosts) {
                 if (onlyCustomFilter[0] && !hasDomainCustomOverrides(h)) continue;
                 String cName = getCustomDomainDisplayName(h).toLowerCase(Locale.ROOT);
@@ -10503,12 +11077,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 }
             }
 
-            int cap = showAllMore[0] || !TextUtils.isEmpty(q) ? filtered.size() : Math.min(maxRecentLimit, filtered.size());
+            final int cap = showAllMore[0] || !TextUtils.isEmpty(q) ? filtered.size() : Math.min(maxRecentLimit, filtered.size());
+            final List<View> domainDragRows = new ArrayList<>();
             for (int i = 0; i < cap; i++) {
                 final int pos = i;
                 final String h = filtered.get(i);
                 final boolean isCur = !TextUtils.isEmpty(currentHost) && h.equals(currentHost);
-                String customName = getCustomDomainDisplayName(h);
+                final boolean isSel = reorderDomainsMode[0] && h.equals(selectedDomainHost[0]);
+                final String customName = getCustomDomainDisplayName(h);
                 int blkCnt = getSiteBlockedSelectors(h).length();
                 int drkCnt = getSiteDarkRules(h).length();
                 int usrCnt = findUserFilterRulesForHost(h).length();
@@ -10518,8 +11094,16 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(12), dp(10), dp(8), dp(10));
-                row.setBackground(cardBg(isCur ? cMintBg() : cSurface(), isCur ? cMint() : cBorder(), isCur ? 2 : 1, 14));
+                row.setPadding(reorderDomainsMode[0] ? dp(6) : dp(12), dp(10), dp(8), dp(10));
+                int bgC = isSel ? cMintBg() : (isCur ? cMintBg() : cSurface());
+                int bdC = (isSel || isCur) ? cMint() : cBorder();
+                row.setBackground(cardBg(bgC, bdC, (isSel || isCur) ? 2 : 1, 14));
+
+                TextView dragH = null;
+                if (reorderDomainsMode[0]) {
+                    dragH = makeDragHandleView();
+                    row.addView(dragH, new LinearLayout.LayoutParams(dp(30), dp(30)));
+                }
 
                 LinearLayout infoCol = new LinearLayout(this);
                 infoCol.setOrientation(LinearLayout.VERTICAL);
@@ -10527,7 +11111,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 TextView tvTitle = new TextView(this);
                 String titleStr = (isCur ? "★ " : "") + h + (!TextUtils.isEmpty(customName) ? (" (" + customName + ")") : "");
                 tvTitle.setText(titleStr);
-                tvTitle.setTextColor(isCur ? cMint() : cText());
+                tvTitle.setTextColor((isSel || isCur) ? cMint() : cText());
                 tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
                 tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
                 tvTitle.setSingleLine(true);
@@ -10549,132 +11133,67 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 infoCol.addView(tvTitle);
                 infoCol.addView(tvMeta);
                 infoCol.setOnClickListener(v -> {
-                    dialog.dismiss();
-                    showDomainControlDetailDialog(h);
+                    if (reorderDomainsMode[0]) {
+                        selectedDomainHost[0] = h.equals(selectedDomainHost[0]) ? null : h;
+                        renderListRef[0].run();
+                    } else {
+                        dialog.dismiss();
+                        showDomainControlDetailDialog(h);
+                    }
                 });
                 row.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-                TextView btnRename = makeBarButton("✎", 13f, cMint());
-                btnRename.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
-                btnRename.setOnClickListener(v -> {
-                    dialog.dismiss();
-                    showStyledInputSheet(
-                            "Custom Name — " + h,
-                            null,
-                            "Custom domain label...",
-                            customName,
-                            false,
-                            "Save",
-                            val -> {
-                                setCustomDomainDisplayName(h, val);
-                                showSiteControlCenterDialog();
-                            },
-                            this::showSiteControlCenterDialog
-                    );
-                });
-                LinearLayout.LayoutParams rnLp = new LinearLayout.LayoutParams(dp(28), dp(28));
-                rnLp.setMargins(dp(3), 0, 0, 0);
-                row.addView(btnRename, rnLp);
-
-                if (pos > 0) {
-                    TextView btnUp = makeBarButton("↑", 12.5f, cText());
-                    btnUp.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
-                    btnUp.setOnClickListener(v -> {
-                        List<String> mutable = new ArrayList<>(orderedHosts);
-                        int idxA = mutable.indexOf(filtered.get(pos - 1));
-                        int idxB = mutable.indexOf(h);
-                        if (idxA >= 0 && idxB >= 0) {
-                            String tmp = mutable.get(idxA);
-                            mutable.set(idxA, mutable.get(idxB));
-                            mutable.set(idxB, tmp);
-                            JSONArray nextOrd = new JSONArray();
-                            for (String itemH : mutable) nextOrd.put(itemH);
-                            saveSiteControlOrderArray(nextOrd);
-                        }
+                if (!reorderDomainsMode[0]) {
+                    TextView btnRename = makeBarButton("✎", 13f, cMint());
+                    btnRename.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
+                    btnRename.setOnClickListener(v -> {
                         dialog.dismiss();
-                        showSiteControlCenterDialog();
+                        showStyledInputSheet(
+                                "Custom Name — " + h,
+                                null,
+                                "Custom domain label...",
+                                customName,
+                                false,
+                                "Save",
+                                val -> {
+                                    setCustomDomainDisplayName(h, val);
+                                    showSiteControlCenterDialog();
+                                },
+                                this::showSiteControlCenterDialog
+                        );
                     });
-                    LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(dp(26), dp(28));
-                    uLp.setMargins(dp(2), 0, 0, 0);
-                    row.addView(btnUp, uLp);
-                }
-
-                if (pos < filtered.size() - 1) {
-                    TextView btnDn = makeBarButton("↓", 12.5f, cText());
-                    btnDn.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
-                    btnDn.setOnClickListener(v -> {
-                        List<String> mutable = new ArrayList<>(orderedHosts);
-                        int idxA = mutable.indexOf(h);
-                        int idxB = mutable.indexOf(filtered.get(pos + 1));
-                        if (idxA >= 0 && idxB >= 0) {
-                            String tmp = mutable.get(idxA);
-                            mutable.set(idxA, mutable.get(idxB));
-                            mutable.set(idxB, tmp);
-                            JSONArray nextOrd = new JSONArray();
-                            for (String itemH : mutable) nextOrd.put(itemH);
-                            saveSiteControlOrderArray(nextOrd);
-                        }
-                        dialog.dismiss();
-                        showSiteControlCenterDialog();
-                    });
-                    LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(26), dp(28));
-                    dLp.setMargins(dp(2), 0, 0, 0);
-                    row.addView(btnDn, dLp);
-                }
-
-                if (pos > 0) {
-                    TextView btnTop = makeBarButton("⤒", 12f, cMint());
-                    btnTop.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
-                    btnTop.setOnClickListener(v -> {
-                        List<String> mutable = new ArrayList<>(orderedHosts);
-                        int curI = mutable.indexOf(h);
-                        if (curI > 0) {
-                            String moved = mutable.remove(curI);
-                            mutable.add(0, moved);
-                            JSONArray nextOrd = new JSONArray();
-                            for (String itemH : mutable) nextOrd.put(itemH);
-                            saveSiteControlOrderArray(nextOrd);
-                        }
-                        dialog.dismiss();
-                        showSiteControlCenterDialog();
-                    });
-                    LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(dp(24), dp(28));
-                    tLp.setMargins(dp(2), 0, 0, 0);
-                    row.addView(btnTop, tLp);
-                }
-
-                if (pos < filtered.size() - 1) {
-                    TextView btnBot = makeBarButton("⤓", 12f, cSecondary());
-                    btnBot.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
-                    btnBot.setOnClickListener(v -> {
-                        List<String> mutable = new ArrayList<>(orderedHosts);
-                        int curI = mutable.indexOf(h);
-                        if (curI >= 0 && curI < mutable.size() - 1) {
-                            String moved = mutable.remove(curI);
-                            mutable.add(moved);
-                            JSONArray nextOrd = new JSONArray();
-                            for (String itemH : mutable) nextOrd.put(itemH);
-                            saveSiteControlOrderArray(nextOrd);
-                        }
-                        dialog.dismiss();
-                        showSiteControlCenterDialog();
-                    });
-                    LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(24), dp(28));
-                    bLp.setMargins(dp(2), 0, 0, 0);
-                    row.addView(btnBot, bLp);
+                    LinearLayout.LayoutParams rnLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+                    rnLp.setMargins(dp(4), 0, 0, 0);
+                    row.addView(btnRename, rnLp);
                 }
 
                 TextView btnDel = makeBarButton("✕", 13f, cDanger());
                 btnDel.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 9));
                 btnDel.setOnClickListener(v -> {
+                    if (h.equals(selectedDomainHost[0])) selectedDomainHost[0] = null;
                     removeDomainFromControlCenterList(h);
                     orderedHosts.remove(h);
                     renderListRef[0].run();
                 });
-                LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(dp(26), dp(28));
-                delLp.setMargins(dp(3), 0, 0, 0);
+                LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+                delLp.setMargins(dp(4), 0, 0, 0);
                 row.addView(btnDel, delLp);
 
+                if (reorderDomainsMode[0] && dragH != null) {
+                    domainDragRows.add(row);
+                    attachListRowDragHandle(dragH, row, domainDragRows, scroll, pos, (fromV, toV) -> {
+                        String srcH = filtered.get(fromV);
+                        String dstH = filtered.get(toV);
+                        int fromI = orderedHosts.indexOf(srcH);
+                        int toI = orderedHosts.indexOf(dstH);
+                        if (fromI >= 0 && toI >= 0 && fromI != toI) {
+                            String mv = orderedHosts.remove(fromI);
+                            orderedHosts.add(toI, mv);
+                            persistDomainOrder.run();
+                            renderListRef[0].run();
+                        }
+                    });
+                }
                 list.addView(row, marginBottom(dp(6)));
             }
 
@@ -10688,7 +11207,118 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                 });
                 list.addView(btnMore, marginBottom(dp(6)));
             }
+
+            sccDomainActionBar.removeAllViews();
+            int selV = (reorderDomainsMode[0] && selectedDomainHost[0] != null) ? filtered.indexOf(selectedDomainHost[0]) : -1;
+            if (selV >= 0) {
+                final String selH = filtered.get(selV);
+                final int selReal = orderedHosts.indexOf(selH);
+                LinearLayout topR = new LinearLayout(this);
+                topR.setOrientation(LinearLayout.HORIZONTAL);
+                topR.setGravity(Gravity.CENTER_VERTICAL);
+                topR.setPadding(dp(2), 0, dp(2), dp(6));
+
+                TextView tvS = new TextView(this);
+                tvS.setText("#" + (selV + 1) + "  " + selH);
+                tvS.setTextColor(cMint());
+                tvS.setTypeface(Typeface.DEFAULT_BOLD);
+                tvS.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                tvS.setSingleLine(true);
+                tvS.setEllipsize(TextUtils.TruncateAt.END);
+                topR.addView(tvS, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView btnX = makeBarButton("✕", 12.5f, cMuted());
+                btnX.setPadding(dp(8), dp(2), dp(4), dp(2));
+                btnX.setOnClickListener(v -> {
+                    selectedDomainHost[0] = null;
+                    renderListRef[0].run();
+                });
+                topR.addView(btnX);
+                sccDomainActionBar.addView(topR);
+
+                LinearLayout actR = new LinearLayout(this);
+                actR.setOrientation(LinearLayout.HORIZONTAL);
+                boolean canUp = selV > 0;
+                boolean canDn = selV < filtered.size() - 1;
+
+                TextView bUp = makeReorderActionChip("↑", cMint(), canUp, v -> {
+                    int prevR = orderedHosts.indexOf(filtered.get(selV - 1));
+                    if (selReal >= 0 && prevR >= 0) {
+                        Collections.swap(orderedHosts, selReal, prevR);
+                        persistDomainOrder.run();
+                        renderListRef[0].run();
+                    }
+                });
+                LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l1.setMargins(0, 0, dp(4), 0);
+                actR.addView(bUp, l1);
+
+                TextView bDn = makeReorderActionChip("↓", cMint(), canDn, v -> {
+                    int nextR = orderedHosts.indexOf(filtered.get(selV + 1));
+                    if (selReal >= 0 && nextR >= 0) {
+                        Collections.swap(orderedHosts, selReal, nextR);
+                        persistDomainOrder.run();
+                        renderListRef[0].run();
+                    }
+                });
+                LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l2.setMargins(0, 0, dp(4), 0);
+                actR.addView(bDn, l2);
+
+                TextView bTop = makeReorderActionChip("⤒", cMint(), selReal > 0, v -> {
+                    String mv = orderedHosts.remove(selReal);
+                    orderedHosts.add(0, mv);
+                    persistDomainOrder.run();
+                    renderListRef[0].run();
+                });
+                LinearLayout.LayoutParams l3 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l3.setMargins(0, 0, dp(4), 0);
+                actR.addView(bTop, l3);
+
+                TextView bBot = makeReorderActionChip("⤓", cSecondary(), selReal >= 0 && selReal < orderedHosts.size() - 1, v -> {
+                    String mv = orderedHosts.remove(selReal);
+                    orderedHosts.add(mv);
+                    persistDomainOrder.run();
+                    renderListRef[0].run();
+                });
+                LinearLayout.LayoutParams l4 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l4.setMargins(0, 0, dp(4), 0);
+                actR.addView(bBot, l4);
+
+                TextView bRen = makeReorderActionChip("✎", cText(), true, v -> {
+                    dialog.dismiss();
+                    showStyledInputSheet(
+                            "Custom Name — " + selH,
+                            null,
+                            "Custom domain label...",
+                            getCustomDomainDisplayName(selH),
+                            false,
+                            "Save",
+                            val -> {
+                                setCustomDomainDisplayName(selH, val);
+                                showSiteControlCenterDialog();
+                            },
+                            this::showSiteControlCenterDialog
+                    );
+                });
+                actR.addView(bRen, new LinearLayout.LayoutParams(0, dp(34), 1f));
+
+                sccDomainActionBar.addView(actR);
+                sccDomainActionBar.setVisibility(View.VISIBLE);
+            } else {
+                sccDomainActionBar.setVisibility(View.GONE);
+            }
+            scroll.post(() -> scroll.scrollTo(0, savedScrollY));
         };
+
+        btnOrderDomains.setOnClickListener(v -> {
+            reorderDomainsMode[0] = !reorderDomainsMode[0];
+            selectedDomainHost[0] = null;
+            renderListRef[0].run();
+            if (reorderDomainsMode[0]) {
+                Toast.makeText(this, "Drag ≡ or tap a site to reorder", Toast.LENGTH_SHORT).show();
+            }
+        });
 
         pillAll.setOnClickListener(v -> {
             onlyCustomFilter[0] = false;
@@ -10708,6 +11338,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         renderListRef[0].run();
         scroll.addView(list);
         box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout.LayoutParams sdabLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sdabLp.setMargins(0, dp(8), 0, 0);
+        box.addView(sccDomainActionBar, sdabLp);
 
         Button btnClose = makePillActionButton("Close", cSurface(), cText());
         btnClose.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
@@ -10825,18 +11459,210 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         final List<String> detailOrder = getSccDetailOrderList();
         final Set<String> detailHidden = getSccDetailHiddenSet();
+        final LinearLayout detailActionBar = createFixedReorderActionBar();
+        final String[] selectedDetailOptId = { null };
 
         final Runnable[] renderDetailItems = new Runnable[1];
         renderDetailItems[0] = () -> {
+            final int savedScrollY = scroll.getScrollY();
             btnEditOpts.setText(editOptionsMode[0] ? "Done" : "✎ Edit");
             btnEditOpts.setTextColor(editOptionsMode[0] ? Color.BLACK : cMint());
             btnEditOpts.setBackground(cardBg(editOptionsMode[0] ? cMint() : cSurface(), cMint(), 1, 10));
 
             list.removeAllViews();
-            List<String> visibleOpts = new ArrayList<>();
+            final List<String> visibleOpts = new ArrayList<>();
             for (String id : detailOrder) {
                 if (!detailHidden.contains(id)) visibleOpts.add(id);
             }
+
+            if (editOptionsMode[0]) {
+                TextView editHint = new TextView(this);
+                editHint.setText("Drag ≡ to reorder  •  Tap row for actions  •  ⊘ to hide");
+                editHint.setTextColor(cMuted());
+                editHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                editHint.setPadding(dp(2), 0, dp(2), dp(8));
+                list.addView(editHint);
+
+                final List<View> dDragRows = new ArrayList<>();
+                for (int i = 0; i < visibleOpts.size(); i++) {
+                    final int vPos = i;
+                    final String optId = visibleOpts.get(i);
+                    final boolean isSel = optId.equals(selectedDetailOptId[0]);
+
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(6), dp(9), dp(8), dp(9));
+                    row.setBackground(cardBg(isSel ? cMintBg() : cSurface(), isSel ? cMint() : cBorder(), isSel ? 2 : 1, 12));
+
+                    TextView dragH = makeDragHandleView();
+                    row.addView(dragH, new LinearLayout.LayoutParams(dp(30), dp(30)));
+
+                    TextView tvNm = new TextView(this);
+                    tvNm.setText((i + 1) + ". " + getSccOptionDisplayName(optId));
+                    tvNm.setTextColor(isSel ? cMint() : cText());
+                    if (isSel) tvNm.setTypeface(Typeface.DEFAULT_BOLD);
+                    tvNm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                    tvNm.setSingleLine(true);
+                    tvNm.setEllipsize(TextUtils.TruncateAt.END);
+                    row.addView(tvNm, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    TextView bHid = makeBarButton("⊘", 12.5f, cDanger());
+                    bHid.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    bHid.setOnClickListener(v -> {
+                        if (optId.equals(selectedDetailOptId[0])) selectedDetailOptId[0] = null;
+                        detailHidden.add(optId);
+                        saveSccDetailHiddenSet(detailHidden);
+                        renderDetailItems[0].run();
+                    });
+                    LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+                    hLp.setMargins(dp(6), 0, 0, 0);
+                    row.addView(bHid, hLp);
+
+                    row.setOnClickListener(v -> {
+                        selectedDetailOptId[0] = optId.equals(selectedDetailOptId[0]) ? null : optId;
+                        renderDetailItems[0].run();
+                    });
+
+                    dDragRows.add(row);
+                    attachListRowDragHandle(dragH, row, dDragRows, scroll, vPos, (fromV, toV) -> {
+                        int fromReal = detailOrder.indexOf(visibleOpts.get(fromV));
+                        int toReal = detailOrder.indexOf(visibleOpts.get(toV));
+                        if (fromReal >= 0 && toReal >= 0 && fromReal != toReal) {
+                            String mv = detailOrder.remove(fromReal);
+                            detailOrder.add(toReal, mv);
+                            saveSccDetailOrderList(detailOrder);
+                            renderDetailItems[0].run();
+                        }
+                    });
+                    list.addView(row, marginBottom(dp(5)));
+                }
+
+                if (!detailHidden.isEmpty()) {
+                    addMinimalSectionLabel(list, "HIDDEN OPTIONS (" + detailHidden.size() + ")");
+                    for (final String hidId : detailOrder) {
+                        if (!detailHidden.contains(hidId)) continue;
+                        LinearLayout hRow = new LinearLayout(this);
+                        hRow.setOrientation(LinearLayout.HORIZONTAL);
+                        hRow.setGravity(Gravity.CENTER_VERTICAL);
+                        hRow.setPadding(dp(10), dp(7), dp(6), dp(7));
+                        hRow.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 10));
+
+                        TextView tvH = new TextView(this);
+                        tvH.setText(getSccOptionDisplayName(hidId));
+                        tvH.setTextColor(cMuted());
+                        tvH.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                        tvH.setSingleLine(true);
+                        tvH.setEllipsize(TextUtils.TruncateAt.END);
+                        hRow.addView(tvH, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                        TextView btnRes = makeBarButton("+ Show", 11f, cMint());
+                        btnRes.setPadding(dp(10), dp(4), dp(10), dp(4));
+                        btnRes.setBackground(cardBg(cBg(), cMint(), 1, 8));
+                        btnRes.setOnClickListener(v -> {
+                            detailHidden.remove(hidId);
+                            saveSccDetailHiddenSet(detailHidden);
+                            renderDetailItems[0].run();
+                        });
+                        hRow.addView(btnRes);
+                        list.addView(hRow, marginBottom(dp(5)));
+                    }
+                }
+
+                detailActionBar.removeAllViews();
+                int selV = selectedDetailOptId[0] != null ? visibleOpts.indexOf(selectedDetailOptId[0]) : -1;
+                if (selV >= 0) {
+                    final String selId = visibleOpts.get(selV);
+                    final int selReal = detailOrder.indexOf(selId);
+                    LinearLayout topR = new LinearLayout(this);
+                    topR.setOrientation(LinearLayout.HORIZONTAL);
+                    topR.setGravity(Gravity.CENTER_VERTICAL);
+                    topR.setPadding(dp(2), 0, dp(2), dp(6));
+
+                    TextView tvS = new TextView(this);
+                    tvS.setText("#" + (selV + 1) + "  " + getSccOptionDisplayName(selId));
+                    tvS.setTextColor(cMint());
+                    tvS.setTypeface(Typeface.DEFAULT_BOLD);
+                    tvS.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                    tvS.setSingleLine(true);
+                    tvS.setEllipsize(TextUtils.TruncateAt.END);
+                    topR.addView(tvS, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    TextView btnX = makeBarButton("✕", 12.5f, cMuted());
+                    btnX.setPadding(dp(8), dp(2), dp(4), dp(2));
+                    btnX.setOnClickListener(v -> {
+                        selectedDetailOptId[0] = null;
+                        renderDetailItems[0].run();
+                    });
+                    topR.addView(btnX);
+                    detailActionBar.addView(topR);
+
+                    LinearLayout actR = new LinearLayout(this);
+                    actR.setOrientation(LinearLayout.HORIZONTAL);
+                    boolean canUp = selV > 0;
+                    boolean canDn = selV < visibleOpts.size() - 1;
+
+                    TextView bUp = makeReorderActionChip("↑", cMint(), canUp, v -> {
+                        int prevR = detailOrder.indexOf(visibleOpts.get(selV - 1));
+                        if (selReal >= 0 && prevR >= 0) {
+                            Collections.swap(detailOrder, selReal, prevR);
+                            saveSccDetailOrderList(detailOrder);
+                            renderDetailItems[0].run();
+                        }
+                    });
+                    LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                    l1.setMargins(0, 0, dp(4), 0);
+                    actR.addView(bUp, l1);
+
+                    TextView bDn = makeReorderActionChip("↓", cMint(), canDn, v -> {
+                        int nextR = detailOrder.indexOf(visibleOpts.get(selV + 1));
+                        if (selReal >= 0 && nextR >= 0) {
+                            Collections.swap(detailOrder, selReal, nextR);
+                            saveSccDetailOrderList(detailOrder);
+                            renderDetailItems[0].run();
+                        }
+                    });
+                    LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                    l2.setMargins(0, 0, dp(4), 0);
+                    actR.addView(bDn, l2);
+
+                    TextView bTop = makeReorderActionChip("⤒", cMint(), selReal > 0, v -> {
+                        String mv = detailOrder.remove(selReal);
+                        detailOrder.add(0, mv);
+                        saveSccDetailOrderList(detailOrder);
+                        renderDetailItems[0].run();
+                    });
+                    LinearLayout.LayoutParams l3 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                    l3.setMargins(0, 0, dp(4), 0);
+                    actR.addView(bTop, l3);
+
+                    TextView bBot = makeReorderActionChip("⤓", cSecondary(), selReal >= 0 && selReal < detailOrder.size() - 1, v -> {
+                        String mv = detailOrder.remove(selReal);
+                        detailOrder.add(mv);
+                        saveSccDetailOrderList(detailOrder);
+                        renderDetailItems[0].run();
+                    });
+                    LinearLayout.LayoutParams l4 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                    l4.setMargins(0, 0, dp(4), 0);
+                    actR.addView(bBot, l4);
+
+                    TextView bHid = makeReorderActionChip("⊘", cDanger(), true, v -> {
+                        detailHidden.add(selId);
+                        selectedDetailOptId[0] = null;
+                        saveSccDetailHiddenSet(detailHidden);
+                        renderDetailItems[0].run();
+                    });
+                    actR.addView(bHid, new LinearLayout.LayoutParams(0, dp(34), 1f));
+
+                    detailActionBar.addView(actR);
+                    detailActionBar.setVisibility(View.VISIBLE);
+                } else {
+                    detailActionBar.setVisibility(View.GONE);
+                }
+                scroll.post(() -> scroll.scrollTo(0, savedScrollY));
+                return;
+            }
+            detailActionBar.setVisibility(View.GONE);
 
             LinearLayout detailCard = makeMenuCardContainer();
             for (int i = 0; i < visibleOpts.size(); i++) {
@@ -11233,100 +12059,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     });
                 }
 
-                if (editOptionsMode[0]) {
-                    LinearLayout editStrip = new LinearLayout(this);
-                    editStrip.setOrientation(LinearLayout.HORIZONTAL);
-                    editStrip.setGravity(Gravity.CENTER_VERTICAL);
-                    editStrip.setPadding(dp(4), dp(4), dp(4), dp(6));
 
-                    TextView tvPos = new TextView(this);
-                    tvPos.setText("#" + (vPos + 1) + " • " + optId);
-                    tvPos.setTextColor(cMuted());
-                    tvPos.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-                    editStrip.addView(tvPos, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                    if (vPos > 0) {
-                        TextView bUp = makeBarButton("↑ Up", 10.5f, cText());
-                        bUp.setPadding(dp(8), dp(2), dp(8), dp(2));
-                        bUp.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
-                        bUp.setOnClickListener(v -> {
-                            String prevId = visibleOpts.get(vPos - 1);
-                            int a = detailOrder.indexOf(prevId);
-                            int b = detailOrder.indexOf(optId);
-                            if (a >= 0 && b >= 0) {
-                                Collections.swap(detailOrder, a, b);
-                                saveSccDetailOrderList(detailOrder);
-                            }
-                            renderDetailItems[0].run();
-                        });
-                        editStrip.addView(bUp);
-                    }
-                    if (vPos < visibleOpts.size() - 1) {
-                        TextView bDn = makeBarButton("↓ Down", 10.5f, cText());
-                        bDn.setPadding(dp(8), dp(2), dp(8), dp(2));
-                        bDn.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
-                        bDn.setOnClickListener(v -> {
-                            String nextId = visibleOpts.get(vPos + 1);
-                            int a = detailOrder.indexOf(optId);
-                            int b = detailOrder.indexOf(nextId);
-                            if (a >= 0 && b >= 0) {
-                                Collections.swap(detailOrder, a, b);
-                                saveSccDetailOrderList(detailOrder);
-                            }
-                            renderDetailItems[0].run();
-                        });
-                        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                        dLp.setMargins(dp(4), 0, 0, 0);
-                        editStrip.addView(bDn, dLp);
-                    }
-                    if (vPos > 0) {
-                        TextView bTop = makeBarButton("⤒ Top", 10f, cMint());
-                        bTop.setPadding(dp(6), dp(2), dp(6), dp(2));
-                        bTop.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
-                        bTop.setOnClickListener(v -> {
-                            int curI = detailOrder.indexOf(optId);
-                            if (curI > 0) {
-                                String moved = detailOrder.remove(curI);
-                                detailOrder.add(0, moved);
-                                saveSccDetailOrderList(detailOrder);
-                            }
-                            renderDetailItems[0].run();
-                        });
-                        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                        tLp.setMargins(dp(3), 0, 0, 0);
-                        editStrip.addView(bTop, tLp);
-                    }
-                    if (vPos < visibleOpts.size() - 1) {
-                        TextView bBot = makeBarButton("⤓ Bot", 10f, cSecondary());
-                        bBot.setPadding(dp(6), dp(2), dp(6), dp(2));
-                        bBot.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
-                        bBot.setOnClickListener(v -> {
-                            int curI = detailOrder.indexOf(optId);
-                            if (curI >= 0 && curI < detailOrder.size() - 1) {
-                                String moved = detailOrder.remove(curI);
-                                detailOrder.add(moved);
-                                saveSccDetailOrderList(detailOrder);
-                            }
-                            renderDetailItems[0].run();
-                        });
-                        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                        bLp.setMargins(dp(3), 0, 0, 0);
-                        editStrip.addView(bBot, bLp);
-                    }
-                    TextView bRm = makeBarButton("✕ Hide", 10.5f, cDanger());
-                    bRm.setPadding(dp(8), dp(2), dp(8), dp(2));
-                    bRm.setBackground(cardBg(cSurfaceAlt(), cDanger(), 1, 8));
-                    bRm.setOnClickListener(v -> {
-                        detailHidden.add(optId);
-                        saveSccDetailHiddenSet(detailHidden);
-                        renderDetailItems[0].run();
-                    });
-                    LinearLayout.LayoutParams rmLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    rmLp.setMargins(dp(4), 0, 0, 0);
-                    editStrip.addView(bRm, rmLp);
-
-                    itemHost.addView(editStrip);
-                }
 
                 detailCard.addView(itemHost);
             }
@@ -11352,12 +12085,17 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         btnEditOpts.setOnClickListener(v -> {
             editOptionsMode[0] = !editOptionsMode[0];
+            selectedDetailOptId[0] = null;
             renderDetailItems[0].run();
         });
 
         renderDetailItems[0].run();
         scroll.addView(list);
         box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout.LayoutParams dabLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dabLp.setMargins(0, dp(8), 0, 0);
+        box.addView(detailActionBar, dabLp);
 
         Button btnBackList = makePillActionButton("← Back to Sites", cSurface(), cText());
         btnBackList.setBackground(cardBg(cSurface(), cBorder(), 1, 12));
@@ -11849,7 +12587,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         box.addView(hdr);
 
         TextView sub = new TextView(this);
-        sub.setText("Wraps automatically into 2 rows when full, or add Spacers / New Row.");
+        sub.setText("Drag ≡ to reorder  •  Tap item for quick move  •  Wraps into 2 rows.");
         sub.setTextColor(cMuted());
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         sub.setPadding(0, 0, 0, dp(8));
@@ -11862,6 +12600,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
 
+        final LinearLayout tbActionBar = createFixedReorderActionBar();
+        final String[] selectedTbId = { null };
         Runnable[] refreshHolder = new Runnable[1];
 
         // Quick-add layout element buttons: + Spacer, + Flex Spacer, + New Row
@@ -11899,96 +12639,44 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             final int savedScrollY = scroll.getScrollY();
             list.removeAllViews();
 
-            // 1. Active icons & layout elements (with ↑ / ↓ reorder buttons AND Switch / × remove button!)
+            // 1. Active icons & layout elements (Option C: Drag ≡ + Tap for fixed action bar)
             if (!toolbarOrder.isEmpty()) {
                 addSectionDivider(list, "ACTIVE ITEMS (" + toolbarOrder.size() + ")");
             }
+            final List<View> tbDragRows = new ArrayList<>();
             for (int i = 0; i < toolbarOrder.size(); i++) {
                 final int idx = i;
                 final String id = toolbarOrder.get(i);
                 final boolean isToken = isToolbarLayoutToken(id);
+                final boolean isSel = id.equals(selectedTbId[0]);
 
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(10), dp(6), dp(6), dp(6));
-                row.setBackground(pillBg(isToken ? cSurfaceAlt() : cBg(), isToken ? cMint() : cBorder(), 1, 10));
+                row.setPadding(dp(6), dp(7), dp(8), dp(7));
+                row.setBackground(cardBg(
+                        isSel ? cMintBg() : (isToken ? cSurfaceAlt() : cSurface()),
+                        isSel ? cMint() : (isToken ? cMint() : cBorder()),
+                        isSel ? 2 : 1, 11
+                ));
+
+                TextView dragH = makeDragHandleView();
+                row.addView(dragH, new LinearLayout.LayoutParams(dp(30), dp(30)));
 
                 TextView tv = new TextView(this);
                 tv.setText((i + 1) + ". " + toolbarLabelFor(id));
-                tv.setTextColor(isToken ? cMint() : cText());
-                if (isToken) tv.setTypeface(Typeface.DEFAULT_BOLD);
+                tv.setTextColor(isSel ? cMint() : (isToken ? cMint() : cText()));
+                if (isToken || isSel) tv.setTypeface(Typeface.DEFAULT_BOLD);
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 tv.setSingleLine(true);
                 tv.setEllipsize(TextUtils.TruncateAt.END);
                 row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-                TextView btnUp = makeBarButton("↑", 14, cSecondary());
-                btnUp.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                btnUp.setOnClickListener(v -> {
-                    if (idx > 0) {
-                        String tmp = toolbarOrder.get(idx - 1);
-                        toolbarOrder.set(idx - 1, id);
-                        toolbarOrder.set(idx, tmp);
-                        saveToolbarOrder();
-                        rebuildBottomBarOrder();
-                        refreshHolder[0].run();
-                    }
-                });
-                LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(dp(28), dp(28));
-                uLp.setMargins(dp(4), 0, dp(3), 0);
-                row.addView(btnUp, uLp);
-
-                TextView btnDown = makeBarButton("↓", 14, cSecondary());
-                btnDown.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                btnDown.setOnClickListener(v -> {
-                    if (idx < toolbarOrder.size() - 1) {
-                        String tmp = toolbarOrder.get(idx + 1);
-                        toolbarOrder.set(idx + 1, id);
-                        toolbarOrder.set(idx, tmp);
-                        saveToolbarOrder();
-                        rebuildBottomBarOrder();
-                        refreshHolder[0].run();
-                    }
-                });
-                LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(28), dp(28));
-                dLp.setMargins(0, 0, dp(6), 0);
-                row.addView(btnDown, dLp);
-
-                TextView btnTop = makeBarButton("⤒", 12, cMint());
-                btnTop.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                btnTop.setOnClickListener(v -> {
-                    if (idx > 0 && idx < toolbarOrder.size()) {
-                        String moved = toolbarOrder.remove(idx);
-                        toolbarOrder.add(0, moved);
-                        saveToolbarOrder();
-                        rebuildBottomBarOrder();
-                        refreshHolder[0].run();
-                    }
-                });
-                LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(dp(24), dp(28));
-                tLp.setMargins(0, 0, dp(2), 0);
-                row.addView(btnTop, tLp);
-
-                TextView btnBot = makeBarButton("⤓", 12, cSecondary());
-                btnBot.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 8));
-                btnBot.setOnClickListener(v -> {
-                    if (idx >= 0 && idx < toolbarOrder.size() - 1) {
-                        String moved = toolbarOrder.remove(idx);
-                        toolbarOrder.add(moved);
-                        saveToolbarOrder();
-                        rebuildBottomBarOrder();
-                        refreshHolder[0].run();
-                    }
-                });
-                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(24), dp(28));
-                bLp.setMargins(0, 0, dp(5), 0);
-                row.addView(btnBot, bLp);
-
                 if (isToken) {
                     TextView btnDelToken = makeBarButton("×", 17f, cDanger());
-                    btnDelToken.setBackground(pillBg(cBg(), cBorder(), 1, 8));
+                    btnDelToken.setBackground(cardBg(cBg(), cBorder(), 1, 8));
                     btnDelToken.setOnClickListener(v -> {
+                        if (id.equals(selectedTbId[0])) selectedTbId[0] = null;
                         toolbarOrder.remove(idx);
                         saveToolbarOrder();
                         rebuildBottomBarOrder();
@@ -12001,6 +12689,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     sw.setChecked(true);
                     sw.setOnCheckedChangeListener((b, isChecked) -> {
                         if (!isChecked) {
+                            if (id.equals(selectedTbId[0])) selectedTbId[0] = null;
                             toolbarOrder.remove(id);
                             saveToolbarOrder();
                             rebuildBottomBarOrder();
@@ -12010,7 +12699,100 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     row.addView(sw);
                 }
 
+                row.setOnClickListener(v -> {
+                    selectedTbId[0] = id.equals(selectedTbId[0]) ? null : id;
+                    refreshHolder[0].run();
+                });
+
+                tbDragRows.add(row);
+                attachListRowDragHandle(dragH, row, tbDragRows, scroll, idx, (fromI, toI) -> {
+                    if (fromI >= 0 && fromI < toolbarOrder.size() && toI >= 0 && toI < toolbarOrder.size()) {
+                        String moved = toolbarOrder.remove(fromI);
+                        toolbarOrder.add(toI, moved);
+                        saveToolbarOrder();
+                        rebuildBottomBarOrder();
+                        refreshHolder[0].run();
+                    }
+                });
                 list.addView(row, marginBottom(dp(5)));
+            }
+
+            tbActionBar.removeAllViews();
+            int selIdx = selectedTbId[0] != null ? toolbarOrder.indexOf(selectedTbId[0]) : -1;
+            if (selIdx >= 0) {
+                final String selId = toolbarOrder.get(selIdx);
+                LinearLayout topR = new LinearLayout(this);
+                topR.setOrientation(LinearLayout.HORIZONTAL);
+                topR.setGravity(Gravity.CENTER_VERTICAL);
+                topR.setPadding(dp(2), 0, dp(2), dp(6));
+
+                TextView tvSel = new TextView(this);
+                tvSel.setText("#" + (selIdx + 1) + "  " + toolbarLabelFor(selId));
+                tvSel.setTextColor(cMint());
+                tvSel.setTypeface(Typeface.DEFAULT_BOLD);
+                tvSel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                tvSel.setSingleLine(true);
+                tvSel.setEllipsize(TextUtils.TruncateAt.END);
+                topR.addView(tvSel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView btnX = makeBarButton("✕", 12.5f, cMuted());
+                btnX.setPadding(dp(8), dp(2), dp(4), dp(2));
+                btnX.setOnClickListener(v -> {
+                    selectedTbId[0] = null;
+                    refreshHolder[0].run();
+                });
+                topR.addView(btnX);
+                tbActionBar.addView(topR);
+
+                LinearLayout actR = new LinearLayout(this);
+                actR.setOrientation(LinearLayout.HORIZONTAL);
+                boolean canUp = selIdx > 0;
+                boolean canDn = selIdx < toolbarOrder.size() - 1;
+
+                TextView bUp = makeReorderActionChip("↑ Up", cMint(), canUp, v -> {
+                    Collections.swap(toolbarOrder, selIdx, selIdx - 1);
+                    saveToolbarOrder();
+                    rebuildBottomBarOrder();
+                    refreshHolder[0].run();
+                });
+                LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l1.setMargins(0, 0, dp(4), 0);
+                actR.addView(bUp, l1);
+
+                TextView bDn = makeReorderActionChip("↓ Down", cMint(), canDn, v -> {
+                    Collections.swap(toolbarOrder, selIdx, selIdx + 1);
+                    saveToolbarOrder();
+                    rebuildBottomBarOrder();
+                    refreshHolder[0].run();
+                });
+                LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l2.setMargins(0, 0, dp(4), 0);
+                actR.addView(bDn, l2);
+
+                TextView bTop = makeReorderActionChip("⤒ Top", cMint(), canUp, v -> {
+                    String mv = toolbarOrder.remove(selIdx);
+                    toolbarOrder.add(0, mv);
+                    saveToolbarOrder();
+                    rebuildBottomBarOrder();
+                    refreshHolder[0].run();
+                });
+                LinearLayout.LayoutParams l3 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l3.setMargins(0, 0, dp(4), 0);
+                actR.addView(bTop, l3);
+
+                TextView bBot = makeReorderActionChip("⤓ Bottom", cSecondary(), canDn, v -> {
+                    String mv = toolbarOrder.remove(selIdx);
+                    toolbarOrder.add(mv);
+                    saveToolbarOrder();
+                    rebuildBottomBarOrder();
+                    refreshHolder[0].run();
+                });
+                actR.addView(bBot, new LinearLayout.LayoutParams(0, dp(34), 1.1f));
+
+                tbActionBar.addView(actR);
+                tbActionBar.setVisibility(View.VISIBLE);
+            } else {
+                tbActionBar.setVisibility(View.GONE);
             }
 
             // 2. Hidden icons right below in the same list — flip Switch ON to restore immediately!
@@ -12065,8 +12847,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
 
         refreshHolder[0].run();
         scroll.addView(list);
-        int scrollH = (int) (getResources().getDisplayMetrics().heightPixels * 0.56f);
+        int scrollH = (int) (getResources().getDisplayMetrics().heightPixels * 0.52f);
         box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, scrollH));
+
+        LinearLayout.LayoutParams tbabLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tbabLp.setMargins(0, dp(8), 0, 0);
+        box.addView(tbActionBar, tbabLp);
 
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
@@ -13118,6 +13904,13 @@ JSONArray tbArr = new JSONArray();
             settings.put("tabStripEnabled", tabStripEnabled);
             settings.put("tabStripPosition", tabStripPosition);
             settings.put("tabStripAutoHide", tabStripAutoHide);
+            settings.put("tabStripFullScreen", tabStripFullScreen);
+            settings.put("topRightMenuAlways", topRightMenuAlways);
+            settings.put("bottomRightAlways", bottomRightAlways);
+            settings.put("topBtnXPct", topBtnXPct);
+            settings.put("topBtnYPct", topBtnYPct);
+            settings.put("bottomBtnXPct", bottomBtnXPct);
+            settings.put("bottomBtnYPct", bottomBtnYPct);
             settings.put("textZoomPercent", textZoomPercent);
             settings.put("gridIconScalePercent", gridIconScalePercent);
             settings.put("globalBlockEmbeds", globalBlockEmbeds);
@@ -13405,6 +14198,13 @@ JSONArray tbArr = new JSONArray();
                 tabStripEnabled = st.optBoolean("tabStripEnabled", tabStripEnabled);
                 tabStripPosition = "top".equals(st.optString("tabStripPosition", tabStripPosition)) ? "top" : "bottom";
                 tabStripAutoHide = st.optBoolean("tabStripAutoHide", tabStripAutoHide);
+                tabStripFullScreen = st.optBoolean("tabStripFullScreen", tabStripFullScreen);
+                topRightMenuAlways = st.optBoolean("topRightMenuAlways", topRightMenuAlways);
+                bottomRightAlways = st.optBoolean("bottomRightAlways", bottomRightAlways);
+                topBtnXPct = clampPct((float) st.optDouble("topBtnXPct", topBtnXPct));
+                topBtnYPct = clampPct((float) st.optDouble("topBtnYPct", topBtnYPct));
+                bottomBtnXPct = clampPct((float) st.optDouble("bottomBtnXPct", bottomBtnXPct));
+                bottomBtnYPct = clampPct((float) st.optDouble("bottomBtnYPct", bottomBtnYPct));
                 textZoomPercent = Math.max(70, Math.min(160, st.optInt("textZoomPercent", textZoomPercent)));
                 gridIconScalePercent = Math.max(70, Math.min(150, st.optInt("gridIconScalePercent", gridIconScalePercent)));
                 globalBlockEmbeds = st.optBoolean("globalBlockEmbeds", globalBlockEmbeds);
@@ -13446,6 +14246,13 @@ JSONArray tbArr = new JSONArray();
                         .putBoolean("tab_strip_enabled", tabStripEnabled)
                         .putString("tab_strip_position", tabStripPosition)
                         .putBoolean("tab_strip_auto_hide", tabStripAutoHide)
+                        .putBoolean("tab_strip_full_screen", tabStripFullScreen)
+                        .putBoolean("top_right_menu_always", topRightMenuAlways)
+                        .putBoolean("bottom_right_always", bottomRightAlways)
+                        .putFloat("top_btn_x_pct", topBtnXPct)
+                        .putFloat("top_btn_y_pct", topBtnYPct)
+                        .putFloat("bottom_btn_x_pct", bottomBtnXPct)
+                        .putFloat("bottom_btn_y_pct", bottomBtnYPct)
                         .putInt("text_zoom_percent", textZoomPercent)
                         .putInt("grid_icon_scale_percent", gridIconScalePercent)
                         .putBoolean("global_block_embeds", globalBlockEmbeds)
@@ -15678,7 +16485,7 @@ JSONArray tbArr = new JSONArray();
         wrapper.addView(headerStrip);
 
         final TextView reorderHint = new TextView(this);
-        reorderHint.setText("◀/▶ or ↑/↓ to reorder  •  ✎ to rename  •  ⊘ to hide");
+        reorderHint.setText("Drag tiles or ≡ to reorder  •  Tap item for actions");
         reorderHint.setTextColor(cMuted());
         reorderHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         reorderHint.setGravity(Gravity.CENTER);
@@ -15744,7 +16551,14 @@ JSONArray tbArr = new JSONArray();
         scroll.addView(scrollContent);
         wrapper.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        final LinearLayout menuActionBar = createFixedReorderActionBar();
+        LinearLayout.LayoutParams mabLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mabLp.setMargins(dp(12), dp(6), dp(12), dp(10));
+        wrapper.addView(menuActionBar, mabLp);
+
         final boolean[] reorderMode = { startInEditMode };
+        final String[] selectedMenuId = { null };
+        final boolean[] selectedInTopGrid = { false };
         final String[] menuEditSchemeId = { browserSchemeId };
         final String[] menuEditSchemeName = { "Dark Grey" };
         final String[] menuEditBg = { toHexColor(browserBgColor) };
@@ -15848,60 +16662,92 @@ JSONArray tbArr = new JSONArray();
                 for (int rStart = 0; rStart < totalTop; rStart += cols) {
                     LinearLayout row = new LinearLayout(this);
                     row.setOrientation(LinearLayout.HORIZONTAL);
-                    row.setPadding(dp(8), rStart == 0 ? dp(4) : dp(3), dp(8), (rStart + cols >= totalTop) ? dp(8) : dp(3));
+                    row.setPadding(dp(10), rStart == 0 ? dp(4) : dp(3), dp(10), (rStart + cols >= totalTop) ? dp(8) : dp(3));
                     int rowCnt = Math.min(cols, totalTop - rStart);
                     for (int c = 0; c < rowCnt; c++) {
                         final int visIdx = rStart + c;
                         final String id = visibleTopIds.get(visIdx);
-                        final int realIdx = menuTopOrder.indexOf(id);
-                        final String prevId = visIdx > 0 ? visibleTopIds.get(visIdx - 1) : null;
-                        final String nextId = visIdx < totalTop - 1 ? visibleTopIds.get(visIdx + 1) : null;
                         final String curLbl = menuTopLabelFor(id, bookmarked);
-                        addReorderableTopTile(row, menuTopIconFor(id, bookmarked), curLbl,
-                                prevId != null, nextId != null,
-                                v -> {
-                                    if (prevId != null) {
-                                        int pIdx = menuTopOrder.indexOf(prevId);
-                                        if (realIdx >= 0 && pIdx >= 0) {
-                                            Collections.swap(menuTopOrder, realIdx, pIdx);
+                        final boolean isSel = selectedInTopGrid[0] && id.equals(selectedMenuId[0]);
+
+                        LinearLayout tile = new LinearLayout(this);
+                        tile.setOrientation(LinearLayout.VERTICAL);
+                        tile.setGravity(Gravity.CENTER);
+                        tile.setPadding(dp(4), dp(10), dp(4), dp(9));
+                        tile.setBackground(cardBg(isSel ? cMintBg() : cSurface(), isSel ? cMint() : cBorder(), isSel ? 2 : 1, 12));
+
+                        TextView tvIcon = new TextView(this);
+                        tvIcon.setText(menuTopIconFor(id, bookmarked));
+                        tvIcon.setTextColor(isSel ? cMint() : cPrimary());
+                        tvIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+                        tvIcon.setGravity(Gravity.CENTER);
+                        tile.addView(tvIcon);
+
+                        TextView tvLbl = new TextView(this);
+                        tvLbl.setText(curLbl);
+                        tvLbl.setTextColor(isSel ? cText() : cSecondary());
+                        tvLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                        tvLbl.setGravity(Gravity.CENTER);
+                        tvLbl.setSingleLine(true);
+                        tvLbl.setEllipsize(TextUtils.TruncateAt.END);
+                        tvLbl.setPadding(dp(1), dp(4), dp(1), 0);
+                        tile.addView(tvLbl);
+
+                        tile.setOnClickListener(v -> {
+                            if (selectedInTopGrid[0] && id.equals(selectedMenuId[0])) {
+                                selectedMenuId[0] = null;
+                            } else {
+                                selectedMenuId[0] = id;
+                                selectedInTopGrid[0] = true;
+                            }
+                            renderMenu[0].run();
+                        });
+                        tile.setOnLongClickListener(v -> {
+                            selectedMenuId[0] = id;
+                            selectedInTopGrid[0] = true;
+                            ClipData cd = ClipData.newPlainText("hud_top_tile", id);
+                            v.startDragAndDrop(cd, new View.DragShadowBuilder(v), id, 0);
+                            return true;
+                        });
+                        tile.setOnDragListener((v, event) -> {
+                            switch (event.getAction()) {
+                                case DragEvent.ACTION_DRAG_STARTED:
+                                    return event.getLocalState() instanceof String;
+                                case DragEvent.ACTION_DRAG_ENTERED:
+                                    v.setBackground(cardBg(cMintBg(), cMint(), 2, 12));
+                                    return true;
+                                case DragEvent.ACTION_DRAG_EXITED:
+                                    v.setBackground(cardBg(isSel ? cMintBg() : cSurface(), isSel ? cMint() : cBorder(), isSel ? 2 : 1, 12));
+                                    return true;
+                                case DragEvent.ACTION_DROP:
+                                    Object st = event.getLocalState();
+                                    if (st instanceof String) {
+                                        String draggedId = (String) st;
+                                        int fromI = menuTopOrder.indexOf(draggedId);
+                                        int toI = menuTopOrder.indexOf(id);
+                                        if (fromI >= 0 && toI >= 0 && fromI != toI) {
+                                            String moved = menuTopOrder.remove(fromI);
+                                            menuTopOrder.add(toI, moved);
                                             saveMenuOrder();
                                             renderMenu[0].run();
                                         }
                                     }
-                                },
-                                v -> {
-                                    if (nextId != null) {
-                                        int nIdx = menuTopOrder.indexOf(nextId);
-                                        if (realIdx >= 0 && nIdx >= 0) {
-                                            Collections.swap(menuTopOrder, realIdx, nIdx);
-                                            saveMenuOrder();
-                                            renderMenu[0].run();
-                                        }
-                                    }
-                                },
-                                v -> {
-                                    if (realIdx >= 0 && realIdx < menuTopOrder.size()) {
-                                        String removed = menuTopOrder.remove(realIdx);
-                                        if (removed != null && !menuListOrder.contains(removed)) {
-                                            menuListOrder.add(0, removed);
-                                        }
-                                        saveMenuOrder();
-                                        renderMenu[0].run();
-                                        Toast.makeText(this, "Moved down to list", Toast.LENGTH_SHORT).show();
-                                    }
-                                },
-                                v -> showRenameMenuItemDialog(id, curLbl, renderMenu[0]),
-                                v -> {
-                                    hiddenMenuItems.add(id);
-                                    saveMenuOrder();
-                                    renderMenu[0].run();
-                                    Toast.makeText(this, "Hidden (restore at bottom of Edit)", Toast.LENGTH_SHORT).show();
-                                });
+                                    return true;
+                                case DragEvent.ACTION_DRAG_ENDED:
+                                    v.setBackground(cardBg(isSel ? cMintBg() : cSurface(), isSel ? cMint() : cBorder(), isSel ? 2 : 1, 12));
+                                    return true;
+                            }
+                            return false;
+                        });
+
+                        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                        tLp.setMargins(dp(3), 0, dp(3), 0);
+                        row.addView(tile, tLp);
                     }
                     for (int pad = rowCnt; pad < cols; pad++) {
                         View spacer = new View(this);
                         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, dp(1), 1f);
-                        sLp.setMargins(dp(2), 0, dp(2), 0);
+                        sLp.setMargins(dp(3), 0, dp(3), 0);
                         row.addView(spacer, sLp);
                     }
                     topGridHost.addView(row);
@@ -15982,73 +16828,86 @@ JSONArray tbArr = new JSONArray();
             boolean isDefaultListOrder = menuListOrder.equals(DEFAULT_MENU_LIST_ORDER);
 
             LinearLayout currentCard = null;
+            final List<View> menuDragRows = new ArrayList<>();
             for (int i = 0; i < visibleListIds.size(); i++) {
                 final int visIdx = i;
                 final String id = visibleListIds.get(i);
                 final int realIdx = menuListOrder.indexOf(id);
 
                 if (isEditing) {
-                    final String prevId = visIdx > 0 ? visibleListIds.get(visIdx - 1) : null;
-                    final String nextId = visIdx < visibleListIds.size() - 1 ? visibleListIds.get(visIdx + 1) : null;
                     final String curListLbl = menuListLabelFor(id);
-                    addReorderableListRow(list, visIdx, menuListIconFor(id), curListLbl,
-                            prevId != null, nextId != null, true,
-                            v -> {
-                                if (prevId != null) {
-                                    int pIdx = menuListOrder.indexOf(prevId);
-                                    if (realIdx >= 0 && pIdx >= 0) {
-                                        Collections.swap(menuListOrder, realIdx, pIdx);
-                                        saveMenuOrder();
-                                        renderMenu[0].run();
-                                    }
-                                }
-                            },
-                            v -> {
-                                if (nextId != null) {
-                                    int nIdx = menuListOrder.indexOf(nextId);
-                                    if (realIdx >= 0 && nIdx >= 0) {
-                                        Collections.swap(menuListOrder, realIdx, nIdx);
-                                        saveMenuOrder();
-                                        renderMenu[0].run();
-                                    }
-                                }
-                            },
-                            v -> {
-                                if (realIdx > 0) {
-                                    String moved = menuListOrder.remove(realIdx);
-                                    menuListOrder.add(0, moved);
-                                    saveMenuOrder();
-                                    renderMenu[0].run();
-                                }
-                                return true;
-                            },
-                            v -> {
-                                if (realIdx >= 0 && realIdx < menuListOrder.size() - 1) {
-                                    String moved = menuListOrder.remove(realIdx);
-                                    menuListOrder.add(moved);
-                                    saveMenuOrder();
-                                    renderMenu[0].run();
-                                }
-                                return true;
-                            },
-                            v -> showRenameMenuItemDialog(id, curListLbl, renderMenu[0]),
-                            v -> {
-                                hiddenMenuItems.add(id);
-                                saveMenuOrder();
-                                renderMenu[0].run();
-                                Toast.makeText(this, "Hidden (restore at bottom of Edit)", Toast.LENGTH_SHORT).show();
-                            },
-                            () -> {
-                                if (realIdx >= 0 && realIdx < menuListOrder.size()) {
-                                    String itemId = menuListOrder.remove(realIdx);
-                                    if (!menuTopOrder.contains(itemId)) {
-                                        menuTopOrder.add(itemId);
-                                    }
-                                    saveMenuOrder();
-                                    renderMenu[0].run();
-                                    Toast.makeText(this, "Added to top icon grid", Toast.LENGTH_SHORT).show();
-                                }
-                            });
+                    final boolean isSel = !selectedInTopGrid[0] && id.equals(selectedMenuId[0]);
+
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(6), dp(8), dp(8), dp(8));
+                    row.setBackground(cardBg(isSel ? cMintBg() : cSurface(), isSel ? cMint() : cBorder(), isSel ? 2 : 1, 11));
+
+                    TextView dragH = makeDragHandleView();
+                    row.addView(dragH, new LinearLayout.LayoutParams(dp(30), dp(30)));
+
+                    TextView tvNum = new TextView(this);
+                    tvNum.setText(String.valueOf(visIdx + 1));
+                    tvNum.setTextColor(cMuted());
+                    tvNum.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                    tvNum.setGravity(Gravity.CENTER);
+                    row.addView(tvNum, new LinearLayout.LayoutParams(dp(22), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                    TextView tvIcon = new TextView(this);
+                    tvIcon.setText(menuListIconFor(id));
+                    tvIcon.setTextColor(isSel ? cMint() : cSecondary());
+                    tvIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+                    tvIcon.setGravity(Gravity.CENTER);
+                    LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(26), ViewGroup.LayoutParams.WRAP_CONTENT);
+                    iLp.setMargins(dp(2), 0, dp(6), 0);
+                    row.addView(tvIcon, iLp);
+
+                    TextView tvLabel = new TextView(this);
+                    tvLabel.setText(curListLbl);
+                    tvLabel.setTextColor(cText());
+                    tvLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                    tvLabel.setSingleLine(true);
+                    tvLabel.setEllipsize(TextUtils.TruncateAt.END);
+                    row.addView(tvLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    TextView btnHide = makeBarButton("⊘", 12.5f, cDanger());
+                    btnHide.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
+                    btnHide.setOnClickListener(v -> {
+                        hiddenMenuItems.add(id);
+                        if (id.equals(selectedMenuId[0])) selectedMenuId[0] = null;
+                        saveMenuOrder();
+                        renderMenu[0].run();
+                        Toast.makeText(this, "Hidden (restore at bottom of Edit)", Toast.LENGTH_SHORT).show();
+                    });
+                    LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+                    hLp.setMargins(dp(6), 0, 0, 0);
+                    row.addView(btnHide, hLp);
+
+                    row.setOnClickListener(v -> {
+                        if (!selectedInTopGrid[0] && id.equals(selectedMenuId[0])) {
+                            selectedMenuId[0] = null;
+                        } else {
+                            selectedMenuId[0] = id;
+                            selectedInTopGrid[0] = false;
+                        }
+                        renderMenu[0].run();
+                    });
+
+                    menuDragRows.add(row);
+                    attachListRowDragHandle(dragH, row, menuDragRows, scroll, visIdx, (fromV, toV) -> {
+                        String srcId = visibleListIds.get(fromV);
+                        String dstId = visibleListIds.get(toV);
+                        int fromReal = menuListOrder.indexOf(srcId);
+                        int toReal = menuListOrder.indexOf(dstId);
+                        if (fromReal >= 0 && toReal >= 0 && fromReal != toReal) {
+                            String moved = menuListOrder.remove(fromReal);
+                            menuListOrder.add(toReal, moved);
+                            saveMenuOrder();
+                            renderMenu[0].run();
+                        }
+                    });
+                    list.addView(row, marginBottom(dp(5)));
                 } else {
                     if (isDefaultListOrder) {
                         String newSection = null;
@@ -16157,6 +17016,136 @@ JSONArray tbArr = new JSONArray();
                 }
             }
 
+            menuActionBar.removeAllViews();
+            if (isEditing && !TextUtils.isEmpty(selectedMenuId[0]) && !hiddenMenuItems.contains(selectedMenuId[0])) {
+                final String selId = selectedMenuId[0];
+                final boolean inTop = selectedInTopGrid[0] && visibleTopIds.contains(selId);
+                final boolean inList = !selectedInTopGrid[0] && visibleListIds.contains(selId);
+                if (inTop || inList) {
+                    final List<String> visPool = inTop ? visibleTopIds : visibleListIds;
+                    final List<String> backing = inTop ? menuTopOrder : menuListOrder;
+                    final int vIdx = visPool.indexOf(selId);
+                    final int rIdx = backing.indexOf(selId);
+                    final String selLbl = inTop ? menuTopLabelFor(selId, bookmarked) : menuListLabelFor(selId);
+
+                    LinearLayout hdrBar = new LinearLayout(this);
+                    hdrBar.setOrientation(LinearLayout.HORIZONTAL);
+                    hdrBar.setGravity(Gravity.CENTER_VERTICAL);
+                    hdrBar.setPadding(dp(2), 0, dp(2), dp(6));
+
+                    TextView tvSel = new TextView(this);
+                    tvSel.setText((inTop ? menuTopIconFor(selId, bookmarked) : menuListIconFor(selId)) + "  " + selLbl);
+                    tvSel.setTextColor(cMint());
+                    tvSel.setTypeface(Typeface.DEFAULT_BOLD);
+                    tvSel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                    tvSel.setSingleLine(true);
+                    tvSel.setEllipsize(TextUtils.TruncateAt.END);
+                    hdrBar.addView(tvSel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    TextView btnDesel = makeBarButton("✕", 12.5f, cMuted());
+                    btnDesel.setPadding(dp(8), dp(2), dp(4), dp(2));
+                    btnDesel.setOnClickListener(v -> {
+                        selectedMenuId[0] = null;
+                        renderMenu[0].run();
+                    });
+                    hdrBar.addView(btnDesel);
+                    menuActionBar.addView(hdrBar);
+
+                    LinearLayout actRow = new LinearLayout(this);
+                    actRow.setOrientation(LinearLayout.HORIZONTAL);
+                    actRow.setGravity(Gravity.CENTER_VERTICAL);
+
+                    boolean canPrev = vIdx > 0;
+                    boolean canNext = vIdx >= 0 && vIdx < visPool.size() - 1;
+
+                    TextView bPrev = makeReorderActionChip(inTop ? "◀" : "↑", cMint(), canPrev, v -> {
+                        int pIdx = backing.indexOf(visPool.get(vIdx - 1));
+                        if (rIdx >= 0 && pIdx >= 0) {
+                            Collections.swap(backing, rIdx, pIdx);
+                            saveMenuOrder();
+                            renderMenu[0].run();
+                        }
+                    });
+                    LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                    p1.setMargins(0, 0, dp(4), 0);
+                    actRow.addView(bPrev, p1);
+
+                    TextView bNext = makeReorderActionChip(inTop ? "▶" : "↓", cMint(), canNext, v -> {
+                        int nIdx = backing.indexOf(visPool.get(vIdx + 1));
+                        if (rIdx >= 0 && nIdx >= 0) {
+                            Collections.swap(backing, rIdx, nIdx);
+                            saveMenuOrder();
+                            renderMenu[0].run();
+                        }
+                    });
+                    LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                    p2.setMargins(0, 0, dp(4), 0);
+                    actRow.addView(bNext, p2);
+
+                    TextView bTop = makeReorderActionChip("⤒", cMint(), canPrev, v -> {
+                        if (rIdx > 0) {
+                            String mv = backing.remove(rIdx);
+                            backing.add(0, mv);
+                            saveMenuOrder();
+                            renderMenu[0].run();
+                        }
+                    });
+                    LinearLayout.LayoutParams p3 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                    p3.setMargins(0, 0, dp(4), 0);
+                    actRow.addView(bTop, p3);
+
+                    TextView bBot = makeReorderActionChip("⤓", cSecondary(), canNext, v -> {
+                        if (rIdx >= 0 && rIdx < backing.size() - 1) {
+                            String mv = backing.remove(rIdx);
+                            backing.add(mv);
+                            saveMenuOrder();
+                            renderMenu[0].run();
+                        }
+                    });
+                    LinearLayout.LayoutParams p4 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                    p4.setMargins(0, 0, dp(4), 0);
+                    actRow.addView(bBot, p4);
+
+                    TextView bZone = makeReorderActionChip(inTop ? "▼ List" : "▲ Grid", cSys(), true, v -> {
+                        if (inTop && rIdx >= 0) {
+                            String rem = menuTopOrder.remove(rIdx);
+                            if (rem != null && !menuListOrder.contains(rem)) menuListOrder.add(0, rem);
+                            selectedInTopGrid[0] = false;
+                        } else if (inList && rIdx >= 0) {
+                            String rem = menuListOrder.remove(rIdx);
+                            if (rem != null && !menuTopOrder.contains(rem)) menuTopOrder.add(rem);
+                            selectedInTopGrid[0] = true;
+                        }
+                        saveMenuOrder();
+                        renderMenu[0].run();
+                    });
+                    LinearLayout.LayoutParams p5 = new LinearLayout.LayoutParams(0, dp(34), 1.45f);
+                    p5.setMargins(0, 0, dp(4), 0);
+                    actRow.addView(bZone, p5);
+
+                    TextView bRen = makeReorderActionChip("✎", cText(), true, v -> showRenameMenuItemDialog(selId, selLbl, renderMenu[0]));
+                    LinearLayout.LayoutParams p6 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                    p6.setMargins(0, 0, dp(4), 0);
+                    actRow.addView(bRen, p6);
+
+                    TextView bHid = makeReorderActionChip("⊘", cDanger(), true, v -> {
+                        hiddenMenuItems.add(selId);
+                        selectedMenuId[0] = null;
+                        saveMenuOrder();
+                        renderMenu[0].run();
+                        Toast.makeText(this, "Hidden (restore at bottom of Edit)", Toast.LENGTH_SHORT).show();
+                    });
+                    actRow.addView(bHid, new LinearLayout.LayoutParams(0, dp(34), 1f));
+
+                    menuActionBar.addView(actRow);
+                    menuActionBar.setVisibility(View.VISIBLE);
+                } else {
+                    menuActionBar.setVisibility(View.GONE);
+                }
+            } else {
+                menuActionBar.setVisibility(View.GONE);
+            }
+
             scroll.post(() -> scroll.scrollTo(0, savedScrollY));
         };
 
@@ -16178,6 +17167,7 @@ JSONArray tbArr = new JSONArray();
 
         btnToggleReorder.setOnClickListener(v -> {
             reorderMode[0] = !reorderMode[0];
+            selectedMenuId[0] = null;
             renderMenu[0].run();
         });
 
@@ -16506,6 +17496,10 @@ JSONArray tbArr = new JSONArray();
                     syncBottomBarVisibility();
                     dialog.dismiss();
                     Toast.makeText(this, "Bottom-right icon: " + (bottomRightAlways ? "Always" : "Auto-hide"), Toast.LENGTH_SHORT).show();
+                });
+                addMinimalTopAction(parent, "⌖", "Button X/Y", v -> {
+                    dialog.dismiss();
+                    showFloatingButtonsPositionDialog(null);
                 });
                 break;
             case "edge_gestures":
@@ -16878,6 +17872,14 @@ JSONArray tbArr = new JSONArray();
                     prefs.edit().putBoolean("tab_strip_auto_hide", tabStripAutoHide).apply();
                     syncTabStripVisibility();
                     Toast.makeText(this, tabStripAutoHide ? "Tab strip auto-hide ON" : "Tab strip auto-hide OFF", Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                });
+                addMinimalTopToggle(parent, "▤", "Tab bar FS", tabStripFullScreen, v -> {
+                    tabStripFullScreen = !tabStripFullScreen;
+                    prefs.edit().putBoolean("tab_strip_full_screen", tabStripFullScreen).apply();
+                    refreshTabStripUi();
+                    syncTabStripVisibility();
+                    Toast.makeText(this, tabStripFullScreen ? "Tab strip in Full Screen ON" : "Tab strip in Full Screen OFF", Toast.LENGTH_SHORT).show();
                     dialog.dismiss();
                 });
                 break;
@@ -17296,6 +18298,10 @@ JSONArray tbArr = new JSONArray();
                     bottomRightAlways = checked;
                     prefs.edit().putBoolean("bottom_right_always", bottomRightAlways).apply();
                     syncBottomBarVisibility();
+                });
+                String fbBadge = Math.round(topBtnXPct) + "/" + Math.round(topBtnYPct) + "% • " + Math.round(bottomBtnXPct) + "/" + Math.round(bottomBtnYPct) + "%";
+                addMinimalListRow(list, "⌖", "Floating buttons position (X/Y %)", fbBadge, v -> {
+                    showFloatingButtonsPositionDialog(onRefreshMenu);
                 });
                 break;
             case "edge_gestures":
@@ -17736,6 +18742,12 @@ JSONArray tbArr = new JSONArray();
                     tabStripAutoHide = checked;
                     if (!checked) tabStripAutoHidden = false;
                     prefs.edit().putBoolean("tab_strip_auto_hide", checked).apply();
+                    syncTabStripVisibility();
+                });
+                addMinimalSwitchRow(list, "▤", "Tab strip in Full Screen (always 1 line)", tabStripFullScreen, checked -> {
+                    tabStripFullScreen = checked;
+                    prefs.edit().putBoolean("tab_strip_full_screen", checked).apply();
+                    refreshTabStripUi();
                     syncTabStripVisibility();
                 });
                 break;
@@ -18680,19 +19692,24 @@ JSONArray tbArr = new JSONArray();
     }
 
     private void showSpeedDialManagerDialog() {
-        JSONArray arr = getSpeedDialArray();
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(bottomSheetBg());
         box.setPadding(dp(14), dp(14), dp(14), dp(14));
 
-        TextView hdr = new TextView(this);
-        hdr.setText("SPEED DIAL PREČACI (" + arr.length() + ")");
+        final TextView hdr = new TextView(this);
         hdr.setTextColor(cMint());
         hdr.setTypeface(Typeface.DEFAULT_BOLD);
         hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        hdr.setPadding(0, 0, 0, dp(8));
+        hdr.setPadding(0, 0, 0, dp(4));
         box.addView(hdr);
+
+        TextView sub = new TextView(this);
+        sub.setText("Drag ≡ to reorder  •  Tap item for actions  •  ✎ to edit.");
+        sub.setTextColor(cMuted());
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        sub.setPadding(0, 0, 0, dp(8));
+        box.addView(sub);
 
         final AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
 
@@ -18700,149 +19717,230 @@ JSONArray tbArr = new JSONArray();
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
 
-        for (int i = 0; i < arr.length(); i++) {
-            final int idx = i;
-            JSONObject item = arr.optJSONObject(i);
-            if (item == null) continue;
-            final String t = item.optString("title", "");
-            final String u = item.optString("url", "");
-            final String h = extractHost(u);
-            final String customIcon = item.optString("icon", "").trim();
-            final String customHex = item.optString("color", "").trim();
-            int bgCol = customHex.matches("^#[0-9a-fA-F]{6}$") ? Color.parseColor(customHex) : getDialBrandColor(h, t);
-            String glyph = !TextUtils.isEmpty(customIcon) ? customIcon
-                    : (!TextUtils.isEmpty(t) ? t : (!TextUtils.isEmpty(h) ? h : "?")).substring(0, 1).toUpperCase(Locale.ROOT);
+        final LinearLayout sdActionBar = createFixedReorderActionBar();
+        final int[] selectedSdIdx = { -1 };
 
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(8), dp(7), dp(6), dp(7));
-            row.setBackground(pillBg(cBg(), cBorder(), 1, 11));
+        final Runnable[] renderSd = new Runnable[1];
+        renderSd[0] = () -> {
+            final int savedScrollY = scroll.getScrollY();
+            final JSONArray arr = getSpeedDialArray();
+            hdr.setText("SPEED DIAL PREČACI (" + arr.length() + ")");
+            if (selectedSdIdx[0] >= arr.length()) selectedSdIdx[0] = -1;
+            list.removeAllViews();
 
-            TextView badge = makeBarButton(glyph, 13f, Color.WHITE);
-            badge.setBackground(pillBg(bgCol, Color.argb(40, 255, 255, 255), 1, 9));
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(34), dp(34));
-            bLp.setMargins(0, 0, dp(9), 0);
-            row.addView(badge, bLp);
+            final List<View> sdDragRows = new ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                final int idx = i;
+                JSONObject item = arr.optJSONObject(i);
+                if (item == null) continue;
+                final String t = item.optString("title", "");
+                final String u = item.optString("url", "");
+                final String h = extractHost(u);
+                final String customIcon = item.optString("icon", "").trim();
+                final String customHex = item.optString("color", "").trim();
+                int bgCol = customHex.matches("^#[0-9a-fA-F]{6}$") ? Color.parseColor(customHex) : getDialBrandColor(h, t);
+                String glyph = !TextUtils.isEmpty(customIcon) ? customIcon
+                        : (!TextUtils.isEmpty(t) ? t : (!TextUtils.isEmpty(h) ? h : "?")).substring(0, 1).toUpperCase(Locale.ROOT);
+                final boolean isSel = (idx == selectedSdIdx[0]);
 
-            LinearLayout info = new LinearLayout(this);
-            info.setOrientation(LinearLayout.VERTICAL);
-            TextView tvT = new TextView(this);
-            tvT.setText(TextUtils.isEmpty(t) ? h : t);
-            tvT.setTextColor(cText());
-            tvT.setTypeface(Typeface.DEFAULT_BOLD);
-            tvT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            tvT.setSingleLine(true);
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(6), dp(7), dp(8), dp(7));
+                row.setBackground(cardBg(isSel ? cMintBg() : cSurface(), isSel ? cMint() : cBorder(), isSel ? 2 : 1, 11));
 
-            TextView tvU = new TextView(this);
-            tvU.setText(u);
-            tvU.setTextColor(cMuted());
-            tvU.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-            tvU.setSingleLine(true);
-            tvU.setEllipsize(TextUtils.TruncateAt.END);
-            info.addView(tvT);
-            info.addView(tvU);
-            row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                TextView dragH = makeDragHandleView();
+                row.addView(dragH, new LinearLayout.LayoutParams(dp(30), dp(30)));
 
-            TextView btnUp = makeBarButton("↑", 13f, cSecondary());
-            btnUp.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
-            btnUp.setOnClickListener(v -> {
-                if (idx > 0) {
-                    moveSpeedDialByIndex(idx, -1);
+                TextView badge = makeBarButton(glyph, 13f, Color.WHITE);
+                badge.setBackground(pillBg(bgCol, Color.argb(40, 255, 255, 255), 1, 9));
+                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+                bLp.setMargins(dp(2), 0, dp(9), 0);
+                row.addView(badge, bLp);
+
+                LinearLayout info = new LinearLayout(this);
+                info.setOrientation(LinearLayout.VERTICAL);
+                TextView tvT = new TextView(this);
+                tvT.setText(TextUtils.isEmpty(t) ? h : t);
+                tvT.setTextColor(isSel ? cMint() : cText());
+                tvT.setTypeface(Typeface.DEFAULT_BOLD);
+                tvT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                tvT.setSingleLine(true);
+                tvT.setEllipsize(TextUtils.TruncateAt.END);
+
+                TextView tvU = new TextView(this);
+                tvU.setText(u);
+                tvU.setTextColor(cMuted());
+                tvU.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                tvU.setSingleLine(true);
+                tvU.setEllipsize(TextUtils.TruncateAt.END);
+                info.addView(tvT);
+                info.addView(tvU);
+                row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView btnEdit = makeBarButton("✎", 13f, cMint());
+                btnEdit.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
+                btnEdit.setOnClickListener(v -> {
                     dialog.dismiss();
-                    showSpeedDialManagerDialog();
-                }
-            });
-            LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(dp(26), dp(28));
-            uLp.setMargins(dp(3), 0, dp(2), 0);
-            row.addView(btnUp, uLp);
+                    showSpeedDialEditorDialog(idx);
+                });
+                LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+                eLp.setMargins(dp(4), 0, dp(4), 0);
+                row.addView(btnEdit, eLp);
 
-            TextView btnDown = makeBarButton("↓", 13f, cSecondary());
-            btnDown.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
-            btnDown.setOnClickListener(v -> {
-                if (idx < arr.length() - 1) {
-                    moveSpeedDialByIndex(idx, 1);
-                    dialog.dismiss();
-                    showSpeedDialManagerDialog();
-                }
-            });
-            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(26), dp(28));
-            dLp.setMargins(0, 0, dp(3), 0);
-            row.addView(btnDown, dLp);
+                TextView btnDel = makeBarButton("×", 16f, cDanger());
+                btnDel.setBackground(cardBg(cSurfaceAlt(), cBorder(), 1, 8));
+                btnDel.setOnClickListener(v -> {
+                    removeSpeedDialByIndex(idx);
+                    selectedSdIdx[0] = -1;
+                    renderSd[0].run();
+                });
+                row.addView(btnDel, new LinearLayout.LayoutParams(dp(30), dp(30)));
 
-            TextView btnTop = makeBarButton("⤒", 12f, cMint());
-            btnTop.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
-            btnTop.setOnClickListener(v -> {
-                if (idx > 0) {
+                row.setOnClickListener(v -> {
+                    selectedSdIdx[0] = (selectedSdIdx[0] == idx) ? -1 : idx;
+                    renderSd[0].run();
+                });
+
+                sdDragRows.add(row);
+                attachListRowDragHandle(dragH, row, sdDragRows, scroll, idx, (fromI, toI) -> {
                     JSONArray curArr = getSpeedDialArray();
-                    if (idx < curArr.length()) {
+                    if (fromI >= 0 && fromI < curArr.length() && toI >= 0 && toI < curArr.length() && fromI != toI) {
                         try {
-                            JSONObject itemObj = curArr.getJSONObject(idx);
+                            List<JSONObject> tmpList = new ArrayList<>();
+                            for (int k = 0; k < curArr.length(); k++) tmpList.add(curArr.getJSONObject(k));
+                            JSONObject mv = tmpList.remove(fromI);
+                            tmpList.add(toI, mv);
                             JSONArray rebuilt = new JSONArray();
-                            rebuilt.put(itemObj);
-                            for (int k = 0; k < curArr.length(); k++) {
-                                if (k != idx) rebuilt.put(curArr.getJSONObject(k));
-                            }
+                            for (JSONObject jo : tmpList) rebuilt.put(jo);
                             saveSpeedDialArray(rebuilt);
-                            dialog.dismiss();
-                            showSpeedDialManagerDialog();
+                            selectedSdIdx[0] = toI;
+                            renderSd[0].run();
                         } catch (Exception ignored) {}
                     }
-                }
-            });
-            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(dp(24), dp(28));
-            tLp.setMargins(0, 0, dp(2), 0);
-            row.addView(btnTop, tLp);
+                });
+                list.addView(row, marginBottom(dp(5)));
+            }
 
-            TextView btnBot = makeBarButton("⤓", 12f, cSecondary());
-            btnBot.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
-            btnBot.setOnClickListener(v -> {
-                JSONArray curArr = getSpeedDialArray();
-                if (idx >= 0 && idx < curArr.length() - 1) {
+            sdActionBar.removeAllViews();
+            final int sIdx = selectedSdIdx[0];
+            if (sIdx >= 0 && sIdx < arr.length()) {
+                JSONObject selObj = arr.optJSONObject(sIdx);
+                String selTitle = selObj != null ? selObj.optString("title", "") : "";
+                if (TextUtils.isEmpty(selTitle) && selObj != null) selTitle = extractHost(selObj.optString("url", ""));
+
+                LinearLayout topR = new LinearLayout(this);
+                topR.setOrientation(LinearLayout.HORIZONTAL);
+                topR.setGravity(Gravity.CENTER_VERTICAL);
+                topR.setPadding(dp(2), 0, dp(2), dp(6));
+
+                TextView tvS = new TextView(this);
+                tvS.setText("#" + (sIdx + 1) + "  " + selTitle);
+                tvS.setTextColor(cMint());
+                tvS.setTypeface(Typeface.DEFAULT_BOLD);
+                tvS.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                tvS.setSingleLine(true);
+                tvS.setEllipsize(TextUtils.TruncateAt.END);
+                topR.addView(tvS, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView btnX = makeBarButton("✕", 12.5f, cMuted());
+                btnX.setPadding(dp(8), dp(2), dp(4), dp(2));
+                btnX.setOnClickListener(v -> {
+                    selectedSdIdx[0] = -1;
+                    renderSd[0].run();
+                });
+                topR.addView(btnX);
+                sdActionBar.addView(topR);
+
+                LinearLayout actR = new LinearLayout(this);
+                actR.setOrientation(LinearLayout.HORIZONTAL);
+                boolean canUp = sIdx > 0;
+                boolean canDn = sIdx < arr.length() - 1;
+
+                TextView bUp = makeReorderActionChip("↑", cMint(), canUp, v -> {
+                    moveSpeedDialByIndex(sIdx, -1);
+                    selectedSdIdx[0] = sIdx - 1;
+                    renderSd[0].run();
+                });
+                LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l1.setMargins(0, 0, dp(4), 0);
+                actR.addView(bUp, l1);
+
+                TextView bDn = makeReorderActionChip("↓", cMint(), canDn, v -> {
+                    moveSpeedDialByIndex(sIdx, 1);
+                    selectedSdIdx[0] = sIdx + 1;
+                    renderSd[0].run();
+                });
+                LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l2.setMargins(0, 0, dp(4), 0);
+                actR.addView(bDn, l2);
+
+                TextView bTop = makeReorderActionChip("⤒", cMint(), canUp, v -> {
+                    JSONArray curArr = getSpeedDialArray();
                     try {
-                        JSONObject itemObj = curArr.getJSONObject(idx);
+                        JSONObject itemObj = curArr.getJSONObject(sIdx);
+                        JSONArray rebuilt = new JSONArray();
+                        rebuilt.put(itemObj);
+                        for (int k = 0; k < curArr.length(); k++) {
+                            if (k != sIdx) rebuilt.put(curArr.getJSONObject(k));
+                        }
+                        saveSpeedDialArray(rebuilt);
+                        selectedSdIdx[0] = 0;
+                        renderSd[0].run();
+                    } catch (Exception ignored) {}
+                });
+                LinearLayout.LayoutParams l3 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l3.setMargins(0, 0, dp(4), 0);
+                actR.addView(bTop, l3);
+
+                TextView bBot = makeReorderActionChip("⤓", cSecondary(), canDn, v -> {
+                    JSONArray curArr = getSpeedDialArray();
+                    try {
+                        JSONObject itemObj = curArr.getJSONObject(sIdx);
                         JSONArray rebuilt = new JSONArray();
                         for (int k = 0; k < curArr.length(); k++) {
-                            if (k != idx) rebuilt.put(curArr.getJSONObject(k));
+                            if (k != sIdx) rebuilt.put(curArr.getJSONObject(k));
                         }
                         rebuilt.put(itemObj);
                         saveSpeedDialArray(rebuilt);
-                        dialog.dismiss();
-                        showSpeedDialManagerDialog();
+                        selectedSdIdx[0] = rebuilt.length() - 1;
+                        renderSd[0].run();
                     } catch (Exception ignored) {}
-                }
-            });
-            LinearLayout.LayoutParams sdBotLp = new LinearLayout.LayoutParams(dp(24), dp(28));
-            sdBotLp.setMargins(0, 0, dp(3), 0);
-            row.addView(btnBot, sdBotLp);
+                });
+                LinearLayout.LayoutParams l4 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l4.setMargins(0, 0, dp(4), 0);
+                actR.addView(bBot, l4);
 
-            TextView btnEdit = makeBarButton("✎", 13f, cMint());
-            btnEdit.setBackground(pillBg(cSurfaceAlt(), cBorder(), 1, 7));
-            btnEdit.setOnClickListener(v -> {
-                dialog.dismiss();
-                showSpeedDialEditorDialog(idx);
-            });
-            LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(dp(28), dp(28));
-            eLp.setMargins(0, 0, dp(3), 0);
-            row.addView(btnEdit, eLp);
+                TextView bEd = makeReorderActionChip("✎", cText(), true, v -> {
+                    dialog.dismiss();
+                    showSpeedDialEditorDialog(sIdx);
+                });
+                LinearLayout.LayoutParams l5 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                l5.setMargins(0, 0, dp(4), 0);
+                actR.addView(bEd, l5);
 
-            TextView btnDel = makeBarButton("×", 16f, cDanger());
-            btnDel.setOnClickListener(v -> {
-                removeSpeedDialByIndex(idx);
-                dialog.dismiss();
-                showSpeedDialManagerDialog();
-            });
-            row.addView(btnDel, new LinearLayout.LayoutParams(dp(28), dp(28)));
+                TextView bRm = makeReorderActionChip("×", cDanger(), true, v -> {
+                    removeSpeedDialByIndex(sIdx);
+                    selectedSdIdx[0] = -1;
+                    renderSd[0].run();
+                });
+                actR.addView(bRm, new LinearLayout.LayoutParams(0, dp(34), 1f));
 
-            row.setOnClickListener(v -> {
-                dialog.dismiss();
-                showSpeedDialEditorDialog(idx);
-            });
-            list.addView(row, marginBottom(dp(5)));
-        }
+                sdActionBar.addView(actR);
+                sdActionBar.setVisibility(View.VISIBLE);
+            } else {
+                sdActionBar.setVisibility(View.GONE);
+            }
+            scroll.post(() -> scroll.scrollTo(0, savedScrollY));
+        };
 
+        renderSd[0].run();
         scroll.addView(list);
-        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300)));
+        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(290)));
+
+        LinearLayout.LayoutParams sdabLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sdabLp.setMargins(0, dp(8), 0, 0);
+        box.addView(sdActionBar, sdabLp);
 
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
