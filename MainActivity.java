@@ -25,8 +25,10 @@ import android.graphics.Canvas;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
 import android.graphics.Color;
+import android.graphics.Point;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -203,7 +205,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             "force_dark", "dark_engine", "auto_hide_bar", "edge_gestures", "pull_down_gesture", "hide_google_ai", "pinch_zoom", "native_address_bar", "font_size", "grid_icon_size",
             "site_dark", "site_adblock",
             "save_offline", "download_video", "reader_mode", "tts_reader", "news_feed", "export_pdf", "full_screenshot", "qr_generator", "ip_whois", "add_speed_dial", "legacy_chromium",
-            "ad_filters", "ad_whitelist", "cookie_banners", "popup_blocker", "privacy_shield", "biometric_lock", "pip_mode", "tab_strip", "tab_strip_pos", "tab_strip_autohide", "bg_play", "video_autoplay",
+            "ad_filters", "ad_whitelist", "cookie_banners", "popup_blocker", "privacy_shield", "biometric_lock", "pip_mode", "tab_strip", "tab_strip_pos", "tab_strip_autohide", "tab_strip_fullscreen", "bg_play", "video_autoplay",
             "offer_translate", "translate_settings", "bottom_bar_icons", "menu_folders", "home_page",
             "restore_session", "dark_ui_theme", "backup_buttons", "clear_cache"
     );
@@ -276,9 +278,10 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private boolean globalPipEnabled = true;
     private boolean tabStripEnabled = true;
     private String tabStripPosition = "bottom"; // "top" or "bottom"
-    private boolean tabStripAutoHide = false;
+    private boolean tabStripAutoHide = true;
     private boolean tabStripAutoHidden = false;
     private boolean tabStripFullScreen = true;
+    private boolean singleTabFsHiddenAfterBar = false;
     private HorizontalScrollView tabStripScroll;
     private LinearLayout tabStripContainer;
     private View tabStripDivider;
@@ -880,7 +883,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         tabStripEnabled = prefs.getBoolean("tab_strip_enabled", true);
         String sp = prefs.getString("tab_strip_position", "bottom");
         tabStripPosition = "top".equals(sp) ? "top" : "bottom";
-        tabStripAutoHide = prefs.getBoolean("tab_strip_auto_hide", false);
+        if (!prefs.getBoolean("v102_8_tabstrip_autohide_migrated", false)) {
+            prefs.edit()
+                    .putBoolean("tab_strip_auto_hide", true)
+                    .putBoolean("v102_8_tabstrip_autohide_migrated", true)
+                    .apply();
+        }
+        tabStripAutoHide = prefs.getBoolean("tab_strip_auto_hide", true);
         tabStripFullScreen = prefs.getBoolean("tab_strip_full_screen", true);
         globalPrivacyShield = prefs.getBoolean("global_privacy_shield", true);
         biometricLockMode = prefs.getInt("biometric_lock_mode", 0);
@@ -3494,6 +3503,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         uiHandler.removeCallbacks(autoHideBarIdleRunnable);
         bottomBarAutoHidden = false;
         tabStripAutoHidden = false;
+        singleTabFsHiddenAfterBar = false;
         fullScreenBarsRevealed = false;
         systemNavBarAutoHidden = isFullScreenMode;
         scrollAccumY = 0;
@@ -4062,6 +4072,46 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
 
+    private View.DragShadowBuilder createEnhancedTileDragShadow(final View tileView) {
+        return new View.DragShadowBuilder(tileView) {
+            @Override
+            public void onProvideShadowMetrics(Point outShadowSize, Point outShadowTouchPoint) {
+                int pad = dp(6);
+                int w = Math.max(dp(56), tileView.getWidth()) + pad * 2;
+                int h = Math.max(dp(56), tileView.getHeight()) + pad * 2;
+                outShadowSize.set(w, h);
+                // Offset shadow slightly above finger so thumb does not cover the dragged tile
+                outShadowTouchPoint.set(w / 2, Math.max(h / 2, h - dp(4)));
+            }
+
+            @Override
+            public void onDrawShadow(Canvas canvas) {
+                int pad = dp(6);
+                int w = Math.max(dp(56), tileView.getWidth());
+                int h = Math.max(dp(56), tileView.getHeight());
+                GradientDrawable bg = cardBg(blendColors(cSurfaceAlt(), cMint(), 0.28f), cMint(), 2, 13);
+                bg.setBounds(pad, pad, pad + w, pad + h);
+                bg.draw(canvas);
+                if (tileView instanceof ViewGroup) {
+                    ViewGroup vg = (ViewGroup) tileView;
+                    for (int i = 0; i < vg.getChildCount(); i++) {
+                        View ch = vg.getChildAt(i);
+                        if (ch.getVisibility() != View.VISIBLE) continue;
+                        canvas.save();
+                        canvas.translate(pad + ch.getLeft(), pad + ch.getTop());
+                        ch.draw(canvas);
+                        canvas.restore();
+                    }
+                } else {
+                    canvas.save();
+                    canvas.translate(pad, pad);
+                    tileView.draw(canvas);
+                    canvas.restore();
+                }
+            }
+        };
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private void attachListRowDragHandle(
             final View handle,
@@ -4077,6 +4127,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             private int startScrollY;
             private float slotHeight;
             private int targetIndex;
+            private Drawable origBg;
 
             @Override
             public boolean onTouch(View v, MotionEvent ev) {
@@ -4089,14 +4140,20 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         } else {
                             startScrollY = 0;
                         }
+                        if (rowView.getParent() instanceof ViewGroup) {
+                            ((ViewGroup) rowView.getParent()).setClipChildren(false);
+                        }
+                        origBg = rowView.getBackground();
                         startRawY = ev.getRawY();
                         slotHeight = Math.max(dp(40), rowView.getHeight() + dp(5));
                         targetIndex = fromIndex;
-                        rowView.setElevation(dp(8));
-                        rowView.setAlpha(0.92f);
-                        rowView.setScaleX(1.015f);
-                        rowView.setScaleY(1.015f);
-                        rowView.bringToFront();
+                        // Keep row in place under finger (never call bringToFront() in LinearLayout!) and float via Z
+                        rowView.setElevation(dp(10));
+                        rowView.setTranslationZ(dp(14));
+                        rowView.setBackground(cardBg(blendColors(cSurfaceAlt(), cMint(), 0.25f), cMint(), 2, 12));
+                        rowView.setAlpha(0.98f);
+                        rowView.setScaleX(1.03f);
+                        rowView.setScaleY(1.03f);
                         return true;
 
                     case MotionEvent.ACTION_MOVE: {
@@ -4136,11 +4193,13 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
                         if (scrollView != null) scrollView.requestDisallowInterceptTouchEvent(false);
+                        rowView.setTranslationZ(0f);
                         rowView.setElevation(0f);
                         rowView.setAlpha(1.0f);
                         rowView.setScaleX(1.0f);
                         rowView.setScaleY(1.0f);
                         rowView.setTranslationY(0f);
+                        if (origBg != null) rowView.setBackground(origBg);
                         for (int k = 0; k < dragRows.size(); k++) {
                             View sib = dragRows.get(k);
                             sib.animate().cancel();
@@ -4159,6 +4218,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void setFullScreenBarsRevealed(boolean revealed) {
         if (!isFullScreenMode) return;
         fullScreenBarsRevealed = revealed;
+        if (revealed && tabs.size() <= 1) {
+            singleTabFsHiddenAfterBar = true;
+        }
         lastAutoHideToggleMs = System.currentTimeMillis();
         lastNavBarToggleMs = lastAutoHideToggleMs;
         scrollAccumY = 0;
@@ -4306,14 +4368,19 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             scrollAccumY = 0;
             if (isFullScreenMode) {
                 boolean wasStripHidden = tabStripAutoHidden;
-                if (tabStripAutoHidden) tabStripAutoHidden = false;
+                if (tabs.size() <= 1) {
+                    singleTabFsHiddenAfterBar = true;
+                } else {
+                    singleTabFsHiddenAfterBar = false;
+                    if (tabStripAutoHidden) tabStripAutoHidden = false;
+                }
                 if (!fullScreenBarsRevealed) {
                     setFullScreenBarsRevealed(true);
                 } else {
                     showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
                     syncTabStripVisibility();
                 }
-                if (wasStripHidden) lastAutoHideToggleMs = now;
+                if (wasStripHidden && !tabStripAutoHidden) lastAutoHideToggleMs = now;
             } else {
                 showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
                 if (tabStripAutoHidden) tabStripAutoHidden = false;
@@ -6225,10 +6292,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             return;
         }
         boolean singleTab = tabs.size() <= 1;
+        if (!singleTab) {
+            singleTabFsHiddenAfterBar = false;
+        }
         boolean hideStrip;
         if (isFullScreenMode) {
             if (tabStripFullScreen) {
-                hideStrip = !tabStripEnabled || (tabStripAutoHide && tabStripAutoHidden);
+                boolean hideSingleAfterBar = singleTab && (fullScreenBarsRevealed || singleTabFsHiddenAfterBar);
+                hideStrip = !tabStripEnabled || hideSingleAfterBar || (tabStripAutoHide && tabStripAutoHidden);
             } else {
                 hideStrip = !tabStripEnabled || singleTab || !fullScreenBarsRevealed;
             }
@@ -7279,9 +7350,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     boolean wantSiteFs = !TextUtils.isEmpty(pageH) && isSiteAutoFullScreen(pageH);
                     if (wantSiteFs && !isFullScreenMode) {
                         isFullScreenMode = true;
+                        tabStripAutoHidden = false;
+                        singleTabFsHiddenAfterBar = false;
                         applyFullScreenState();
                     } else if (!wantSiteFs && isFullScreenMode) {
                         isFullScreenMode = false;
+                        singleTabFsHiddenAfterBar = false;
                         applyFullScreenState();
                     }
                     updateBottomBarUi();
@@ -7649,6 +7723,9 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             }
         }
         currentTabIndex = index;
+        if (tabs.size() > 1) {
+            singleTabFsHiddenAfterBar = false;
+        }
         touchTabActivity(target);
         hidePageDarkCover(0L);
         closeFindBar();
@@ -16120,7 +16197,7 @@ JSONArray tbArr = new JSONArray();
         if (!prefs.getBoolean("v102_1_strip_placed", false)) {
             int pipI = listLoaded.indexOf("pip_mode");
             if (pipI >= 0) {
-                String[] sKeys = {"tab_strip", "tab_strip_pos", "tab_strip_autohide"};
+                String[] sKeys = {"tab_strip", "tab_strip_pos", "tab_strip_autohide", "tab_strip_fullscreen"};
                 int ins = pipI + 1;
                 for (String k : sKeys) {
                     int ki = listLoaded.indexOf(k);
@@ -16132,6 +16209,16 @@ JSONArray tbArr = new JSONArray();
                 }
             }
             prefs.edit().putBoolean("v102_1_strip_placed", true).apply();
+        }
+        if (!prefs.getBoolean("v102_8_strip_fs_placed", false)) {
+            int ahI = listLoaded.indexOf("tab_strip_autohide");
+            int fsI = listLoaded.indexOf("tab_strip_fullscreen");
+            if (ahI >= 0 && fsI >= 0 && fsI != ahI + 1) {
+                listLoaded.remove(fsI);
+                if (fsI < ahI) ahI--;
+                listLoaded.add(ahI + 1, "tab_strip_fullscreen");
+            }
+            prefs.edit().putBoolean("v102_8_strip_fs_placed", true).apply();
         }
         menuTopOrder = topLoaded;
         menuListOrder = listLoaded;
@@ -16272,6 +16359,7 @@ JSONArray tbArr = new JSONArray();
             case "tab_strip": return "Tab Strip";
             case "tab_strip_pos": return "Strip Pos";
             case "tab_strip_autohide": return "Strip Hide";
+            case "tab_strip_fullscreen": return "FS 1-Tab";
             case "bg_play": return "BG Play";
             case "video_autoplay": return "Autoplay";
             case "ext_timer": return "Timer Ext";
@@ -16352,6 +16440,7 @@ JSONArray tbArr = new JSONArray();
             case "tab_strip": return "▤";
             case "tab_strip_pos": return "⇅";
             case "tab_strip_autohide": return "⇕";
+            case "tab_strip_fullscreen": return "▤";
             case "bg_play": return "▷";
             case "video_autoplay": return "▶";
             case "ext_ip_whois": return "⊕";
@@ -16449,7 +16538,8 @@ JSONArray tbArr = new JSONArray();
             case "pip_mode": return "Picture-in-Picture (PiP) video";
             case "tab_strip": return "Horizontal tab strip";
             case "tab_strip_pos": return "Tab strip position (Top / Bottom)";
-            case "tab_strip_autohide": return "Auto-hide tab strip on scroll (Normal & FS)";
+            case "tab_strip_autohide": return "Auto-hide tab strip on scroll";
+            case "tab_strip_fullscreen": return "Tab strip in Full Screen (1 tab)";
             case "bg_play": return "Background playback";
             case "video_autoplay": return "Allow video autoplay";
             case "ext_ip_whois": return "Country Flags & IP Whois";
@@ -16902,7 +16992,10 @@ JSONArray tbArr = new JSONArray();
                             selectedMenuId[0] = id;
                             selectedInTopGrid[0] = true;
                             ClipData cd = ClipData.newPlainText("hud_top_tile", id);
-                            v.startDragAndDrop(cd, new View.DragShadowBuilder(v), id, 0);
+                            boolean started = v.startDragAndDrop(cd, createEnhancedTileDragShadow(v), id, 0);
+                            if (started) {
+                                v.setAlpha(0.28f);
+                            }
                             return true;
                         });
                         tile.setOnDragListener((v, event) -> {
@@ -16910,12 +17003,18 @@ JSONArray tbArr = new JSONArray();
                                 case DragEvent.ACTION_DRAG_STARTED:
                                     return event.getLocalState() instanceof String;
                                 case DragEvent.ACTION_DRAG_ENTERED:
-                                    v.setBackground(cardBg(cMintBg(), cMint(), 2, 12));
+                                    v.setBackground(cardBg(blendColors(cSurfaceAlt(), cMint(), 0.25f), cMint(), 2, 12));
+                                    v.setScaleX(1.05f);
+                                    v.setScaleY(1.05f);
                                     return true;
                                 case DragEvent.ACTION_DRAG_EXITED:
                                     v.setBackground(cardBg(isSel ? cMintBg() : cSurface(), isSel ? cMint() : cBorder(), isSel ? 2 : 1, 12));
+                                    v.setScaleX(1.0f);
+                                    v.setScaleY(1.0f);
                                     return true;
                                 case DragEvent.ACTION_DROP:
+                                    v.setScaleX(1.0f);
+                                    v.setScaleY(1.0f);
                                     Object st = event.getLocalState();
                                     if (st instanceof String) {
                                         String draggedId = (String) st;
@@ -16930,6 +17029,9 @@ JSONArray tbArr = new JSONArray();
                                     }
                                     return true;
                                 case DragEvent.ACTION_DRAG_ENDED:
+                                    v.setAlpha(1.0f);
+                                    v.setScaleX(1.0f);
+                                    v.setScaleY(1.0f);
                                     v.setBackground(cardBg(isSel ? cMintBg() : cSurface(), isSel ? cMint() : cBorder(), isSel ? 2 : 1, 12));
                                     return true;
                             }
@@ -18088,15 +18190,18 @@ JSONArray tbArr = new JSONArray();
                     if (!tabStripAutoHide) tabStripAutoHidden = false;
                     prefs.edit().putBoolean("tab_strip_auto_hide", tabStripAutoHide).apply();
                     syncTabStripVisibility();
-                    Toast.makeText(this, tabStripAutoHide ? "Tab strip auto-hide ON" : "Tab strip auto-hide OFF", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, tabStripAutoHide ? "Auto-hide tab strip ON" : "Auto-hide tab strip OFF", Toast.LENGTH_SHORT).show();
                     dialog.dismiss();
                 });
-                addMinimalTopToggle(parent, "▤", "Tab bar FS", tabStripFullScreen, v -> {
+                break;
+            case "tab_strip_fullscreen":
+                addMinimalTopToggle(parent, icon, label, tabStripFullScreen, v -> {
                     tabStripFullScreen = !tabStripFullScreen;
+                    if (tabStripFullScreen) singleTabFsHiddenAfterBar = false;
                     prefs.edit().putBoolean("tab_strip_full_screen", tabStripFullScreen).apply();
                     refreshTabStripUi();
                     syncTabStripVisibility();
-                    Toast.makeText(this, tabStripFullScreen ? "Tab strip in Full Screen ON" : "Tab strip in Full Screen OFF", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, tabStripFullScreen ? "Tab strip in Full Screen (1 tab) ON" : "Tab strip in Full Screen (1 tab) OFF", Toast.LENGTH_SHORT).show();
                     dialog.dismiss();
                 });
                 break;
@@ -19119,8 +19224,11 @@ JSONArray tbArr = new JSONArray();
                     prefs.edit().putBoolean("tab_strip_auto_hide", checked).apply();
                     syncTabStripVisibility();
                 });
-                addMinimalSwitchRow(list, "▤", "Tab strip in Full Screen (incl. 1 tab)", tabStripFullScreen, checked -> {
+                break;
+            case "tab_strip_fullscreen":
+                addMinimalSwitchRow(list, "▤", lbl, tabStripFullScreen, checked -> {
                     tabStripFullScreen = checked;
+                    if (checked) singleTabFsHiddenAfterBar = false;
                     prefs.edit().putBoolean("tab_strip_full_screen", checked).apply();
                     refreshTabStripUi();
                     syncTabStripVisibility();
