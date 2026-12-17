@@ -2258,17 +2258,23 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             Insets navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
             Insets cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout());
             Insets imeBars = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+            int prevBottomPad = rootLayout.getPaddingBottom();
+            int nextBottomPad;
             if (isFullScreenMode) {
-                int bottomPad = fullScreenBarsRevealed
+                nextBottomPad = fullScreenBarsRevealed
                         ? Math.max(navBars.bottom, imeBars.bottom)
                         : Math.max(0, imeBars.bottom);
-                rootLayout.setPadding(0, 0, 0, bottomPad);
+                rootLayout.setPadding(0, 0, 0, nextBottomPad);
             } else {
                 int leftPad = Math.max(sysBars.left, cutout.left);
                 int topPad = Math.max(sysBars.top, cutout.top);
                 int rightPad = Math.max(sysBars.right, cutout.right);
-                int bottomPad = Math.max(sysBars.bottom, imeBars.bottom);
-                rootLayout.setPadding(leftPad, topPad, rightPad, bottomPad);
+                nextBottomPad = Math.max(sysBars.bottom, imeBars.bottom);
+                rootLayout.setPadding(leftPad, topPad, rightPad, nextBottomPad);
+            }
+            if (nextBottomPad != prevBottomPad) {
+                lastNavBarToggleMs = System.currentTimeMillis();
+                scrollAccumY = 0;
             }
             return windowInsets;
         });
@@ -3502,7 +3508,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
         uiHandler.removeCallbacks(autoHideBarIdleRunnable);
         bottomBarAutoHidden = false;
-        tabStripAutoHidden = false;
+        tabStripAutoHidden = isFullScreenMode && tabStripAutoHide;
         singleTabFsHiddenAfterBar = false;
         fullScreenBarsRevealed = false;
         systemNavBarAutoHidden = isFullScreenMode;
@@ -3532,6 +3538,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         uiHandler.removeCallbacks(autoHideSystemNavBarRunnable);
         fullScreenBarsRevealed = false;
         if (isFullScreenMode) {
+            tabStripAutoHidden = tabStripAutoHide;
             systemNavBarAutoHidden = true;
             window.setStatusBarColor(Color.TRANSPARENT);
             window.setNavigationBarColor(Color.TRANSPARENT);
@@ -3542,6 +3549,8 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             hideAutocomplete();
             closeFindBar();
         } else {
+            tabStripAutoHidden = false;
+            singleTabFsHiddenAfterBar = false;
             systemNavBarAutoHidden = false;
             window.setStatusBarColor(cBg());
             window.setNavigationBarColor(cSurface());
@@ -4218,11 +4227,21 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     private void setFullScreenBarsRevealed(boolean revealed) {
         if (!isFullScreenMode) return;
         fullScreenBarsRevealed = revealed;
-        if (revealed && tabs.size() <= 1) {
-            singleTabFsHiddenAfterBar = true;
+        if (revealed) {
+            if (tabs.size() <= 1) {
+                singleTabFsHiddenAfterBar = true;
+            } else {
+                singleTabFsHiddenAfterBar = false;
+                tabStripAutoHidden = false;
+            }
+        } else {
+            if (tabStripAutoHide) {
+                tabStripAutoHidden = true;
+            }
         }
-        lastAutoHideToggleMs = System.currentTimeMillis();
-        lastNavBarToggleMs = lastAutoHideToggleMs;
+        long now = System.currentTimeMillis();
+        lastAutoHideToggleMs = now;
+        lastNavBarToggleMs = now;
         scrollAccumY = 0;
         if (revealed) {
             showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
@@ -4296,6 +4315,11 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
     }
 
     private void setBottomBarAutoHidden(boolean hidden) {
+        if (isFullScreenMode) {
+            if (!hidden) bottomBarAutoHidden = false;
+            syncBottomBarVisibility();
+            return;
+        }
         if (bottomBarAutoHidden == hidden) {
             syncBottomBarVisibility();
             if (!hidden) {
@@ -4334,10 +4358,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         if (findBarContainer != null && findBarContainer.getVisibility() == View.VISIBLE) return;
         if (BUILTIN_HOME_URL.equals(tab.url)) {
             topRightHiddenByScroll = false;
-            if (bottomBarAutoHidden || tabStripAutoHidden || systemNavBarAutoHidden) {
-                tabStripAutoHidden = false;
-                setBottomBarAutoHidden(false);
-                if (!isFullScreenMode) showSystemNavBarBriefly(0L);
+            if (!isFullScreenMode) {
+                if (bottomBarAutoHidden || tabStripAutoHidden || systemNavBarAutoHidden) {
+                    tabStripAutoHidden = false;
+                    setBottomBarAutoHidden(false);
+                    showSystemNavBarBriefly(0L);
+                } else {
+                    syncBottomBarVisibility();
+                }
             } else {
                 syncBottomBarVisibility();
             }
@@ -4347,7 +4375,7 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         long now = System.currentTimeMillis();
         // Guard against layout-resize scroll spikes caused by hiding/showing bottomBar or system navigationBars
         long lastToggle = Math.max(lastAutoHideToggleMs, lastNavBarToggleMs);
-        if (now - lastToggle < 360L) return;
+        if (now - lastToggle < 450L) return;
 
         // Clear any stray input focus when scrolling down so bottom bar is not held open
         if (dy > 4 && urlInput != null && urlInput.isFocused() && !urlInput.hasWindowFocus()) {
@@ -4367,20 +4395,28 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
             topRightHiddenByScroll = false;
             scrollAccumY = 0;
             if (isFullScreenMode) {
-                boolean wasStripHidden = tabStripAutoHidden;
-                if (tabs.size() <= 1) {
-                    singleTabFsHiddenAfterBar = true;
-                } else {
-                    singleTabFsHiddenAfterBar = false;
-                    if (tabStripAutoHidden) tabStripAutoHidden = false;
-                }
                 if (!fullScreenBarsRevealed) {
                     setFullScreenBarsRevealed(true);
                 } else {
+                    boolean needSync = false;
+                    if (tabs.size() <= 1) {
+                        if (!singleTabFsHiddenAfterBar) {
+                            singleTabFsHiddenAfterBar = true;
+                            needSync = true;
+                        }
+                    } else {
+                        singleTabFsHiddenAfterBar = false;
+                        if (tabStripAutoHidden) {
+                            tabStripAutoHidden = false;
+                            needSync = true;
+                        }
+                    }
                     showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
-                    syncTabStripVisibility();
+                    if (needSync) {
+                        lastAutoHideToggleMs = now;
+                        syncBottomBarVisibility();
+                    }
                 }
-                if (wasStripHidden && !tabStripAutoHidden) lastAutoHideToggleMs = now;
             } else {
                 showSystemNavBarBriefly(NAV_BAR_REVEAL_MS);
                 if (tabStripAutoHidden) tabStripAutoHidden = false;
@@ -4395,31 +4431,26 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
         }
 
         // 2. Scrolling DOWN -> hide bottom bar, tab strip & system navigation bar cleanly in sync
-        if (scrollAccumY > dp(24) && scrollY > dp(24) && (!recentTouch || lastWebTouchDir != -1)) {
-            if (!topRightHiddenByScroll) {
-                topRightHiddenByScroll = true;
-                syncBottomBarVisibility();
-            }
-        }
+        boolean scrolledDown = scrollAccumY > dp(24) && scrollY > dp(24) && (!recentTouch || lastWebTouchDir != -1);
         if (isFullScreenMode) {
-            if (scrollAccumY > dp(24) && scrollY > dp(24)
-                    && (!recentTouch || lastWebTouchDir != -1)) {
-                boolean changed = false;
-                if (tabStripFullScreen && tabStripEnabled && tabStripAutoHide && !tabStripAutoHidden) {
-                    tabStripAutoHidden = true;
-                    syncTabStripVisibility();
-                    changed = true;
+            if (scrolledDown) {
+                boolean topChanged = false;
+                if (!topRightHiddenByScroll) {
+                    topRightHiddenByScroll = true;
+                    topChanged = true;
                 }
-                if (fullScreenBarsRevealed || !systemNavBarAutoHidden) {
+                boolean needHideStrip = tabStripEnabled && tabStripAutoHide && !tabStripAutoHidden;
+                if (fullScreenBarsRevealed || !systemNavBarAutoHidden || needHideStrip) {
                     setFullScreenBarsRevealed(false);
-                    changed = true;
-                }
-                if (changed) {
-                    lastAutoHideToggleMs = now;
-                    scrollAccumY = 0;
+                } else if (topChanged) {
+                    syncBottomBarVisibility();
                 }
             }
             return;
+        }
+        if (scrolledDown && !topRightHiddenByScroll) {
+            topRightHiddenByScroll = true;
+            syncBottomBarVisibility();
         }
 
         boolean wantAutoHide = autoHideBottomBar || tabStripAutoHide;
@@ -7350,11 +7381,12 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                     boolean wantSiteFs = !TextUtils.isEmpty(pageH) && isSiteAutoFullScreen(pageH);
                     if (wantSiteFs && !isFullScreenMode) {
                         isFullScreenMode = true;
-                        tabStripAutoHidden = false;
+                        tabStripAutoHidden = tabStripAutoHide;
                         singleTabFsHiddenAfterBar = false;
                         applyFullScreenState();
                     } else if (!wantSiteFs && isFullScreenMode) {
                         isFullScreenMode = false;
+                        tabStripAutoHidden = false;
                         singleTabFsHiddenAfterBar = false;
                         applyFullScreenState();
                     }
@@ -11927,10 +11959,14 @@ public class MainActivity extends AppCompatActivity implements TimerForegroundSe
                         if (targetTab == getCurrentTab()) {
                             if (checked && !isFullScreenMode) {
                                 isFullScreenMode = true;
+                                tabStripAutoHidden = tabStripAutoHide;
+                                singleTabFsHiddenAfterBar = false;
                                 applyFullScreenState();
                                 updateBottomBarUi();
                             } else if (!checked && isFullScreenMode) {
                                 isFullScreenMode = false;
+                                tabStripAutoHidden = false;
+                                singleTabFsHiddenAfterBar = false;
                                 applyFullScreenState();
                                 updateBottomBarUi();
                             }
