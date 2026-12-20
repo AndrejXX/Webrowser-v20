@@ -1,0 +1,8 @@
+{
+  "appId": "hr.voicetimer.hud",
+  "appName": "Voice Timer",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "Voice Timer",
+  "short_name": "Voice Timer",
+  "description": "Tactical HUD Voice Timer & Stopwatch with voice announcements",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#05070b",
+  "theme_color": "#05070b"
+}
