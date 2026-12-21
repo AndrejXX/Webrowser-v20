@@ -164,7 +164,7 @@ jobs:
           fi
 
           # 4. Extract versionName dynamically for APK artifact name
-          APP_VER=$(grep -m1 'versionName ' app/build.gradle | sed -E 's/.*versionName[[:space:]]*"([^"]+)".*//')
+          APP_VER=$(grep -m1 'versionName ' app/build.gradle | sed -E 's/.*versionName[[:space:]]*"([^"]+)".*/\1/')
           if [ -z "$APP_VER" ]; then
             APP_VER="release"
           fi
